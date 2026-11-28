@@ -1,9 +1,9 @@
-import { ContainerBuilder, MessageFlags } from "discord.js";
+import { AttachmentBuilder, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { settings } from "../settings";
-import type { GuildRow, LogEvent, TicketRow } from "../types";
+import type { GuildRow, LogEvent, TicketEventRow, TicketRow } from "../types";
 import { LOG_CHANNEL_BITS } from "./bot-perms";
 
 const logger = new Logger("tickets");
@@ -15,11 +15,81 @@ export interface OpenLogEvent {
     warnings?: string[];
 }
 
-/** Every loggable event; task 5 adds one member per `LogEvent` kind plus its renderer in `RENDERERS`. */
-export type TicketLogEvent = OpenLogEvent;
+/** A file posted with a log message. */
+export interface LogFile {
+    name: string;
+    data: Uint8Array;
+}
+
+export interface ClaimLogEvent {
+    kind: "claim";
+    ticket: TicketRow;
+    actorId: string;
+}
+
+export interface UnclaimLogEvent {
+    kind: "unclaim";
+    ticket: TicketRow;
+    actorId: string;
+    /** The member who held the claim. */
+    previousId: string;
+}
+
+export interface TakeoverLogEvent {
+    kind: "takeover";
+    ticket: TicketRow;
+    actorId: string;
+    fromId: string;
+}
+
+export interface MembersLogEvent {
+    kind: "members";
+    ticket: TicketRow;
+    actorId: string;
+    targetId: string;
+    action: "add" | "remove";
+}
+
+export interface TransferLogEvent {
+    kind: "transfer";
+    ticket: TicketRow;
+    actorId: string;
+    fromTypeName: string;
+    toTypeName: string;
+    /** The claimer who lost the claim because they are not staff of the new type. */
+    unclaimedId?: string;
+}
+
+export interface CloseLogEvent {
+    kind: "close";
+    /** The closed row. */
+    ticket: TicketRow;
+    /** Null when the channel was deleted by hand. */
+    closedBy: string | null;
+    reason: string | null;
+    /** Everyone who held the claim, oldest first. */
+    claimChain: string[];
+    durationMs: number;
+    /** Name of the transcript among `files`, shown as a File component. */
+    transcript?: string;
+    /** Transcript plus re-uploaded attachments. */
+    files?: LogFile[];
+    dmFailed?: boolean;
+}
+
+/** Every loggable event: one member per `LogEvent` kind plus its renderer in `RENDERERS`. */
+export type TicketLogEvent =
+    | OpenLogEvent
+    | ClaimLogEvent
+    | UnclaimLogEvent
+    | TakeoverLogEvent
+    | MembersLogEvent
+    | TransferLogEvent
+    | CloseLogEvent;
 
 export interface LogPayload {
     components: ContainerBuilder[];
+    files?: LogFile[];
 }
 
 export interface LogDeps {
@@ -50,12 +120,104 @@ function container(kind: LogEvent, title: string, lines: string[]): ContainerBui
         .addTextDisplayComponents((td) => td.setContent(`### ${title}\n${lines.join("\n")}`));
 }
 
+/** `- **Label:** value`; extra lines of a multi-line value continue with `> `. */
+function bullet(label: string, value: string): string {
+    const [first = "", ...rest] = value.split("\n");
+    return [`- **${label}:** ${first}`, ...rest.map((line) => `> ${line}`)].join("\n");
+}
+
+/** "2d 3h", "4m 10s", "12s": the two largest units. */
+export function formatDuration(ms: number): string {
+    const total = Math.max(0, Math.floor(ms / 1000));
+    const units: [string, number][] = [
+        ["d", Math.floor(total / 86_400)],
+        ["h", Math.floor((total % 86_400) / 3600)],
+        ["m", Math.floor((total % 3600) / 60)],
+        ["s", total % 60],
+    ];
+    const shown = units.filter(([, n]) => n > 0).slice(0, 2);
+    return shown.length > 0 ? shown.map(([u, n]) => `${n}${u}`).join(" ") : "0s";
+}
+
+/** Who held the claim, oldest first, from the claim and takeover events; consecutive repeats are merged. */
+export function claimChain(events: readonly Pick<TicketEventRow, "kind" | "actor_id">[]): string[] {
+    const chain: string[] = [];
+    for (const event of events) {
+        if ((event.kind === "claim" || event.kind === "takeover") && event.actor_id && chain[chain.length - 1] !== event.actor_id) {
+            chain.push(event.actor_id);
+        }
+    }
+    return chain;
+}
+
 const RENDERERS: { [K in TicketLogEvent["kind"]]: (event: Extract<TicketLogEvent, { kind: K }>) => ContainerBuilder } = {
     open(event) {
         const { ticket } = event;
         const lines = [`- **Ticket:** ${ticketRef(ticket)}`, `- **Type:** ${ticket.type_name}`, `- **Opened by:** <@${ticket.author_id}>`];
         for (const warning of event.warnings ?? []) lines.push(`> ⚠️ ${warning}`);
         return container("open", "Ticket opened", lines);
+    },
+    claim(event) {
+        return container("claim", "Ticket claimed", [
+            bullet("Ticket", ticketRef(event.ticket)),
+            bullet("Type", event.ticket.type_name),
+            bullet("Claimed by", `<@${event.actorId}>`),
+        ]);
+    },
+    unclaim(event) {
+        const lines = [
+            bullet("Ticket", ticketRef(event.ticket)),
+            bullet("Type", event.ticket.type_name),
+            bullet("Unclaimed by", `<@${event.actorId}>`),
+        ];
+        if (event.previousId !== event.actorId) lines.push(bullet("Held by", `<@${event.previousId}>`));
+        return container("unclaim", "Ticket unclaimed", lines);
+    },
+    takeover(event) {
+        return container("takeover", "Ticket taken over", [
+            bullet("Ticket", ticketRef(event.ticket)),
+            bullet("Type", event.ticket.type_name),
+            bullet("Taken over by", `<@${event.actorId}>`),
+            bullet("Previously", `<@${event.fromId}>`),
+        ]);
+    },
+    members(event) {
+        const added = event.action === "add";
+        return container("members", added ? "Member added" : "Member removed", [
+            bullet("Ticket", ticketRef(event.ticket)),
+            bullet("Type", event.ticket.type_name),
+            bullet(added ? "Added by" : "Removed by", `<@${event.actorId}>`),
+            bullet("Member", `<@${event.targetId}>`),
+        ]);
+    },
+    transfer(event) {
+        const lines = [
+            bullet("Ticket", ticketRef(event.ticket)),
+            bullet("Transferred by", `<@${event.actorId}>`),
+            bullet("From", event.fromTypeName),
+            bullet("To", event.toTypeName),
+        ];
+        if (event.unclaimedId) lines.push(bullet("Unclaimed", `<@${event.unclaimedId}>`));
+        return container("transfer", "Ticket transferred", lines);
+    },
+    close(event) {
+        const { ticket } = event;
+        const lines = [
+            bullet("Ticket", ticketRef(ticket)),
+            bullet("Type", ticket.type_name),
+            bullet("Opened by", `<@${ticket.author_id}>`),
+            bullet("Claimed by", event.claimChain.length > 0 ? event.claimChain.map((id) => `<@${id}>`).join(" → ") : "Not claimed"),
+            bullet("Closed by", event.closedBy ? `<@${event.closedBy}>` : "Unknown"),
+            bullet("Duration", formatDuration(event.durationMs)),
+        ];
+        if (event.reason) lines.push(bullet("Reason", event.reason));
+        if (event.dmFailed) lines.push("-# I couldn't DM the author.");
+        const box = container("close", "Ticket closed", lines);
+        if (event.transcript) {
+            box.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+            box.addFileComponents((f) => f.setURL(`attachment://${event.transcript}`));
+        }
+        return box;
     },
 };
 
@@ -78,7 +240,7 @@ export async function logEvent(
             deps.warn(`Cannot post ticket logs in channel ${channelId} of guild ${guild.guild_id}.`);
             return;
         }
-        await deps.send(channelId, { components: [buildLogContainer(event)] });
+        await deps.send(channelId, { components: [buildLogContainer(event)], files: event.kind === "close" ? event.files : undefined });
     } catch (err) {
         deps.warn(
             `Failed to post a ${event.kind} ticket log in guild ${guild.guild_id}: ${err instanceof Error ? err.message : String(err)}`,
@@ -101,7 +263,12 @@ export function defaultLogDeps(client: BotClient): LogDeps {
         },
         async send(channelId, payload) {
             const channel = await textChannel(channelId);
-            await channel.send({ components: payload.components, flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS });
+            await channel.send({
+                components: payload.components,
+                files: payload.files?.map((f) => new AttachmentBuilder(Buffer.from(f.data), { name: f.name })),
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: NO_PINGS,
+            });
         },
         warn: (message) => logger.warn(message),
     };

@@ -23,6 +23,9 @@ export const settings = {
     closeConfirmMs: 60_000,
     takeoverConfirmMs: 60_000,
     modalWaitMs: 5 * 60_000,
+    /** Attachments re-uploaded with the close log: total bytes, and files per message (the transcript takes one slot). */
+    maxLogUploadBytes: 8 * 1024 * 1024,
+    maxLogFiles: 10,
     /** Discord limits for modals. */
     limits: {
         modalTitle: 45,
