@@ -17,25 +17,13 @@ import type { BotClient } from "@/core/bot-client";
 import { defineComponent } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
-import { getGuild } from "../repository/guilds.repository";
-import { getTicket } from "../repository/tickets.repository";
-import { getType, listTypes } from "../repository/types.repository";
+import { ACT_PREFIX } from "../constants/ids.constants";
 import { type AccessMember, canClose, canManage, canTakeover } from "../services/access";
-import {
-    type ActionInput,
-    addMember,
-    claimTicket,
-    closeTicket,
-    defaultTicketDeps,
-    removeMember,
-    setPriority,
-    takeoverTicket,
-    transferTicket,
-    unclaimTicket,
-} from "../services/ticket.service";
+import type { ActionInput } from "../services/ticket.service";
+import { type ActionService, defaultService } from "../services/ticket-actions.service";
+import { getGuild, getTicket, getType, listTypes } from "../services/ticket-queries";
 import { settings } from "../settings";
 import type { GuildRow, Priority, TicketRow, TypeRow } from "../types";
-import { ACT_PREFIX } from "../views/ticket.render";
 import { noticeEdit, privateNotice } from "./notice";
 
 const logger = new Logger("tickets");
@@ -52,37 +40,11 @@ export interface TicketContext {
     type: TypeRow | null;
 }
 
-/** Ticket actions the component calls; every one checks access again. */
-export interface ActionService {
-    claim(input: ActionInput): ReturnType<typeof claimTicket>;
-    unclaim(input: ActionInput): ReturnType<typeof unclaimTicket>;
-    takeover(input: ActionInput & { expectedClaimer: string }): ReturnType<typeof takeoverTicket>;
-    close(input: ActionInput & { reason?: string | null; deferDelete?: boolean }): ReturnType<typeof closeTicket>;
-    addMember(input: ActionInput & { userId: string }): ReturnType<typeof addMember>;
-    removeMember(input: ActionInput & { userId: string }): ReturnType<typeof removeMember>;
-    setPriority(input: ActionInput & { priority: Priority }): ReturnType<typeof setPriority>;
-    transfer(input: ActionInput & { newTypeId: number }): ReturnType<typeof transferTicket>;
-}
-
 export interface TicketActionsDeps {
     now(): number;
     load(ticketId: number): Promise<TicketContext | null>;
     listTypes(guildId: string): Promise<TypeRow[]>;
     service(client: BotClient): ActionService;
-}
-
-export function defaultService(client: BotClient): ActionService {
-    const deps = defaultTicketDeps(client);
-    return {
-        claim: (i) => claimTicket(deps, i),
-        unclaim: (i) => unclaimTicket(deps, i),
-        takeover: (i) => takeoverTicket(deps, i),
-        close: (i) => closeTicket(deps, i),
-        addMember: (i) => addMember(deps, i),
-        removeMember: (i) => removeMember(deps, i),
-        setPriority: (i) => setPriority(deps, i),
-        transfer: (i) => transferTicket(deps, i),
-    };
 }
 
 async function loadContext(ticketId: number): Promise<TicketContext | null> {

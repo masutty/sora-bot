@@ -13,11 +13,11 @@ import {
 } from "@/define";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import * as guildRepo from "../repository/guilds.repository";
-import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
 import { mergeAuthorPerms } from "../services/author-perms";
 import { formatMissing, logChannelMissing, panelChannelMissing } from "../services/bot-perms";
-import { defaultPanelDeps, type PanelService, panelService } from "../services/panel.service";
+import { configWrites } from "../services/config.service";
+import { defaultPanelDeps, type PanelService, panelService, panelWrites } from "../services/panel.service";
 import { type PermProber, ticketWarnings } from "../services/predict";
 import { settings } from "../settings";
 import type { GuildRow, TypeRow } from "../types";
@@ -309,10 +309,10 @@ export function buildSetupDeps(ctx: GuildCommandContext): SetupDeps {
     const panelDeps = defaultPanelDeps(ctx.client);
     return {
         getGuild: guildRepo.getGuild,
-        upsertGuild: guildRepo.upsertGuild,
+        upsertGuild: configWrites.upsertGuild,
         listTypes: typeRepo.listTypes,
-        insertType: typeRepo.insertType,
-        addEntry: panelRepo.addEntry,
+        insertType: configWrites.insertType,
+        addEntry: panelWrites.addEntry,
         panels: panelService(panelDeps),
         botId: ctx.client.user?.id ?? "",
         channelPerms: panelDeps.channelPerms,

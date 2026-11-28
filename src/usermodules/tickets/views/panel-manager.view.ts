@@ -12,7 +12,7 @@ import {
 import { EmbedFormatter } from "@/utils/format";
 import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
-import { defaultPanelDeps, type PanelService, panelService } from "../services/panel.service";
+import { defaultPanelDeps, type PanelService, panelService, panelWrites } from "../services/panel.service";
 import { settings } from "../settings";
 import type { ButtonStyleName, Layout, PanelGroup } from "../types";
 import { capacity } from "./panel.render";
@@ -52,7 +52,7 @@ export interface PanelManagerDeps {
 export function buildPanelManagerDeps(ctx: GuildCommandContext): PanelManagerDeps {
     return {
         guildId: ctx.guild.id,
-        store: panelRepo,
+        store: { listPanels: panelRepo.listPanels, listEntries: panelRepo.listEntries, ...panelWrites },
         listTypes: typeRepo.listTypes,
         service: panelService(defaultPanelDeps(ctx.client)),
     };

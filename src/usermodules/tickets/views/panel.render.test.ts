@@ -1,15 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { openCustomId, pickCustomId } from "../constants/ids.constants";
 import type { PanelEntryRow, PanelRow, TypeRow } from "../types";
-import {
-    buildPanelPayload,
-    capacity,
-    EMPTY_PANEL_TEXT,
-    measure,
-    openCustomId,
-    pickCustomId,
-    type VisibleEntry,
-    visibleEntries,
-} from "./panel.render";
+import { buildPanelPayload, capacity, EMPTY_PANEL_TEXT, measure, type VisibleEntry, visibleEntries } from "./panel.render";
 
 const panel = (over: Partial<PanelRow> = {}): PanelRow => ({
     id: 7,

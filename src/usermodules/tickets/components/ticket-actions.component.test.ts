@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { MessageFlags } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import type { ActionService } from "../services/ticket-actions.service";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
-import { type ActionService, type TicketActionsDeps, ticketActionsComponent } from "./ticket-actions.component";
+import { type TicketActionsDeps, ticketActionsComponent } from "./ticket-actions.component";
 
 const NOW = 1_000_000;
 const guild = { guild_id: "g", admin_role_ids: ["admin"], staff_role_ids: ["staff"], author_can_close: true } as unknown as GuildRow;

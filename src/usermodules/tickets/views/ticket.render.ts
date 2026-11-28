@@ -8,17 +8,11 @@ import {
     SeparatorSpacingSize,
     TextDisplayBuilder,
 } from "discord.js";
+import { actCustomId, type TicketAction } from "../constants/ids.constants";
 import { effectiveStaffRoles } from "../services/access";
 import { renderTemplate } from "../services/template";
 import { settings } from "../settings";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
-
-/** Prefix of the ticket message buttons: `tickets:act:<ticketId>:<action>`. */
-export const ACT_PREFIX = "tickets:act";
-
-export type TicketAction = "claim" | "unclaim" | "takeover" | "close" | "reason" | "manage";
-
-export const actCustomId = (ticketId: number, action: TicketAction) => `${ACT_PREFIX}:${ticketId}:${action}`;
 
 /** Longest answer shown in the ticket message. */
 const ANSWER_MAX = 600;

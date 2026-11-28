@@ -4,7 +4,14 @@ import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
 import { settings } from "../settings";
 import type { Layout, PanelRow, TypeRow } from "../types";
-import { buildPanelPayload, type CapacityResult, capacity, type VisibleEntry, visibleEntries } from "../views/panel.render";
+import {
+    buildPanelPayload,
+    type CapacityResult,
+    capacity,
+    type PanelPayload,
+    type VisibleEntry,
+    visibleEntries,
+} from "../views/panel.render";
 import { formatMissing, panelChannelMissing } from "./bot-perms";
 
 const logger = new Logger("tickets.panel");
@@ -295,3 +302,22 @@ export function panelService(deps: PanelDeps) {
 }
 
 export type PanelService = ReturnType<typeof panelService>;
+
+export type { PanelPayload };
+
+/** The panel message as it is now, or null when the panel is gone or belongs to another guild. */
+export async function currentPanelMessage(panelId: number, guildId: string): Promise<PanelPayload | null> {
+    const panel = await panelRepo.getPanel(panelId);
+    if (!panel || panel.guild_id !== guildId) return null;
+    const [entries, types] = await Promise.all([panelRepo.listEntries(panel.id), typeRepo.listTypes(guildId)]);
+    return buildPanelPayload(panel, visibleEntries(entries, types));
+}
+
+/** Panel and entry writes for the screens, so views and flows never write through a repository. */
+export const panelWrites = {
+    updatePanel: panelRepo.updatePanel,
+    addEntry: panelRepo.addEntry,
+    updateEntry: panelRepo.updateEntry,
+    removeEntry: panelRepo.removeEntry,
+    moveEntry: panelRepo.moveEntry,
+};

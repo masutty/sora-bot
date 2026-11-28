@@ -1,23 +1,15 @@
-import {
-    MessageFlags,
-    PermissionFlagsBits,
-    SlashCommandBuilder,
-    type StringSelectMenuBuilder,
-    StringSelectMenuOptionBuilder,
-    TextDisplayBuilder,
-} from "discord.js";
-import { confirm, defineCommand, defineView, type GuildCommandContext, type ViewDefinition } from "@/define";
+import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder, TextDisplayBuilder } from "discord.js";
+import { confirm, defineCommand, type GuildCommandContext } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
-import { type ActionService, defaultService } from "../components/ticket-actions.component";
 import { buildSetupContext, buildSetupDeps, setupFlow } from "../flows/setup.flow";
-import { getGuild } from "../repository/guilds.repository";
-import { getTicketByChannel } from "../repository/tickets.repository";
-import { getType, listTypes } from "../repository/types.repository";
 import { type AccessMember, canClose, canManage, canTakeover, isTicketAdmin } from "../services/access";
+import { type ActionService, defaultService } from "../services/ticket-actions.service";
+import { getGuild, getTicketByChannel, getType, listTypes } from "../services/ticket-queries";
 import { type GuildRow, type TicketRow, TicketsError, type TypeRow } from "../types";
 import { buildConfigDeps, configView } from "../views/config.view";
 import { buildPanelManagerDeps, panelManagerView } from "../views/panel-manager.view";
+import { transferView } from "../views/transfer.view";
 
 const NOT_IN_TICKET = "Use this inside a ticket channel.";
 const ADMIN_ONLY = "Only Ticket Admins can use this.";
@@ -128,51 +120,6 @@ async function say(ctx: GuildCommandContext, text: string, tolerant = false): Pr
     const sent = ctx.reply(notice(text), { ephemeral: true });
     if (tolerant) await sent.catch(() => {});
     else await sent;
-}
-
-interface TransferState {
-    types: TypeRow[];
-    line?: string;
-}
-
-function transferView(
-    types: TypeRow[],
-    run: (newTypeId: number) => Promise<string>,
-    current: string,
-): ViewDefinition<TransferState, void, void> {
-    return defineView<TransferState, void, void>({
-        name: "tickets.transfer",
-        initial: () => ({ types }),
-        render: (s, kit) => {
-            if (s.line) return notice(s.line);
-            return {
-                flags: MessageFlags.IsComponentsV2,
-                components: [
-                    new TextDisplayBuilder().setContent(`**Transfer ticket**\nCurrent type: ${current}`),
-                    kit.row(
-                        kit.stringSelect("type", (m: StringSelectMenuBuilder) =>
-                            m
-                                .setPlaceholder("New type")
-                                .addOptions(
-                                    s.types.map((t) =>
-                                        new StringSelectMenuOptionBuilder().setLabel(t.name.slice(0, 100)).setValue(String(t.id)),
-                                    ),
-                                ),
-                        ),
-                    ),
-                ],
-            };
-        },
-        on: {
-            type: async (c) => {
-                const value = Number(c.values[0]);
-                if (!Number.isInteger(value)) return;
-                const line = await run(value);
-                c.done();
-                return { ...c.state, line };
-            },
-        },
-    });
 }
 
 export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDeps): Promise<void> {

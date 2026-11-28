@@ -8,12 +8,12 @@ import {
 import type { BotClient } from "@/core/bot-client";
 import { defineComponent } from "@/define";
 import { Logger } from "@/utils/logging";
-import * as panels from "../repository/panels.repository";
-import { getType, listTypes } from "../repository/types.repository";
+import { OPEN_PREFIX, PICK_PREFIX } from "../constants/ids.constants";
+import { currentPanelMessage, type PanelPayload } from "../services/panel.service";
 import { defaultTicketDeps, type OpenInput, type OpenResult, openTicket } from "../services/ticket.service";
+import { getType } from "../services/ticket-queries";
 import { settings } from "../settings";
-import type { PanelRow, Question, TicketAnswer, TypeRow } from "../types";
-import { buildPanelPayload, OPEN_PREFIX, type PanelPayload, PICK_PREFIX, visibleEntries } from "../views/panel.render";
+import type { Question, TicketAnswer, TypeRow } from "../types";
 import { noticeEdit, privateNotice } from "./notice";
 
 const logger = new Logger("tickets");
@@ -27,13 +27,6 @@ export interface OpenComponentDeps {
     /** The panel message as it is now, or null when the panel is gone. */
     panelMessage(panelId: number, guildId: string): Promise<PanelPayload | null>;
     open(client: BotClient, input: OpenInput): Promise<OpenResult>;
-}
-
-async function currentPanelMessage(panelId: number, guildId: string): Promise<PanelPayload | null> {
-    const panel: PanelRow | null = await panels.getPanel(panelId);
-    if (!panel || panel.guild_id !== guildId) return null;
-    const [entries, types] = await Promise.all([panels.listEntries(panel.id), listTypes(guildId)]);
-    return buildPanelPayload(panel, visibleEntries(entries, types));
 }
 
 const defaultDeps: OpenComponentDeps = {

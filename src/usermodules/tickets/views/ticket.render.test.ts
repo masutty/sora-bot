@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { ACT_PREFIX, actCustomId } from "../constants/ids.constants";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
-import { ACT_PREFIX, actCustomId, buildTicketMessage, mentionRoleIds } from "./ticket.render";
+import { buildTicketMessage, mentionRoleIds } from "./ticket.render";
 
 const guild = { guild_id: "g", staff_role_ids: ["s1", "g"] } as GuildRow;
 const type = {

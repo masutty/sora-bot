@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { GuildCommandContext } from "@/define";
-import type { ActionService } from "../components/ticket-actions.component";
+import type { ActionService } from "../services/ticket-actions.service";
 import { type GuildRow, type TicketRow, TicketsError, type TypeRow } from "../types";
 import { buildTicketOptions, runTicket, type TicketCommandDeps } from "./ticket.command";
 

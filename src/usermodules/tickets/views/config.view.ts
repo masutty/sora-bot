@@ -13,6 +13,7 @@ import * as guildRepo from "../repository/guilds.repository";
 import * as typeRepo from "../repository/types.repository";
 import { AUTHOR_PERM_KEYS, mergeAuthorPerms } from "../services/author-perms";
 import { formatMissing, logChannelMissing } from "../services/bot-perms";
+import { configWrites } from "../services/config.service";
 import { defaultPanelDeps, type PanelService, panelService } from "../services/panel.service";
 import { mentionWarnings, type PermProber, ticketWarnings } from "../services/predict";
 import { TEMPLATE_VARIABLES } from "../services/template";
@@ -490,13 +491,13 @@ export function buildConfigDeps(ctx: GuildCommandContext, extra: Pick<ConfigDeps
     return {
         guildId: ctx.guild.id,
         getGuild: guildRepo.getGuild,
-        upsertGuild: guildRepo.upsertGuild,
+        upsertGuild: configWrites.upsertGuild,
         listTypes: typeRepo.listTypes,
-        insertType: typeRepo.insertType,
-        updateType: typeRepo.updateType,
-        deleteType: typeRepo.deleteType,
-        moveType: typeRepo.moveType,
-        duplicateType: typeRepo.duplicateType,
+        insertType: configWrites.insertType,
+        updateType: configWrites.updateType,
+        deleteType: configWrites.deleteType,
+        moveType: configWrites.moveType,
+        duplicateType: configWrites.duplicateType,
         panels: panelService(defaultPanelDeps(ctx.client)),
         probe: configProbe(ctx),
         resyncRoles: (id) => syncStaffOverwrites(defaultTicketDeps(ctx.client), id),

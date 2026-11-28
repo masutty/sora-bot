@@ -11,16 +11,9 @@ import {
     TextDisplayBuilder,
 } from "discord.js";
 import { NO_PINGS } from "@/utils/format";
+import { openCustomId, pickCustomId } from "../constants/ids.constants";
 import { settings } from "../settings";
 import type { ButtonStyleName, Layout, PanelEntryRow, PanelGroup, PanelRow, TypeRow } from "../types";
-
-/** Prefix of the panel buttons: `tickets:open:<panelId>:<typeId>`. */
-export const OPEN_PREFIX = "tickets:open";
-/** Prefix of the panel select: `tickets:pick:<panelId>` (value = typeId). */
-export const PICK_PREFIX = "tickets:pick";
-
-export const openCustomId = (panelId: number, typeId: number) => `${OPEN_PREFIX}:${panelId}:${typeId}`;
-export const pickCustomId = (panelId: number) => `${PICK_PREFIX}:${panelId}`;
 
 /** What Discord allows in one Components V2 message. */
 export const PANEL_LIMITS = { components: 40, textChars: 4000, buttonsPerRow: 5, selectOptions: 25 } as const;
