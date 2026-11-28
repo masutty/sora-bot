@@ -104,6 +104,21 @@ async function acknowledge(
     return (text) => target.editReply(noticeEdit(text));
 }
 
+/** Puts the panel message back to its start through the bot; a failure is ignored. */
+async function resetPanel(interaction: StringSelectMenuInteraction, deps: OpenComponentDeps, panelId: number): Promise<void> {
+    try {
+        const payload = await deps.panelMessage(panelId, interaction.guildId as string);
+        if (!payload) return;
+        await interaction.message.edit({
+            components: payload.components,
+            flags: MessageFlags.IsComponentsV2,
+            allowedMentions: payload.allowedMentions,
+        });
+    } catch (err) {
+        logger.warn(`Could not reset the panel message: ${asError(err).message}`);
+    }
+}
+
 async function handleOpen(
     interaction: Clicked,
     client: BotClient,
@@ -123,6 +138,8 @@ async function handleOpen(
     if (type.questions.length > 0) {
         const modalId = `${OPEN_PREFIX}:modal:${type.id}:${interaction.id}`;
         await interaction.showModal(modalFor(modalId, type));
+        // A dismissed modal sends nothing back, so the select would keep the chosen option and picking it again would not fire.
+        if (source === "select") await resetPanel(interaction as StringSelectMenuInteraction, deps, panelId);
         const submit = await interaction
             .awaitModalSubmit({ filter: (s) => s.customId === modalId && s.user.id === interaction.user.id, time: settings.modalWaitMs })
             .catch(() => null);

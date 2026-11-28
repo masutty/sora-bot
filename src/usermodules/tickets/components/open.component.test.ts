@@ -11,7 +11,7 @@ const type = (extra: Partial<TypeRow> = {}) =>
 
 const text = (arg: unknown) => JSON.stringify((arg as { components: { toJSON(): unknown }[] }).components.map((c) => c.toJSON()));
 
-function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: boolean; panel?: boolean } = {}) {
+function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: boolean; panel?: boolean; editFails?: boolean } = {}) {
     const calls: [string, unknown][] = [];
     const opened: OpenInput[] = [];
     const panelComponents = [new TextDisplayBuilder().setContent("PANEL")];
@@ -48,6 +48,12 @@ function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: bool
         deferReply: rec("deferReply"),
         editReply: rec("editReply"),
         followUp: rec("followUp"),
+        message: {
+            edit: async (arg: unknown) => {
+                calls.push(["message.edit", arg]);
+                if (opts.editFails) throw new Error("gone");
+            },
+        },
         showModal: async (m: { custom_id: string }) => {
             submit.customId = m.custom_id;
             calls.push(["showModal", m]);
@@ -120,5 +126,26 @@ test("select resets the panel message first, then answers with a private follow-
 test("select with a form updates the panel on the modal submit and follows up privately", async () => {
     const { deps, interaction, calls } = setup({ type: type({ questions: [question("What")] }) });
     await pickComponent(deps).handle(interaction as never, ["5"], {} as BotClient);
-    expect(names(calls)).toEqual(["showModal", "submit.update", "submit.followUp"]);
+    expect(names(calls)).toEqual(["showModal", "message.edit", "submit.update", "submit.followUp"]);
+});
+
+test("select with a form resets the panel right after the modal opens, even when the modal is dismissed", async () => {
+    const { deps, interaction, calls, panelComponents, opened } = setup({ type: type({ questions: [question("What")] }), submit: false });
+    await pickComponent(deps).handle(interaction as never, ["5"], {} as BotClient);
+    expect(names(calls)).toEqual(["showModal", "message.edit"]);
+    expect((calls[1][1] as { components: unknown }).components).toBe(panelComponents);
+    expect(opened).toEqual([]);
+});
+
+test("a failed panel reset does not stop the ticket from opening", async () => {
+    const { deps, interaction, calls, opened } = setup({ type: type({ questions: [question("What")] }), editFails: true });
+    await pickComponent(deps).handle(interaction as never, ["5"], {} as BotClient);
+    expect(names(calls)).toContain("submit.followUp");
+    expect(opened).toHaveLength(1);
+});
+
+test("a button with a form does not touch the panel message", async () => {
+    const { deps, interaction, calls } = setup({ type: type({ questions: [question("What")] }) });
+    await openComponent(deps).handle(interaction as never, ["5", "3"], {} as BotClient);
+    expect(names(calls)).not.toContain("message.edit");
 });

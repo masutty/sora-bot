@@ -71,7 +71,7 @@ export interface TicketActionsDeps {
     service(client: BotClient): ActionService;
 }
 
-function defaultService(client: BotClient): ActionService {
+export function defaultService(client: BotClient): ActionService {
     const deps = defaultTicketDeps(client);
     return {
         claim: (i) => claimTicket(deps, i),

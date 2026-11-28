@@ -1,5 +1,6 @@
 import { defineCog } from "@/define";
 import { Logger } from "@/utils/logging";
+import ticketCommand from "./commands/ticket.command";
 import { openComponent, pickComponent } from "./components/open.component";
 import { ticketActionsComponent } from "./components/ticket-actions.component";
 import { TICKETS_SCHEMA } from "./migrations";
@@ -12,7 +13,7 @@ export default defineCog({
     description: "Support tickets with panels, staff claiming and transcripts.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 
-    commands: [],
+    commands: [ticketCommand],
     components: [openComponent(), pickComponent(), ticketActionsComponent()],
 
     events: {
