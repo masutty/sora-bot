@@ -1,5 +1,7 @@
 import { defineCog } from "@/define";
 import { Logger } from "@/utils/logging";
+import { openComponent, pickComponent } from "./components/open.component";
+import { ticketActionsComponent } from "./components/ticket-actions.component";
 import { TICKETS_SCHEMA } from "./migrations";
 import { defaultTicketDeps, markChannelDeleted } from "./services/ticket.service";
 
@@ -11,7 +13,7 @@ export default defineCog({
     authors: [{ name: "masutty", id: 188851299255713792n }],
 
     commands: [],
-    components: [],
+    components: [openComponent(), pickComponent(), ticketActionsComponent()],
 
     events: {
         async channelDelete(client, channel) {

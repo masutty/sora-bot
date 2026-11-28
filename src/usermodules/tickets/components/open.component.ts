@@ -1,0 +1,170 @@
+import {
+    type ButtonInteraction,
+    ComponentType,
+    MessageFlags,
+    type ModalSubmitInteraction,
+    type StringSelectMenuInteraction,
+} from "discord.js";
+import type { BotClient } from "@/core/bot-client";
+import { defineComponent } from "@/define";
+import { Logger } from "@/utils/logging";
+import * as panels from "../repository/panels.repository";
+import { getType, listTypes } from "../repository/types.repository";
+import { defaultTicketDeps, type OpenInput, type OpenResult, openTicket } from "../services/ticket.service";
+import { settings } from "../settings";
+import type { PanelRow, Question, TicketAnswer, TypeRow } from "../types";
+import { buildPanelPayload, OPEN_PREFIX, type PanelPayload, PICK_PREFIX, visibleEntries } from "../views/panel.render";
+import { noticeEdit, privateNotice } from "./notice";
+
+const logger = new Logger("tickets");
+
+const UNAVAILABLE = "This ticket type is no longer available.";
+const FAILED = "Something went wrong, the ticket was not opened.";
+const ANSWER_MAX = 1000;
+
+export interface OpenComponentDeps {
+    getType(typeId: number): Promise<TypeRow | null>;
+    /** The panel message as it is now, or null when the panel is gone. */
+    panelMessage(panelId: number, guildId: string): Promise<PanelPayload | null>;
+    open(client: BotClient, input: OpenInput): Promise<OpenResult>;
+}
+
+async function currentPanelMessage(panelId: number, guildId: string): Promise<PanelPayload | null> {
+    const panel: PanelRow | null = await panels.getPanel(panelId);
+    if (!panel || panel.guild_id !== guildId) return null;
+    const [entries, types] = await Promise.all([panels.listEntries(panel.id), listTypes(guildId)]);
+    return buildPanelPayload(panel, visibleEntries(entries, types));
+}
+
+const defaultDeps: OpenComponentDeps = {
+    getType,
+    panelMessage: currentPanelMessage,
+    open: (client, input) => openTicket(defaultTicketDeps(client), input),
+};
+
+const asError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
+const resultText = (result: OpenResult) => (result.ok ? `Your ticket is open: <#${result.channelId}>` : result.reason);
+
+type Source = "button" | "select";
+type Clicked = ButtonInteraction | StringSelectMenuInteraction;
+
+/** Modal inputs for the questions of a type; input ids are `q<index>`. */
+function modalFor(modalId: string, type: TypeRow) {
+    return {
+        custom_id: modalId,
+        title: type.name.slice(0, settings.limits.modalTitle),
+        components: type.questions.slice(0, settings.maxQuestions).map((q: Question, index: number) => ({
+            type: ComponentType.Label as const,
+            label: q.label.slice(0, settings.limits.inputLabel),
+            component: {
+                type: ComponentType.TextInput as const,
+                custom_id: `q${index}`,
+                style: q.long ? 2 : 1,
+                required: q.required,
+                max_length: ANSWER_MAX,
+                ...(q.placeholder ? { placeholder: q.placeholder.slice(0, settings.limits.placeholder) } : {}),
+            },
+        })),
+    };
+}
+
+function readAnswers(type: TypeRow, submit: ModalSubmitInteraction): TicketAnswer[] {
+    const answers: TicketAnswer[] = [];
+    type.questions.slice(0, settings.maxQuestions).forEach((q, index) => {
+        const value = submit.fields.getTextInputValue(`q${index}`).trim();
+        if (value) answers.push({ label: q.label, value });
+    });
+    return answers;
+}
+
+/**
+ * Takes the click or the modal submit and returns the function that sends the final text privately.
+ * A select puts the panel message back to its start (so picking the same type twice fires) and answers
+ * with a follow-up; a button defers a private reply and edits it.
+ */
+async function acknowledge(
+    target: Clicked | ModalSubmitInteraction,
+    source: Source,
+    deps: OpenComponentDeps,
+    panelId: number,
+): Promise<(text: string) => Promise<unknown>> {
+    if (source === "select") {
+        const payload = await deps.panelMessage(panelId, target.guildId as string);
+        const updatable = target as Clicked;
+        if (payload)
+            await updatable.update({
+                components: payload.components,
+                flags: MessageFlags.IsComponentsV2,
+                allowedMentions: payload.allowedMentions,
+            });
+        else await updatable.deferUpdate();
+        return (text) => target.followUp(privateNotice(text));
+    }
+    await target.deferReply({ flags: MessageFlags.Ephemeral });
+    return (text) => target.editReply(noticeEdit(text));
+}
+
+async function handleOpen(
+    interaction: Clicked,
+    client: BotClient,
+    deps: OpenComponentDeps,
+    panelId: number,
+    typeId: number,
+    source: Source,
+) {
+    const type = Number.isInteger(typeId) ? await deps.getType(typeId) : null;
+    if (!type || type.guild_id !== interaction.guildId || !type.enabled) {
+        await interaction.reply(privateNotice(UNAVAILABLE));
+        return;
+    }
+
+    let target: Clicked | ModalSubmitInteraction = interaction;
+    let answers: TicketAnswer[] = [];
+    if (type.questions.length > 0) {
+        const modalId = `${OPEN_PREFIX}:modal:${type.id}:${interaction.id}`;
+        await interaction.showModal(modalFor(modalId, type));
+        const submit = await interaction
+            .awaitModalSubmit({ filter: (s) => s.customId === modalId && s.user.id === interaction.user.id, time: settings.modalWaitMs })
+            .catch(() => null);
+        if (!submit) return;
+        target = submit;
+        answers = readAnswers(type, submit);
+    }
+
+    const send = await acknowledge(target, source, deps, panelId);
+    try {
+        const result = await deps.open(client, {
+            guildId: type.guild_id,
+            member: { id: interaction.user.id, username: interaction.user.username },
+            typeId: type.id,
+            answers,
+        });
+        await send(resultText(result));
+    } catch (err) {
+        logger.error(asError(err));
+        await send(FAILED).catch(() => {});
+        throw err;
+    }
+}
+
+/** `tickets:open:<panelId>:<typeId>` - a panel button. With questions it asks them in a modal first. */
+export function openComponent(deps: OpenComponentDeps = defaultDeps) {
+    return defineComponent({
+        prefix: OPEN_PREFIX,
+        handle: async (interaction, parts, client) => {
+            if (!interaction.isButton()) return;
+            await handleOpen(interaction, client, deps, Number(parts[0]), Number(parts[1]), "button");
+        },
+    });
+}
+
+/** `tickets:pick:<panelId>` - the select of a panel (value = type id). */
+export function pickComponent(deps: OpenComponentDeps = defaultDeps) {
+    return defineComponent({
+        prefix: PICK_PREFIX,
+        handle: async (interaction, parts, client) => {
+            if (!interaction.isStringSelectMenu()) return;
+            await handleOpen(interaction, client, deps, Number(parts[0]), Number(interaction.values[0]), "select");
+        },
+    });
+}
