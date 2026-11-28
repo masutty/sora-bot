@@ -9,7 +9,7 @@ test("no layers gives the defaults", () => {
         addReactions: true,
         externalEmojis: true,
         voiceMessages: false,
-        appCommands: false,
+        appCommands: true,
         mentionEveryone: false,
     });
 });
@@ -27,11 +27,7 @@ test("default bits allow the base set and deny the off flags", () => {
     expect(allow).toContain(PermissionFlagsBits.SendMessages);
     expect(allow).toContain(PermissionFlagsBits.ReadMessageHistory);
     expect(allow).toContain(PermissionFlagsBits.UseExternalStickers);
-    expect(deny).toEqual([
-        PermissionFlagsBits.SendVoiceMessages,
-        PermissionFlagsBits.UseApplicationCommands,
-        PermissionFlagsBits.MentionEveryone,
-    ]);
+    expect(deny).toEqual([PermissionFlagsBits.SendVoiceMessages, PermissionFlagsBits.MentionEveryone]);
 });
 
 test("an off flag never also appears in allow", () => {

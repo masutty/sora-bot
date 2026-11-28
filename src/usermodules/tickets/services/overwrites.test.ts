@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { PermissionFlagsBits as P } from "discord.js";
 import { mergeAuthorPerms } from "./author-perms";
-import { memberOverwrite, staffOverwrites, ticketOverwrites, toDiscordOverwrites } from "./overwrites";
+import { limitToBot, memberOverwrite, staffOverwrites, ticketOverwrites, toDiscordOverwrites, toEditOptions } from "./overwrites";
 
 const guild = { guild_id: "g", admin_role_ids: ["admin", "both"], staff_role_ids: ["staff", "both"] };
 
@@ -20,10 +20,39 @@ test("type staff roles replace the general ones, admins stay, everyone is skippe
     expect(ids).toEqual(["billing", "admin"]);
 });
 
-test("added members get the author bits", () => {
+test("added members get the author allow bits and never a deny", () => {
     const o = memberOverwrite("m", mergeAuthorPerms({ attachFiles: false }));
-    expect(o.deny).toContain(P.AttachFiles);
+    expect(o.deny).toEqual([]);
     expect(o.allow).toContain(P.ViewChannel);
+    expect(o.allow).not.toContain(P.AttachFiles);
+});
+
+test("the bot's own overwrite asks for Manage Roles", () => {
+    const set = ticketOverwrites({ guild, type: null, authorId: "u", botId: "bot", authorPerms: mergeAuthorPerms() });
+    expect(set.at(-1)?.allow).toContain(P.ManageRoles);
+});
+
+test("roles missing from the guild are dropped", () => {
+    const known = new Set(["staff", "admin"]);
+    expect(staffOverwrites(guild, null, known).map((o) => o.id)).toEqual(["staff", "admin"]);
+    const set = ticketOverwrites({ guild, type: null, authorId: "u", botId: "bot", authorPerms: mergeAuthorPerms(), knownRoleIds: known });
+    expect(set.map((o) => o.id)).toEqual(["g", "u", "staff", "admin", "bot"]);
+});
+
+test("limitToBot drops the bits the bot lacks, allow and deny alike", () => {
+    const set = ticketOverwrites({ guild, type: null, authorId: "u", botId: "bot", authorPerms: mergeAuthorPerms() });
+    const have = ~(P.AttachFiles | P.SendVoiceMessages | P.ManageRoles) & ((1n << 50n) - 1n) & ~P.Administrator;
+    const { specs, dropped } = limitToBot(set, have);
+    expect(dropped).toEqual(expect.arrayContaining([P.AttachFiles, P.SendVoiceMessages, P.ManageRoles]));
+    const bits = specs.flatMap((o) => [...o.allow, ...o.deny]);
+    expect(bits).not.toContain(P.AttachFiles);
+    expect(bits).not.toContain(P.SendVoiceMessages);
+    expect(bits).toContain(P.ViewChannel);
+    expect(limitToBot(set, P.Administrator).dropped).toEqual([]);
+});
+
+test("edit options map allowed bits to true and denied bits to false", () => {
+    expect(toEditOptions({ allow: [P.ViewChannel], deny: [P.SendVoiceMessages] })).toEqual({ ViewChannel: true, SendVoiceMessages: false });
 });
 
 test("discord payload maps role and member types", () => {

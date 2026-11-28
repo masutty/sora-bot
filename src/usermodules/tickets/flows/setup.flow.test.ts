@@ -24,7 +24,7 @@ function flatten(payload: ViewPayload): string {
     return out.join("\n");
 }
 
-function fakeDeps(opts: { types?: TypeRow[]; publishReason?: string; perms?: bigint } = {}) {
+function fakeDeps(opts: { types?: TypeRow[]; publishReason?: string; perms?: bigint; unmentionable?: string[] } = {}) {
     let guild: GuildRow = defaultGuild("g1");
     const types = [...(opts.types ?? [])];
     const calls: string[] = [];
@@ -57,6 +57,7 @@ function fakeDeps(opts: { types?: TypeRow[]; publishReason?: string; perms?: big
         botId: "bot",
         channelPerms: async (id) => ({ have: opts.perms ?? ALL, name: id }),
         guildPerms: async () => ({ have: opts.perms ?? ALL, name: "Guild" }),
+        roles: (ids) => ids.map((id) => ({ id, mentionable: !opts.unmentionable?.includes(id) })),
     };
     return { deps, calls };
 }
@@ -96,7 +97,16 @@ describe("tickets setup flow", () => {
     });
 
     test("skipping every step uses the defaults and keeps existing types", async () => {
-        const existing = { id: 5, enabled: true, name: "Billing" } as TypeRow;
+        const existing = {
+            id: 5,
+            enabled: true,
+            name: "Billing",
+            staff_role_ids: [],
+            category_id: null,
+            author_perms: null,
+            mention_mode: "staff",
+            mention_role_ids: [],
+        } as unknown as TypeRow;
         const { deps, calls } = fakeDeps({ types: [existing] });
         const { fake, result } = await start(deps);
 
@@ -136,6 +146,21 @@ describe("tickets setup flow", () => {
         const preview = flatten(fake.lastPayload());
         expect(preview).toContain("to post panels");
         expect(preview).toContain("to open tickets");
+    });
+
+    test("preview names the bits the bot cannot set and the roles it cannot ping", async () => {
+        const have = (1n << 50n) - 1n - P.Administrator - P.AttachFiles - P.MentionEveryone;
+        const { deps } = fakeDeps({ perms: have, unmentionable: ["staff1"] });
+        const { fake } = await start(deps);
+        await fake.emit(fake.click("skip", OWNER));
+        await fake.emit(fake.click("skip", OWNER));
+        await fake.emit(fake.click("pick", OWNER, ["staff1"]));
+        await fake.emit(fake.click("skip", OWNER));
+        await fake.emit(fake.click("skip", OWNER));
+        const preview = flatten(fake.lastPayload());
+        expect(preview).toContain("I can't set **Attach Files**");
+        expect(preview).toContain("I can't ping <@&staff1> without **Mention Everyone**.");
+        expect(preview).not.toContain("to open tickets");
     });
 
     test("a publish refusal shows its reason after saving", async () => {

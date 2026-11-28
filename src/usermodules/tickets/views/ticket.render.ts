@@ -20,8 +20,13 @@ export type TicketAction = "claim" | "unclaim" | "takeover" | "close" | "reason"
 
 export const actCustomId = (ticketId: number, action: TicketAction) => `${ACT_PREFIX}:${ticketId}:${action}`;
 
-/** Longest answer shown in the ticket message; five long answers must fit the 4000 characters of a V2 message. */
+/** Longest answer shown in the ticket message. */
 const ANSWER_MAX = 600;
+/** Text of a Components V2 message: every text display counts. */
+const TEXT_LIMIT = 4000;
+/** Longest mention line and welcome text, so the answers keep room. */
+const MENTION_MAX = 400;
+const WELCOME_MAX = 1500;
 
 export interface TicketMessageOptions {
     authorUsername: string;
@@ -47,14 +52,33 @@ export function mentionRoleIds(
     return [...new Set(ids)].filter((id) => id !== guild.guild_id);
 }
 
-const quote = (value: string) => {
+/** The value as a block quote of at most `max` characters (cut with an ellipsis). */
+function quote(value: string, max: number): string {
     const text = value.replace(/\r/g, "").trim();
-    const shown = text.length > ANSWER_MAX ? `${text.slice(0, ANSWER_MAX - 1)}…` : text;
-    return shown
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
-};
+    let cut = Math.min(text.length, ANSWER_MAX);
+    for (;;) {
+        const shown = cut < text.length ? `${text.slice(0, Math.max(0, cut - 1))}…` : text;
+        const quoted = shown
+            .split("\n")
+            .map((line) => `> ${line}`)
+            .join("\n");
+        if (quoted.length <= max || cut <= 1) return quoted;
+        cut = Math.max(1, cut - (quoted.length - max));
+    }
+}
+
+/** The author mention plus as many role mentions as fit `MENTION_MAX`. */
+function mentionLineOf(authorId: string, roles: string[]): { line: string; shown: string[] } {
+    let line = `<@${authorId}>`;
+    const shown: string[] = [];
+    for (const id of roles) {
+        const next = `${line} <@&${id}>`;
+        if (next.length > MENTION_MAX) break;
+        line = next;
+        shown.push(id);
+    }
+    return { line, shown };
+}
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -81,12 +105,11 @@ export function buildTicketMessage(
     guild: GuildRoles,
     opts: TicketMessageOptions,
 ): TicketMessagePayload {
-    const roles = mentionRoleIds(guild, type);
-    const mentionLine = [`<@${ticket.author_id}>`, ...roles.map((id) => `<@&${id}>`)].join(" ");
+    const { line: mentionLine, shown: roles } = mentionLineOf(ticket.author_id, mentionRoleIds(guild, type));
 
     const typeName = type?.name ?? ticket.type_name;
     const emoji = type?.emoji ? `${type.emoji} ` : "";
-    const welcome = renderTemplate(type?.welcome_message || settings.defaultWelcome, {
+    const rendered = renderTemplate(type?.welcome_message || settings.defaultWelcome, {
         user: `<@${ticket.author_id}>`,
         username: opts.authorUsername,
         type: typeName,
@@ -95,6 +118,8 @@ export function buildTicketMessage(
         server: opts.serverName,
     });
 
+    const welcome = rendered.length > WELCOME_MAX ? `${rendered.slice(0, WELCOME_MAX - 1)}…` : rendered;
+
     const info = [
         `- **Opened by:** <@${ticket.author_id}>`,
         `- **Claimed by:** ${ticket.claimed_by ? `<@${ticket.claimed_by}>` : "Not claimed"}`,
@@ -102,14 +127,21 @@ export function buildTicketMessage(
     if (ticket.priority !== "normal") info.push(`- **Priority:** ${capitalize(ticket.priority)}`);
 
     const divider = (c: ContainerBuilder) => c.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+    const heading = `## ${emoji}${typeName} #${ticket.number}\n${welcome}`;
+    const infoText = info.join("\n");
     const container = new ContainerBuilder()
         .setAccentColor(type?.color ?? settings.accentColor)
-        .addTextDisplayComponents((td) => td.setContent(`## ${emoji}${typeName} #${ticket.number}\n${welcome}`));
-    divider(container).addTextDisplayComponents((td) => td.setContent(info.join("\n")));
+        .addTextDisplayComponents((td) => td.setContent(heading));
+    divider(container).addTextDisplayComponents((td) => td.setContent(infoText));
     if (ticket.answers.length > 0) {
-        divider(container).addTextDisplayComponents((td) =>
-            td.setContent(ticket.answers.map((a) => `**${a.label}**\n${quote(a.value)}`).join("\n")),
-        );
+        // What the header leaves of the 4000 characters is shared by the answers.
+        const left = TEXT_LIMIT - mentionLine.length - heading.length - infoText.length - ticket.answers.length;
+        const each = Math.floor(left / ticket.answers.length);
+        const blocks = ticket.answers.map((a) => {
+            const title = `**${a.label}**\n`;
+            return `${title}${quote(a.value, Math.max(2, each - title.length))}`;
+        });
+        divider(container).addTextDisplayComponents((td) => td.setContent(blocks.join("\n")));
     }
 
     return {

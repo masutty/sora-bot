@@ -16,31 +16,20 @@ import * as guildRepo from "../repository/guilds.repository";
 import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
 import { mergeAuthorPerms } from "../services/author-perms";
-import { formatMissing, logChannelMissing, missingPerms, panelChannelMissing } from "../services/bot-perms";
-import { ticketOverwrites } from "../services/overwrites";
+import { formatMissing, logChannelMissing, panelChannelMissing } from "../services/bot-perms";
 import { defaultPanelDeps, type PanelService, panelService } from "../services/panel.service";
+import { type PermProber, ticketWarnings } from "../services/predict";
 import { settings } from "../settings";
 import type { GuildRow, TypeRow } from "../types";
 
-/** Bot permissions in one place, or null when the place can't be found. */
-export interface PermProbe {
-    have: bigint;
-    name: string;
-}
-
 /** Everything the setup needs from the outside, injected so tests never touch the database or Discord. */
-export interface SetupDeps {
+export interface SetupDeps extends PermProber {
     getGuild(guildId: string): Promise<GuildRow>;
     upsertGuild(guildId: string, patch: guildRepo.GuildPatch): Promise<GuildRow>;
     listTypes(guildId: string): Promise<TypeRow[]>;
     insertType(guildId: string, data: typeRepo.NewType): Promise<TypeRow>;
     addEntry(panelId: number, typeId: number): Promise<unknown>;
     panels: Pick<PanelService, "createPanel" | "publishPanel">;
-    botId: string;
-    /** The bot's permissions in a channel or category. */
-    channelPerms(channelId: string): Promise<PermProbe | null>;
-    /** The bot's server-wide permissions, used when no category is chosen. */
-    guildPerms(): Promise<PermProbe>;
 }
 
 /** Handed to every step: where the command ran. */
@@ -202,22 +191,22 @@ async function warnings(deps: SetupDeps, context: SetupContext, guild: GuildRow,
         else out.push(formatMissing(logChannelMissing(log.have), `#${log.name}`, "post logs") ?? "");
     }
 
-    let target: PermProbe | null = null;
-    if (r.categoryId) {
-        target = await deps.channelPerms(r.categoryId);
-        if (!target) out.push(`I can't see <#${r.categoryId}>.`);
+    // Every type that exists, or the default type when there is none yet.
+    const types = (await deps.listTypes(context.guildId)).filter((t) => t.enabled);
+    for (const type of types.length > 0 ? types : [null]) {
+        out.push(
+            ...(await ticketWarnings(deps, {
+                guildId: context.guildId,
+                categoryId: type?.category_id ?? r.categoryId,
+                adminRoleIds: r.adminRoleIds,
+                staffRoleIds: r.staffRoleIds,
+                type,
+                authorPerms: mergeAuthorPerms(guild.author_perms, type?.author_perms),
+            })),
+        );
     }
-    target ??= await deps.guildPerms();
-    const overwrites = ticketOverwrites({
-        guild: { guild_id: context.guildId, admin_role_ids: r.adminRoleIds, staff_role_ids: r.staffRoleIds },
-        type: null,
-        authorId: "0",
-        botId: deps.botId,
-        authorPerms: mergeAuthorPerms(guild.author_perms),
-    });
-    out.push(formatMissing(missingPerms(target.have, overwrites), target.name, "open tickets") ?? "");
 
-    return out.filter(Boolean);
+    return [...new Set(out.filter(Boolean))];
 }
 
 function previewStep(deps: SetupDeps, choices: Choices): FlowStep<SetupContext> {
@@ -331,5 +320,10 @@ export function buildSetupDeps(ctx: GuildCommandContext): SetupDeps {
             const me = ctx.guild.members.me ?? (await ctx.guild.members.fetchMe());
             return { have: me.permissions.bitfield, name: ctx.guild.name };
         },
+        roles: (ids) =>
+            ids.flatMap((id) => {
+                const role = ctx.guild.roles.cache.get(id);
+                return role ? [{ id, mentionable: role.mentionable }] : [];
+            }),
     };
 }

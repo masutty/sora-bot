@@ -68,6 +68,50 @@ describe("close log", () => {
         expect(json).not.toContain("<#c1>");
     });
 
+    test("every re-uploaded attachment is a File component of the container", () => {
+        const container = buildLogContainer({
+            ...base,
+            transcript: "ticket-7.html",
+            attachments: ["1-a.png", "2-b.txt"],
+        }).toJSON();
+        const files = JSON.stringify(container).match(/attachment:\/\/[^"]+/g);
+        expect(files).toEqual(["attachment://ticket-7.html", "attachment://1-a.png", "attachment://2-b.txt"]);
+    });
+
+    test("a failed post is retried once with the transcript alone", async () => {
+        const f = fakes();
+        const posts: { files: string[]; json: string }[] = [];
+        f.deps.send = async (_c, payload) => {
+            posts.push({ files: (payload.files ?? []).map((x) => x.name), json: JSON.stringify(payload.components[0]?.toJSON()) });
+            if (posts.length === 1) throw new Error("too big");
+        };
+        const html = { name: "ticket-7.html", data: new Uint8Array(1) };
+        const photo = { name: "1-a.png", data: new Uint8Array(1) };
+        const plain = { name: "ticket-7.html", data: new Uint8Array(2) };
+        await logEvent(f.deps, guild({ log_events: ["close"] }), {
+            ...base,
+            transcript: "ticket-7.html",
+            files: [html, photo],
+            attachments: ["1-a.png"],
+            fallback: plain,
+        });
+        expect(posts.map((p) => p.files)).toEqual([["ticket-7.html", "1-a.png"], ["ticket-7.html"]]);
+        expect(posts[0]?.json).toContain("attachment://1-a.png");
+        expect(posts[1]?.json).not.toContain("attachment://1-a.png");
+        expect(f.warns).toHaveLength(1);
+    });
+
+    test("without a fallback a failed close log is not retried", async () => {
+        const f = fakes();
+        let tries = 0;
+        f.deps.send = async () => {
+            tries++;
+            throw new Error("boom");
+        };
+        await logEvent(f.deps, guild({ log_events: ["close"] }), { ...base, files: [{ name: "ticket-7.html", data: new Uint8Array(1) }] });
+        expect(tries).toBe(1);
+    });
+
     test("says Not claimed, notes a failed DM and posts the files", async () => {
         const json = JSON.stringify(buildLogContainer({ ...base, dmFailed: true }).toJSON());
         expect(json).toContain("Not claimed");

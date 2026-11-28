@@ -242,28 +242,37 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
             const reason = ctx.args.getString("reason")?.trim() || null;
             if (reason) {
                 await ctx.defer({ ephemeral: true });
-                const r = await deps.service.close({ ticketId: ticket.id, actor, reason });
+                // The channel is deleted only after the answer, so the answer never meets a deleted channel.
+                const r = await deps.service.close({ ticketId: ticket.id, actor, reason, deferDelete: true });
                 await say(ctx, r.ok ? `Ticket #${ticket.number} closed.` : r.reason, true);
+                if (r.ok) await r.finish();
                 return;
             }
             const access = canClose(actor, guild, type, ticket);
             if (!access.ok) throw new TicketsError(access.reason);
-            await ctx.open(
-                confirm({
-                    name: "tickets.close",
-                    title: `Close ticket #${ticket.number}?`,
-                    body: "The channel is deleted and a transcript is saved.",
-                    color: RED,
-                    confirmLabel: "Close",
-                    onConfirm: async () => {
-                        const r = await deps.service.close({ ticketId: ticket.id, actor });
-                        if (!r.ok) throw new TicketsError(r.reason);
-                        return EmbedFormatter.success(`Ticket #${ticket.number} closed.`);
-                    },
-                }),
-                undefined,
-                { ephemeral: true },
-            );
+            // The confirm paints its final screen after `onConfirm`, so the channel is deleted once that is done.
+            let finish: (() => Promise<void>) | undefined;
+            try {
+                await ctx.open(
+                    confirm({
+                        name: "tickets.close",
+                        title: `Close ticket #${ticket.number}?`,
+                        body: "The channel is deleted and a transcript is saved.",
+                        color: RED,
+                        confirmLabel: "Close",
+                        onConfirm: async () => {
+                            const r = await deps.service.close({ ticketId: ticket.id, actor, deferDelete: true });
+                            if (!r.ok) throw new TicketsError(r.reason);
+                            finish = r.finish;
+                            return EmbedFormatter.success(`Ticket #${ticket.number} closed.`);
+                        },
+                    }),
+                    undefined,
+                    { ephemeral: true },
+                );
+            } finally {
+                await finish?.();
+            }
             return;
         }
         case "transfer": {
@@ -299,6 +308,8 @@ export default defineCommand({
     showOnHelp: true,
     guildOnly: true,
     options: buildTicketOptions(),
+    // The settings screens are private to the admin: slash only, like their Ticket Admin check.
+    subcommandModes: { setup: "slash", config: "slash", panel: "slash" },
 
     async run(ctx) {
         await runTicket(ctx, defaultTicketCommandDeps(ctx));

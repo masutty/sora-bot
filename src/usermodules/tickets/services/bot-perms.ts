@@ -1,5 +1,5 @@
 import { PermissionFlagsBits } from "discord.js";
-import type { OverwriteSpec } from "./overwrites";
+import { type OverwriteSpec, ungrantableBits } from "./overwrites";
 
 const P = PermissionFlagsBits;
 
@@ -10,21 +10,9 @@ export function permissionName(bit: bigint): string {
     return NAMES.get(bit) ?? `permission ${bit}`;
 }
 
-/** Bits the bot must hold to create a channel with these overwrites: every bit allowed or denied, plus ManageChannels and ManageRoles. */
-export function requiredBits(overwrites: readonly OverwriteSpec[]): bigint[] {
-    const set = new Set<bigint>([P.ManageChannels, P.ManageRoles]);
-    for (const o of overwrites) for (const bit of [...o.allow, ...o.deny]) set.add(bit);
-    return [...set];
-}
-
 function missingNames(have: bigint, required: readonly bigint[]): string[] {
     if (have & P.Administrator) return [];
     return required.filter((bit) => !(have & bit)).map(permissionName);
-}
-
-/** Readable names of the permissions the bot lacks to open a ticket with these overwrites. */
-export function missingPerms(have: bigint, overwrites: readonly OverwriteSpec[]): string[] {
-    return missingNames(have, requiredBits(overwrites));
 }
 
 export const PANEL_CHANNEL_BITS = [P.ViewChannel, P.SendMessages, P.EmbedLinks];
@@ -41,7 +29,7 @@ export function mentionWarning(roles: readonly { id: string; mentionable: boolea
     return `I can't ping ${blocked.map((r) => `<@&${r.id}>`).join(", ")} without **${permissionName(P.MentionEveryone)}**.`;
 }
 
-function joinNames(names: readonly string[]): string {
+export function joinNames(names: readonly string[]): string {
     const bold = names.map((n) => `**${n}**`);
     if (bold.length <= 2) return bold.join(" and ");
     return `${bold.slice(0, -1).join(", ")}, and ${bold[bold.length - 1]}`;
@@ -51,4 +39,23 @@ function joinNames(names: readonly string[]): string {
 export function formatMissing(names: readonly string[], where: string, purpose: string): string | null {
     if (names.length === 0) return null;
     return `I need ${joinNames(names)} in **${where}** to ${purpose}.`;
+}
+
+/** Bits the bot needs to create a ticket channel and set its overwrites at all. */
+const CREATE_BITS = [P.ManageChannels, P.ManageRoles];
+
+/**
+ * What goes wrong when a ticket opens where the bot holds `have`: the permissions it can't work without, and the
+ * overwrite bits it can't set (tickets skip those). Empty when nothing is wrong. Opening never refuses over these.
+ */
+export function ticketProblems(have: bigint, overwrites: readonly OverwriteSpec[], where: string): string[] {
+    const out: string[] = [];
+    const need = formatMissing(missingNames(have, CREATE_BITS), where, "open tickets");
+    if (need) out.push(need);
+    const skipped = ungrantableBits(overwrites, have)
+        .filter((bit) => !CREATE_BITS.includes(bit))
+        .map(permissionName);
+    if (skipped.length > 0)
+        out.push(`I can't set ${joinNames(skipped)} in **${where}**, so tickets skip ${skipped.length === 1 ? "it" : "them"}.`);
+    return out;
 }

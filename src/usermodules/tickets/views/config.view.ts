@@ -1,11 +1,22 @@
 import { ButtonStyle } from "discord.js";
-import { confirm, defineView, type GuildCommandContext, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
+import {
+    confirm,
+    defineView,
+    type GuildCommandContext,
+    type HandlerContext,
+    type HandlerResult,
+    paginationHandlers,
+    type ViewDefinition,
+} from "@/define";
 import { EmbedFormatter } from "@/utils/format";
 import * as guildRepo from "../repository/guilds.repository";
 import * as typeRepo from "../repository/types.repository";
 import { AUTHOR_PERM_KEYS, mergeAuthorPerms } from "../services/author-perms";
+import { formatMissing, logChannelMissing } from "../services/bot-perms";
 import { defaultPanelDeps, type PanelService, panelService } from "../services/panel.service";
+import { mentionWarnings, type PermProber, ticketWarnings } from "../services/predict";
 import { TEMPLATE_VARIABLES } from "../services/template";
+import { defaultTicketDeps, syncStaffOverwrites } from "../services/ticket.service";
 import { settings } from "../settings";
 import type { AuthorPerms, GuildRow, LogEvent, MentionMode, Question, TypeRow } from "../types";
 import {
@@ -44,6 +55,8 @@ export interface ConfigState {
     page: number;
     typeId: number | null;
     questionIndex: number | null;
+    /** Bot-permission problems of the screen shown; see `screenWarnings`. */
+    warnings: string[];
 }
 
 type Ctx = HandlerContext<ConfigState, void>;
@@ -61,6 +74,10 @@ export interface ConfigDeps {
     duplicateType(id: number, name: string): Promise<TypeRow | null>;
     /** Both refreshers never throw. */
     panels: Pick<PanelService, "refreshPanelsForType" | "refreshGuildPanels">;
+    /** What the bot can do in the places the screens point at, for the permission warnings. */
+    probe: PermProber;
+    /** Puts the role overwrites of the guild's open tickets back in line with the role lists; never throws. */
+    resyncRoles(guildId: string): Promise<void>;
     /** Opens the panel manager from the Panels section; without it the section's button is disabled. */
     openPanels?: (c: Ctx) => Promise<void>;
 }
@@ -81,6 +98,61 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
     const saveGuild = async (c: Ctx, patch: guildRepo.GuildPatch) => {
         c.state.guild = await deps.upsertGuild(guildId, patch);
     };
+
+    /** Saves a role list, then fixes the overwrites of the tickets that are open. */
+    const saveRoles = async (c: Ctx, patch: guildRepo.GuildPatch) => {
+        await saveGuild(c, patch);
+        await deps.resyncRoles(guildId);
+    };
+
+    /** Bot-permission problems of the screen shown. A failed lookup shows none. */
+    async function screenWarnings(s: ConfigState): Promise<string[]> {
+        const { guild } = s;
+        const t = currentType(s);
+        try {
+            switch (s.screen) {
+                case "general":
+                case "roles":
+                case "perms":
+                    return await ticketWarnings(deps.probe, {
+                        guildId,
+                        categoryId: guild.default_category_id,
+                        adminRoleIds: guild.admin_role_ids,
+                        staffRoleIds: guild.staff_role_ids,
+                        type: null,
+                        authorPerms: mergeAuthorPerms(guild.author_perms),
+                    });
+                case "typeRoles":
+                case "typeCategory":
+                case "typePerms":
+                case "mention": {
+                    if (!t) return [];
+                    const target = {
+                        guildId,
+                        categoryId: t.category_id ?? guild.default_category_id,
+                        adminRoleIds: guild.admin_role_ids,
+                        staffRoleIds: guild.staff_role_ids,
+                        type: t,
+                        authorPerms: mergeAuthorPerms(guild.author_perms, t.author_perms),
+                    };
+                    return s.screen === "mention"
+                        ? await mentionWarnings(deps.probe, target.categoryId, target)
+                        : await ticketWarnings(deps.probe, target);
+                }
+                case "logs": {
+                    if (!guild.log_channel_id) return [];
+                    const log = await deps.probe.channelPerms(guild.log_channel_id);
+                    if (!log) return [`I can't see <#${guild.log_channel_id}>.`];
+                    const missing = formatMissing(logChannelMissing(log.have), `#${log.name}`, "post logs");
+                    return missing ? [missing] : [];
+                }
+                default:
+                    return [];
+            }
+        } catch {
+            return [];
+        }
+    }
 
     /** The type in the editor, or null (and back to the list) when it is gone. */
     async function typeOf(c: Ctx): Promise<TypeRow | null> {
@@ -163,6 +235,20 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
         await patchType(c, { author_perms: { ...(t.author_perms ?? {}), [key]: !effective[key] } });
     };
 
+    /** Runs every handler, then refreshes the warnings of the screen it leaves the view on. */
+    function withWarnings(handlers: Record<string, (c: Ctx) => HandlerResult<ConfigState>>) {
+        const wrapped = Object.entries(handlers).map(([key, handler]) => [
+            key,
+            async (c: Ctx) => {
+                const next = (await handler(c)) as ConfigState | undefined;
+                const s = next ?? c.state;
+                s.warnings = await screenWarnings(s);
+                return next;
+            },
+        ]);
+        return Object.fromEntries(wrapped) as Record<string, (c: Ctx) => Promise<ConfigState | undefined>>;
+    }
+
     function openType(slot: number) {
         return (c: Ctx) => {
             const t = c.state.types[c.state.page * TYPES_PER_PAGE + slot];
@@ -189,13 +275,13 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
         access: "invoker",
         initial: async () => {
             const [guild, types] = await Promise.all([deps.getGuild(guildId), deps.listTypes(guildId)]);
-            return { screen: "overview", guild, types, page: 0, typeId: null, questionIndex: null };
+            return { screen: "overview", guild, types, page: 0, typeId: null, questionIndex: null, warnings: [] };
         },
         render: (s, kit) =>
             renderGeneralScreens(s, kit, deps.openPanels !== undefined) ??
             renderTypeScreens(s, kit) ??
             (renderGeneralScreens({ ...s, screen: "overview" }, kit, false) as never),
-        on: {
+        on: withWarnings({
             ...paginationHandlers<ConfigState>({ pages: (s) => typePageCount(s.types.length) }),
             ...Object.fromEntries(Array.from({ length: TYPES_PER_PAGE }, (_, i) => [`open:${i}`, openType(i)])),
             ...Object.fromEntries(Array.from({ length: settings.maxQuestions }, (_, i) => [`question:${i}`, openQuestion(i)])),
@@ -238,8 +324,8 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
             },
             authorClose: (c) => saveGuild(c, { author_can_close: !c.state.guild.author_can_close }),
             category: (c) => saveGuild(c, { default_category_id: c.values[0] ?? null }),
-            adminRoles: (c) => saveGuild(c, { admin_role_ids: c.values }),
-            staffRoles: (c) => saveGuild(c, { staff_role_ids: c.values }),
+            adminRoles: (c) => saveRoles(c, { admin_role_ids: c.values }),
+            staffRoles: (c) => saveRoles(c, { staff_role_ids: c.values }),
             logChannel: (c) => saveGuild(c, { log_channel_id: c.values[0] ?? null }),
             logEvents: (c) => saveGuild(c, { log_events: c.values as LogEvent[] }),
             dmTranscript: (c) => saveGuild(c, { dm_transcript: !c.state.guild.dm_transcript }),
@@ -268,7 +354,10 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
                 const t = await typeOf(c);
                 if (t) await patchType(c, { enabled: !t.enabled }, true);
             },
-            typeStaff: (c) => patchType(c, { staff_role_ids: c.values }),
+            typeStaff: async (c) => {
+                await patchType(c, { staff_role_ids: c.values });
+                await deps.resyncRoles(guildId);
+            },
             typeCategory: (c) => patchType(c, { category_id: c.values[0] ?? null }),
             categoryDefault: (c) => patchType(c, { category_id: null }),
             permsDefault: (c) => patchType(c, { author_perms: null }),
@@ -369,7 +458,7 @@ export function configView(deps: ConfigDeps): ViewDefinition<ConfigState, void, 
                 await patchType(c, { questions: list });
                 Object.assign(c.state, { screen: "questions", questionIndex: null });
             },
-        },
+        }),
     });
 }
 
@@ -377,6 +466,24 @@ const questionFields = (q?: Question) => [
     { key: "label", label: "Question", required: true, maxLength: settings.limits.inputLabel, value: q?.label },
     { key: "placeholder", label: "Placeholder", required: false, maxLength: settings.limits.placeholder, value: q?.placeholder },
 ];
+
+/** The bot's permissions and the roles of the server, looked up in the cache. */
+function configProbe(ctx: GuildCommandContext): PermProber {
+    const panelDeps = defaultPanelDeps(ctx.client);
+    return {
+        botId: ctx.client.user?.id ?? "",
+        channelPerms: panelDeps.channelPerms,
+        async guildPerms() {
+            const me = ctx.guild.members.me ?? (await ctx.guild.members.fetchMe());
+            return { have: me.permissions.bitfield, name: ctx.guild.name };
+        },
+        roles: (ids) =>
+            ids.flatMap((id) => {
+                const role = ctx.guild.roles.cache.get(id);
+                return role ? [{ id, mentionable: role.mentionable }] : [];
+            }),
+    };
+}
 
 /** Production deps: the repositories and a panel service bound to the bot client. */
 export function buildConfigDeps(ctx: GuildCommandContext, extra: Pick<ConfigDeps, "openPanels"> = {}): ConfigDeps {
@@ -391,6 +498,8 @@ export function buildConfigDeps(ctx: GuildCommandContext, extra: Pick<ConfigDeps
         moveType: typeRepo.moveType,
         duplicateType: typeRepo.duplicateType,
         panels: panelService(defaultPanelDeps(ctx.client)),
+        probe: configProbe(ctx),
+        resyncRoles: (id) => syncStaffOverwrites(defaultTicketDeps(ctx.client), id),
         ...extra,
     };
 }

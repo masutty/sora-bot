@@ -4,7 +4,21 @@ import { mergeAuthorPerms } from "../services/author-perms";
 import { settings } from "../settings";
 import type { MentionMode, Question, TypeRow } from "../types";
 import { colorLabel } from "./config.input";
-import { backRow, box, button, COMPACT, headline, note, permItems, roles, status, toggle, typeTitle, wrap } from "./config.screens";
+import {
+    addWarnings,
+    backRow,
+    box,
+    button,
+    COMPACT,
+    headline,
+    note,
+    permItems,
+    roles,
+    status,
+    toggle,
+    typeTitle,
+    wrap,
+} from "./config.screens";
 import type { ConfigState } from "./config.view";
 
 export const TYPES_PER_PAGE = settings.listPerPage;
@@ -121,7 +135,7 @@ function typeEditor(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     return wrap(container);
 }
 
-function staffRoles(kit: RenderKit, t: TypeRow): ViewRender {
+function staffRoles(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: staff roles`);
     container.addTextDisplayComponents((td) => td.setContent(note("Leave it empty to use the general staff roles.")));
@@ -134,11 +148,12 @@ function staffRoles(kit: RenderKit, t: TypeRow): ViewRender {
         ),
     );
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit, "type"));
     return wrap(container);
 }
 
-function category(kit: RenderKit, t: TypeRow): ViewRender {
+function category(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: category`);
     container.addTextDisplayComponents((td) => td.setContent(`**Category:** ${t.category_id ? `<#${t.category_id}>` : "Server default"}`));
@@ -151,6 +166,7 @@ function category(kit: RenderKit, t: TypeRow): ViewRender {
         ),
     );
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(
         backRow(
             kit,
@@ -166,6 +182,7 @@ function typePerms(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     headline(container, `## ${typeTitle(t)}: author permissions`);
     addItems(container, permItems(kit, mergeAuthorPerms(s.guild.author_perms, t.author_perms), "typePerm"), COMPACT);
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(
         backRow(
             kit,
@@ -176,7 +193,7 @@ function typePerms(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     return wrap(container);
 }
 
-function mention(kit: RenderKit, t: TypeRow): ViewRender {
+function mention(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: mentions`);
     container.addTextDisplayComponents((td) => td.setContent(note("The author is always pinged.")));
@@ -204,6 +221,7 @@ function mention(kit: RenderKit, t: TypeRow): ViewRender {
         );
     }
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit, "type"));
     return wrap(container);
 }
@@ -284,13 +302,13 @@ export function renderTypeScreens(s: ConfigState, kit: RenderKit): ViewRender | 
         case "type":
             return typeEditor(s, kit, t);
         case "typeRoles":
-            return staffRoles(kit, t);
+            return staffRoles(s, kit, t);
         case "typeCategory":
-            return category(kit, t);
+            return category(s, kit, t);
         case "typePerms":
             return typePerms(s, kit, t);
         case "mention":
-            return mention(kit, t);
+            return mention(s, kit, t);
         case "questions":
             return questions(kit, t);
         case "question": {

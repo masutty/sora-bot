@@ -39,6 +39,13 @@ export const wrap = (container: ContainerBuilder, ...rest: Row[]): ViewRender =>
 });
 
 export const note = (text: string) => `-# ${text}`;
+
+/** The bot-permission warnings of a screen, as one text; nothing when there are none. */
+export function addWarnings(container: ContainerBuilder, warnings: readonly string[]): void {
+    if (warnings.length === 0) return;
+    container.addTextDisplayComponents((td) => td.setContent(warnings.map((w) => `⚠️ ${w}`).join("\n")));
+    addDivider(container);
+}
 export const roles = (ids: readonly string[], empty = "None") => (ids.length > 0 ? ids.map((id) => `<@&${id}>`).join(", ") : empty);
 export const typeTitle = (t: { emoji: string | null; name: string }) => (t.emoji ? `${t.emoji} ${t.name}` : t.name);
 export const status = (enabled: boolean) => (enabled ? "✅ Enabled" : "❌ Disabled");
@@ -141,6 +148,7 @@ function general(s: ConfigState, kit: RenderKit): ViewRender {
         ),
     );
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit));
     return wrap(container);
 }
@@ -164,6 +172,7 @@ function rolesScreen(s: ConfigState, kit: RenderKit): ViewRender {
     );
     container.addActionRowComponents(select("staffRoles", guild.staff_role_ids));
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit));
     return wrap(container);
 }
@@ -173,6 +182,7 @@ function permsScreen(s: ConfigState, kit: RenderKit): ViewRender {
     headline(container, "## Author permissions");
     addItems(container, permItems(kit, mergeAuthorPerms(s.guild.author_perms), "perm"), COMPACT);
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit));
     return wrap(container);
 }
@@ -223,6 +233,7 @@ function logs(s: ConfigState, kit: RenderKit): ViewRender {
         COMPACT,
     );
     addDivider(container);
+    addWarnings(container, s.warnings);
     container.addActionRowComponents(backRow(kit));
     return wrap(container);
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DiscordAPIError, PermissionFlagsBits } from "discord.js";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
 import type { TicketLogEvent } from "./log.service";
+import type { OverwriteSpec } from "./overwrites";
 import { openTicket, type TicketDeps } from "./ticket.service";
 
 const ALL = ((1n << 50n) - 1n) & ~PermissionFlagsBits.Administrator;
@@ -34,7 +35,8 @@ const input = { guildId: "g", member, typeId: 3, answers: [] };
 
 function setup(over: Partial<TicketDeps> = {}) {
     const calls = {
-        created: [] as { name: string; parentId: string | null }[],
+        created: [] as { name: string; parentId: string | null; overwrites: OverwriteSpec[] }[],
+        markedDeleted: [] as string[],
         messages: [] as string[],
         logs: [] as TicketLogEvent[],
         deleted: [] as string[],
@@ -61,10 +63,12 @@ function setup(over: Partial<TicketDeps> = {}) {
             }) as TicketRow,
         insertEvent: async () => undefined,
         setControlMessage: async (_id, m) => void calls.control.push(m),
-        guildInfo: async () => ({ name: "Srv", botId: "bot" }),
+        guildInfo: async () => ({ name: "Srv", botId: "bot", roleIds: new Set(["s1", "gone-not"]) }),
+        channelExists: async () => true,
+        markDeleted: async (id) => void calls.markedDeleted.push(id),
         inspectTarget: async () => ({ bits: ALL, where: "Tickets", parentId: "cat" }),
         createChannel: async (_g, spec) => {
-            calls.created.push({ name: spec.name, parentId: spec.parentId });
+            calls.created.push({ name: spec.name, parentId: spec.parentId, overwrites: spec.overwrites });
             return "chan";
         },
         deleteChannel: async (id) => void calls.deleted.push(id),
@@ -83,7 +87,7 @@ describe("openTicket", () => {
         const { deps, calls } = setup();
         const res = await openTicket(deps, input);
         expect(res).toEqual({ ok: true, channelId: "chan", ticketId: 99, number: 5 });
-        expect(calls.created).toEqual([{ name: "ticket-5", parentId: "cat" }]);
+        expect(calls.created.map(({ name, parentId }) => ({ name, parentId }))).toEqual([{ name: "ticket-5", parentId: "cat" }]);
         expect(calls.messages).toEqual(["chan"]);
         expect(calls.control).toEqual(["msg"]);
         expect(calls.logs.map((e) => e.kind)).toEqual(["open"]);
@@ -138,13 +142,61 @@ describe("openTicket", () => {
         expect(await openTicket(one.deps, input)).toEqual({ ok: false, reason: "You already have 1 open ticket: <#a>." });
     });
 
-    test("missing bot permissions are named and nothing is created", async () => {
+    test("bits the bot cannot set are dropped from the overwrites and the ticket still opens", async () => {
         const { deps, calls } = setup({
-            inspectTarget: async () => ({ bits: ALL & ~PermissionFlagsBits.ManageChannels, where: "Tickets", parentId: "cat" }),
+            inspectTarget: async () => ({
+                bits: ALL & ~PermissionFlagsBits.AttachFiles & ~PermissionFlagsBits.SendVoiceMessages & ~PermissionFlagsBits.ManageRoles,
+                where: "Tickets",
+                parentId: "cat",
+            }),
         });
         const res = await openTicket(deps, input);
-        expect(res).toEqual({ ok: false, reason: "I need **Manage Channels** in **Tickets** to open tickets." });
-        expect(calls.created).toHaveLength(0);
+        expect(res.ok).toBe(true);
+        const bits = calls.created[0]?.overwrites.flatMap((o) => [...o.allow, ...o.deny]) ?? [];
+        expect(bits).not.toContain(PermissionFlagsBits.AttachFiles);
+        expect(bits).not.toContain(PermissionFlagsBits.SendVoiceMessages);
+        expect(bits).not.toContain(PermissionFlagsBits.ManageRoles);
+        expect(bits).toContain(PermissionFlagsBits.ViewChannel);
+    });
+
+    test("roles that no longer exist get no overwrite", async () => {
+        const { deps, calls } = setup({
+            getGuild: async () => ({ ...baseGuild, staff_role_ids: ["s1", "deleted"] }),
+        });
+        await openTicket(deps, input);
+        const ids = calls.created[0]?.overwrites.map((o) => o.id);
+        expect(ids).toContain("s1");
+        expect(ids).not.toContain("deleted");
+    });
+
+    test("a denied channel creation gives a readable reason", async () => {
+        const denied = new DiscordAPIError({ code: 50013, message: "Missing Permissions" }, 50013, 403, "POST", "", {} as never);
+        const { deps, calls } = setup({ createChannel: async () => Promise.reject(denied) });
+        const res = await openTicket(deps, input);
+        expect(res).toEqual({
+            ok: false,
+            reason: "I can't create ticket channels here. An admin must give me Manage Channels and Manage Roles.",
+        });
+        expect(calls.messages).toHaveLength(0);
+    });
+
+    test("an open ticket whose channel is gone is closed and does not count", async () => {
+        const open = [{ number: 1, channel_id: "gone" }] as TicketRow[];
+        const { deps, calls } = setup({
+            listOpenByAuthor: async () => open,
+            channelExists: async (id) => id !== "gone",
+        });
+        const res = await openTicket(deps, input);
+        expect(res.ok).toBe(true);
+        expect(calls.markedDeleted).toEqual(["gone"]);
+    });
+
+    test("an open ticket whose channel still exists keeps counting", async () => {
+        const open = [{ number: 1, channel_id: "alive" }] as TicketRow[];
+        const { deps, calls } = setup({ listOpenByAuthor: async () => open });
+        const res = await openTicket(deps, input);
+        expect(res.ok).toBe(false);
+        expect(calls.markedDeleted).toEqual([]);
     });
 
     test("a full category gives a friendly reason", async () => {

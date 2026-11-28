@@ -4,7 +4,9 @@ import {
     DiscordAPIError,
     type Message,
     MessageFlags,
+    OverwriteType,
     PermissionFlagsBits,
+    type PermissionOverwriteOptions,
     RESTJSONErrorCodes,
 } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
@@ -19,6 +21,7 @@ import {
     getTicketByChannel,
     insertTicket,
     listOpenByAuthor,
+    listOpenByGuild,
     takeoverTicket as takeoverRow,
     unclaimTicket as unclaimRow,
     updateTicket,
@@ -29,9 +32,17 @@ import type { GuildRow, Priority, TicketAnswer, TicketEventRow, TicketRow, TypeR
 import { buildTicketMessage, type TicketMessagePayload } from "../views/ticket.render";
 import { type AccessMember, canClaim, canClose, canManage, canTakeover, canUnclaim, isStaffFor } from "./access";
 import { mergeAuthorPerms } from "./author-perms";
-import { formatMissing, missingPerms } from "./bot-perms";
+import { permissionName } from "./bot-perms";
 import { claimChain, defaultLogDeps, type LogDeps, type LogFile, logEvent, type TicketLogEvent } from "./log.service";
-import { memberOverwrite, type OverwriteSpec, staffOverwrites, ticketOverwrites, toDiscordOverwrites } from "./overwrites";
+import {
+    limitToBot,
+    memberOverwrite,
+    type OverwriteSpec,
+    staffOverwrites,
+    ticketOverwrites,
+    toDiscordOverwrites,
+    toEditOptions,
+} from "./overwrites";
 import {
     buildTranscriptHtml,
     extractComponentText,
@@ -73,7 +84,11 @@ export interface TicketDeps {
     insertTicket: typeof insertTicket;
     insertEvent(event: NewTicketEvent): Promise<unknown>;
     setControlMessage(ticketId: number, messageId: string): Promise<unknown>;
-    guildInfo(guildId: string): Promise<{ name: string; botId: string }>;
+    guildInfo(guildId: string): Promise<{ name: string; botId: string; roleIds: ReadonlySet<string> }>;
+    /** False only when Discord says the channel is gone (10003). */
+    channelExists(channelId: string): Promise<boolean>;
+    /** Closes the open ticket of a channel that was deleted by hand. */
+    markDeleted(channelId: string): Promise<unknown>;
     inspectTarget(guildId: string, categoryId: string | null): Promise<TargetInfo>;
     /** Returns the new channel id. Throws the Discord error as is. */
     createChannel(guildId: string, spec: { name: string; parentId: string | null; overwrites: OverwriteSpec[] }): Promise<string>;
@@ -97,6 +112,17 @@ export function isCategoryFull(err: unknown): boolean {
     );
 }
 
+const isDenied = (err: unknown) => err instanceof DiscordAPIError && (err.code === 50013 || err.code === 50001);
+const CANT_CREATE = "I can't create ticket channels here. An admin must give me Manage Channels and Manage Roles.";
+
+/** A readable line for a failed channel edit; the error is logged. */
+function editFailure(err: unknown, what: string): string {
+    logger.warn(`Could not ${what}: ${asError(err).message}`);
+    if (isDenied(err)) return "I can't change this channel's permissions. An admin must give me Manage Channels and Manage Roles.";
+    if (err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel) return "This ticket's channel no longer exists.";
+    return "Discord refused the change. Try again.";
+}
+
 /** Opens a ticket: checks the rules, creates `ticket-N`, stores the row, posts the control message and logs. */
 export async function openTicket(deps: TicketDeps, input: OpenInput): Promise<OpenResult> {
     const lockKey = `${input.guildId}:${input.member.id}`;
@@ -116,7 +142,14 @@ async function open(deps: TicketDeps, input: OpenInput): Promise<OpenResult> {
     if (!type || type.guild_id !== guildId || !type.enabled) return { ok: false, reason: "This ticket type is no longer available." };
 
     const guild = await deps.getGuild(guildId);
-    const openTickets = await deps.listOpenByAuthor(guildId, member.id);
+    const openTickets: TicketRow[] = [];
+    for (const row of await deps.listOpenByAuthor(guildId, member.id)) {
+        if (row.channel_id && !(await deps.channelExists(row.channel_id))) {
+            await deps.markDeleted(row.channel_id).catch((err) => logger.warn(`Could not close ticket ${row.id}: ${asError(err).message}`));
+            continue;
+        }
+        openTickets.push(row);
+    }
     if (openTickets.length >= guild.max_open_per_user) {
         const links = openTickets.map((t) => (t.channel_id ? `<#${t.channel_id}>` : `#${t.number}`)).join(", ");
         const noun = openTickets.length === 1 ? "ticket" : "tickets";
@@ -124,16 +157,19 @@ async function open(deps: TicketDeps, input: OpenInput): Promise<OpenResult> {
     }
 
     const info = await deps.guildInfo(guildId);
-    const overwrites = ticketOverwrites({
-        guild,
-        type,
-        authorId: member.id,
-        botId: info.botId,
-        authorPerms: mergeAuthorPerms(guild.author_perms, type.author_perms),
-    });
     const target = await deps.inspectTarget(guildId, type.category_id ?? guild.default_category_id);
-    const missing = formatMissing(missingPerms(target.bits, overwrites), target.where, "open tickets");
-    if (missing) return { ok: false, reason: missing };
+    const { specs: overwrites, dropped } = limitToBot(
+        ticketOverwrites({
+            guild,
+            type,
+            authorId: member.id,
+            botId: info.botId,
+            authorPerms: mergeAuthorPerms(guild.author_perms, type.author_perms),
+            knownRoleIds: info.roleIds,
+        }),
+        target.bits,
+    );
+    if (dropped.length > 0) logger.warn(`Ticket permissions skipped in guild ${guildId}: ${dropped.map(permissionName).join(", ")}`);
 
     const number = await deps.allocateNumber(guildId);
     let channelId: string;
@@ -141,6 +177,10 @@ async function open(deps: TicketDeps, input: OpenInput): Promise<OpenResult> {
         channelId = await deps.createChannel(guildId, { name: `ticket-${number}`, parentId: target.parentId, overwrites });
     } catch (err) {
         if (isCategoryFull(err)) return { ok: false, reason: "The ticket category is full." };
+        if (isDenied(err)) {
+            logger.warn(`Could not create a ticket channel in guild ${guildId}: ${asError(err).message}`);
+            return { ok: false, reason: CANT_CREATE };
+        }
         throw err;
     }
 
@@ -175,7 +215,7 @@ async function open(deps: TicketDeps, input: OpenInput): Promise<OpenResult> {
 }
 
 export function defaultTicketDeps(client: BotClient, logDeps: LogDeps = defaultLogDeps(client)): TicketActionDeps {
-    return {
+    const deps: TicketActionDeps = {
         locks: sharedLocks,
         getGuild,
         isConfigured: isGuildConfigured,
@@ -187,8 +227,21 @@ export function defaultTicketDeps(client: BotClient, logDeps: LogDeps = defaultL
         setControlMessage: (ticketId, messageId) => updateTicket(ticketId, { controlMessageId: messageId }),
         async guildInfo(guildId) {
             const guild = await client.guilds.fetch(guildId);
-            return { name: guild.name, botId: client.user?.id ?? (await guild.members.fetchMe()).id };
+            return {
+                name: guild.name,
+                botId: client.user?.id ?? (await guild.members.fetchMe()).id,
+                roleIds: new Set(guild.roles.cache.keys()),
+            };
         },
+        async channelExists(channelId) {
+            try {
+                await client.channels.fetch(channelId, { force: true });
+                return true;
+            } catch (err) {
+                return !(err instanceof DiscordAPIError && err.code === RESTJSONErrorCodes.UnknownChannel);
+            }
+        },
+        markDeleted: (channelId) => markChannelDeleted(deps, channelId),
         async inspectTarget(guildId, categoryId) {
             const guild = await client.guilds.fetch(guildId);
             const me = guild.members.me ?? (await guild.members.fetchMe());
@@ -262,15 +315,27 @@ export function defaultTicketDeps(client: BotClient, logDeps: LogDeps = defaultL
             if (channel?.type !== ChannelType.GuildText) throw new Error(`Channel ${channelId} is not a ticket channel`);
             await channel.setParent(parentId, { lockPermissions: false });
         },
+        async roleOverwriteIds(channelId) {
+            const channel = await client.channels.fetch(channelId);
+            if (channel?.type !== ChannelType.GuildText) throw new Error(`Channel ${channelId} is not a ticket channel`);
+            return channel.permissionOverwrites.cache.filter((o) => o.type === OverwriteType.Role).map((o) => o.id);
+        },
         async editOverwrites(channelId, change) {
             const channel = await client.channels.fetch(channelId);
             if (channel?.type !== ChannelType.GuildText) throw new Error(`Channel ${channelId} is not a ticket channel`);
-            const touched = new Set([...change.remove, ...change.set.map((spec) => spec.id)]);
-            const kept = channel.permissionOverwrites.cache
-                .filter((o) => !touched.has(o.id))
-                .map((o) => ({ id: o.id, type: o.type, allow: o.allow.bitfield, deny: o.deny.bitfield }));
-            await channel.permissionOverwrites.set([...kept, ...toDiscordOverwrites(change.set)]);
+            const me = channel.guild.members.me ?? (await channel.guild.members.fetchMe());
+            const { specs, dropped } = limitToBot(change.set, channel.permissionsFor(me)?.bitfield ?? 0n);
+            if (dropped.length > 0)
+                logger.warn(`Ticket permissions skipped in channel ${channelId}: ${dropped.map(permissionName).join(", ")}`);
+            for (const id of change.remove) {
+                if (channel.permissionOverwrites.cache.has(id)) await channel.permissionOverwrites.delete(id);
+            }
+            for (const spec of specs) await channel.permissionOverwrites.edit(spec.id, toEditOptions(spec) as PermissionOverwriteOptions);
         },
+        async isBot(userId) {
+            return (await client.users.fetch(userId).catch(() => null))?.bot ?? false;
+        },
+        listOpenByGuild,
         async fetchMessages(channelId) {
             const channel = await client.channels.fetch(channelId);
             if (!channel?.isTextBased()) return [];
@@ -311,6 +376,7 @@ export function defaultTicketDeps(client: BotClient, logDeps: LogDeps = defaultL
             }
         },
     };
+    return deps;
 }
 
 // ---------------------------------------------------------------------------
@@ -337,8 +403,16 @@ export interface TicketActionDeps extends TicketDeps {
     sendNotice(channelId: string, content: string): Promise<void>;
     /** Moves the channel without syncing the category permissions. */
     setParent(channelId: string, parentId: string | null): Promise<void>;
-    /** Removes the overwrites of `remove`, then sets those of `set`; every other overwrite stays. */
+    /** Ids of the role overwrites on the channel. */
+    roleOverwriteIds(channelId: string): Promise<string[]>;
+    /**
+     * Removes the overwrites of `remove`, then edits those of `set` one by one (bits the bot can't set are dropped);
+     * every other overwrite stays. Throws when Discord refuses.
+     */
     editOverwrites(channelId: string, change: { remove: string[]; set: OverwriteSpec[] }): Promise<void>;
+    /** True when the user is a bot account. */
+    isBot(userId: string): Promise<boolean>;
+    listOpenByGuild(guildId: string): Promise<TicketRow[]>;
     /** Every message of the channel, oldest first. */
     fetchMessages(channelId: string): Promise<TranscriptMessage[]>;
     /** Null when the file cannot be downloaded. */
@@ -364,6 +438,7 @@ const fail = (reason: string) => ({ ok: false as const, reason });
 const GONE = "This ticket no longer exists.";
 const CLOSED = "This ticket is closed.";
 const CHANNEL_DELETED = "Channel deleted";
+const CANT_DELETE = "This ticket is closed. I couldn't delete this channel.";
 const REASON_LOG_MAX = 1000;
 
 async function load(deps: TicketActionDeps, ticketId: number): Promise<Ctx | null> {
@@ -455,6 +530,12 @@ export async function takeoverTicket(
     return { ok: true, ticket };
 }
 
+/** This bot or any other bot account. */
+async function isBotUser(deps: TicketActionDeps, guildId: string, userId: string): Promise<boolean> {
+    const { botId } = await deps.guildInfo(guildId);
+    return userId === botId || (await deps.isBot(userId));
+}
+
 export async function addMember(
     deps: TicketActionDeps,
     input: ActionInput & { userId: string },
@@ -466,10 +547,15 @@ export async function addMember(
     const { ticket, guild, type } = ctx;
     if (!ticket.channel_id) return fail(GONE);
     if (input.userId === ticket.author_id) return fail("The author already has access.");
+    if (await isBotUser(deps, ticket.guild_id, input.userId)) return fail("Bots can't be added to a ticket.");
     if (!(await deps.memberAccess(ticket.guild_id, input.userId))) return fail("That user is not in this server.");
 
     const perms = mergeAuthorPerms(guild.author_perms, type?.author_perms);
-    await deps.editOverwrites(ticket.channel_id, { remove: [], set: [memberOverwrite(input.userId, perms)] });
+    try {
+        await deps.editOverwrites(ticket.channel_id, { remove: [], set: [memberOverwrite(input.userId, perms)] });
+    } catch (err) {
+        return fail(editFailure(err, `add a member to ticket ${ticket.id}`));
+    }
     await deps.insertEvent({ ticketId: ticket.id, kind: "add", actorId: input.actor.id, targetId: input.userId });
     await deps.log(guild, { kind: "members", ticket, actorId: input.actor.id, targetId: input.userId, action: "add" });
     return { ok: true, ticket };
@@ -487,8 +573,13 @@ export async function removeMember(
     const { ticket, guild } = ctx;
     if (!ticket.channel_id) return fail(GONE);
     if (input.userId === ticket.author_id) return fail("The author can't be removed from their ticket.");
+    if (await isBotUser(deps, ticket.guild_id, input.userId)) return fail("Bots can't be removed from a ticket.");
 
-    await deps.editOverwrites(ticket.channel_id, { remove: [input.userId], set: [] });
+    try {
+        await deps.editOverwrites(ticket.channel_id, { remove: [input.userId], set: [] });
+    } catch (err) {
+        return fail(editFailure(err, `remove a member from ticket ${ticket.id}`));
+    }
     await deps.insertEvent({ ticketId: ticket.id, kind: "remove", actorId: input.actor.id, targetId: input.userId });
     await deps.log(guild, { kind: "members", ticket, actorId: input.actor.id, targetId: input.userId, action: "remove" });
     return { ok: true, ticket };
@@ -517,6 +608,27 @@ export async function setPriority(
     return { ok: true, ticket };
 }
 
+/** Best effort: puts the staff overwrites of the old type back after a failed transfer. */
+async function restoreStaff(
+    deps: TicketActionDeps,
+    channelId: string,
+    present: string[],
+    guild: GuildRow,
+    oldType: TypeRow | null,
+    roleIds: ReadonlySet<string>,
+): Promise<void> {
+    try {
+        const old = staffOverwrites(guild, oldType, roleIds);
+        const now = await deps.roleOverwriteIds(channelId);
+        await deps.editOverwrites(channelId, {
+            remove: now.filter((id) => id !== guild.guild_id && !present.includes(id)),
+            set: old.filter((spec) => present.includes(spec.id) && !now.includes(spec.id)),
+        });
+    } catch (err) {
+        logger.warn(`Could not restore the permissions of channel ${channelId}: ${asError(err).message}`);
+    }
+}
+
 /**
  * Changes the type: moves the channel to the new category (permissions not synced), swaps the staff overwrites,
  * and clears the claim when the claimer is not staff of the new type (Ticket Admins always are).
@@ -537,17 +649,21 @@ export async function transferTicket(
     if (!newType || newType.guild_id !== guild.guild_id || !newType.enabled) return fail("This ticket type is no longer available.");
     if (newType.id === ctx.ticket.type_id) return fail("This ticket already has that type.");
 
-    const newStaff = staffOverwrites(guild, newType);
+    const info = await deps.guildInfo(guild.guild_id);
+    const newStaff = staffOverwrites(guild, newType, info.roleIds);
     const target = await deps.inspectTarget(guild.guild_id, newType.category_id ?? guild.default_category_id);
-    const missing = formatMissing(missingPerms(target.bits, newStaff), target.where, "transfer tickets");
-    if (missing) return fail(missing);
 
-    await deps.setParent(channelId, target.parentId);
-    const keep = new Set(newStaff.map((s) => s.id));
-    const stale = staffOverwrites(guild, oldType)
-        .map((s) => s.id)
-        .filter((id) => !keep.has(id));
-    await deps.editOverwrites(channelId, { remove: stale, set: newStaff });
+    // Overwrites first, then the move; a failure leaves the row untouched and puts the overwrites back.
+    let present: string[] = [];
+    try {
+        present = await deps.roleOverwriteIds(channelId);
+        const keep = new Set([guild.guild_id, ...newStaff.map((s) => s.id)]);
+        await deps.editOverwrites(channelId, { remove: present.filter((id) => !keep.has(id)), set: newStaff });
+        await deps.setParent(channelId, target.parentId);
+    } catch (err) {
+        await restoreStaff(deps, channelId, present, guild, oldType, info.roleIds);
+        return fail(editFailure(err, `transfer ticket ${ctx.ticket.id}`));
+    }
 
     let ticket = await deps.updateTicket(ctx.ticket.id, { typeId: newType.id, typeName: newType.name });
     if (!ticket) return fail(GONE);
@@ -606,34 +722,57 @@ async function closeLogBase(deps: TicketActionDeps, closed: TicketRow, closedBy:
 }
 
 interface BuiltTranscript {
+    /** The log copy: re-uploaded attachments are noted as saved in the log message. */
     transcript: LogFile;
+    /** The same transcript linking the original URLs: for the DM and as the fallback of a failed log. */
+    plain: LogFile;
     attachments: LogFile[];
     serverName: string;
 }
 
-/** Fetches the channel, re-uploads the attachments that fit the budget and builds the HTML. */
-async function buildTranscript(deps: TicketActionDeps, ticket: TicketRow, channelId: string): Promise<BuiltTranscript> {
+const encodeHtml = (html: string): Uint8Array => new TextEncoder().encode(html);
+
+/** Fetches the channel, re-uploads the attachments that fit the budget (only when `save`) and builds the HTML. */
+async function buildTranscript(deps: TicketActionDeps, ticket: TicketRow, channelId: string, save: boolean): Promise<BuiltTranscript> {
     const [info, authorName, messages] = await Promise.all([
         deps.guildInfo(ticket.guild_id),
         deps.memberName(ticket.guild_id, ticket.author_id),
         deps.fetchMessages(channelId),
     ]);
+    const fileName = `ticket-${ticket.number}.html`;
+    const page = (saved: SavedAttachment[], linkOriginals: boolean): LogFile => ({
+        name: fileName,
+        data: encodeHtml(buildTranscriptHtml({ ticket, serverName: info.name, authorName, messages, saved, linkOriginals })),
+    });
+    const plain = page([], true);
+    if (!save) return { transcript: plain, plain, attachments: [], serverName: info.name };
+
+    // The transcript counts against the upload budget too.
     const maxBytes = settings.maxLogUploadBytes;
-    const planned = planAttachments(messages, { maxBytes, maxFiles: settings.maxLogFiles - 1 });
+    const budget = maxBytes - plain.data.byteLength;
+    const planned = planAttachments(messages, { maxBytes: budget, maxFiles: settings.maxLogFiles - 1 });
     const saved: SavedAttachment[] = [];
     const attachments: LogFile[] = [];
     let total = 0;
     for (const [index, attachment] of planned.entries()) {
         const data = await deps.download(attachment.url).catch(() => null);
-        if (!data || total + data.byteLength > maxBytes) continue;
+        if (!data || total + data.byteLength > budget) continue;
         total += data.byteLength;
         const name = `${index + 1}-${safeFileName(attachment.name)}`;
         saved.push({ id: attachment.id, fileName: name });
         attachments.push({ name, data });
     }
-    const html = buildTranscriptHtml({ ticket, serverName: info.name, authorName, messages, saved });
-    const transcript = { name: `ticket-${ticket.number}.html`, data: new TextEncoder().encode(html) };
-    return { transcript, attachments, serverName: info.name };
+    if (saved.length === 0) return { transcript: page([], false), plain, attachments, serverName: info.name };
+
+    // The "saved" notes make the page a little bigger: drop the last attachments until everything fits.
+    let transcript = page(saved, false);
+    while (attachments.length > 0 && total + transcript.data.byteLength > maxBytes) {
+        const dropped = attachments.pop() as LogFile;
+        saved.pop();
+        total -= dropped.data.byteLength;
+        transcript = page(saved, false);
+    }
+    return { transcript: attachments.length > 0 ? transcript : page([], false), plain, attachments, serverName: info.name };
 }
 
 /**
@@ -642,8 +781,8 @@ async function buildTranscript(deps: TicketActionDeps, ticket: TicketRow, channe
  */
 export async function closeTicket(
     deps: TicketActionDeps,
-    input: ActionInput & { reason?: string | null },
-): Promise<ActionResult<{ ticket: TicketRow; dmFailed: boolean }>> {
+    input: ActionInput & { reason?: string | null; deferDelete?: boolean },
+): Promise<ActionResult<{ ticket: TicketRow; dmFailed: boolean; finish: () => Promise<void> }>> {
     const ctx = await load(deps, input.ticketId);
     if (!ctx) return fail(GONE);
     const access = canClose(input.actor, ctx.guild, ctx.type, ctx.ticket);
@@ -659,7 +798,7 @@ export async function closeTicket(
     const logsClose = guild.log_events.includes("close") && guild.log_channel_id !== null;
     let built: BuiltTranscript | null = null;
     if (channelId && (logsClose || guild.dm_transcript)) {
-        built = await buildTranscript(deps, closed, channelId).catch((err) => {
+        built = await buildTranscript(deps, closed, channelId, logsClose).catch((err) => {
             logger.error(asError(err));
             return null;
         });
@@ -668,22 +807,58 @@ export async function closeTicket(
     let dmFailed = false;
     if (built && guild.dm_transcript) {
         const content = `Here is the transcript of your ticket #${closed.number} in **${built.serverName}**.`;
-        dmFailed = !(await deps.dm(closed.author_id, { content, files: [built.transcript] }).catch(() => false));
+        dmFailed = !(await deps.dm(closed.author_id, { content, files: [built.plain] }).catch(() => false));
     }
 
     await deps.log(guild, {
         ...(await closeLogBase(deps, closed, input.actor.id, reason)),
         transcript: built?.transcript.name,
         files: built ? [built.transcript, ...built.attachments] : undefined,
+        attachments: built?.attachments.map((a) => a.name),
+        fallback: built && built.attachments.length > 0 ? built.plain : undefined,
         dmFailed,
     });
 
-    if (channelId) {
-        await deps
-            .deleteChannel(channelId)
-            .catch((err) => logger.warn(`Could not delete the channel of ticket ${closed.id}: ${asError(err).message}`));
+    // With `deferDelete` the caller finishes after it answered, so its last edit never meets a deleted channel.
+    const finish = async () => {
+        if (!channelId) return;
+        try {
+            await deps.deleteChannel(channelId);
+        } catch (err) {
+            logger.error(asError(err));
+            await deps
+                .sendNotice(channelId, CANT_DELETE)
+                .catch((e) => logger.warn(`Could not post the close notice of ticket ${closed.id}: ${asError(e).message}`));
+        }
+    };
+    if (!input.deferDelete) await finish();
+    return { ok: true, ticket: closed, dmFailed, finish };
+}
+
+/**
+ * Re-applies the staff and admin overwrites of every open ticket of the guild after a role list changed: roles that
+ * are no longer staff lose their overwrite, new ones get it. Never throws.
+ */
+export async function syncStaffOverwrites(deps: TicketActionDeps, guildId: string): Promise<void> {
+    try {
+        const [guild, info, tickets] = await Promise.all([deps.getGuild(guildId), deps.guildInfo(guildId), deps.listOpenByGuild(guildId)]);
+        const types = new Map<number, TypeRow | null>();
+        for (const ticket of tickets) {
+            const channelId = ticket.channel_id;
+            if (!channelId) continue;
+            try {
+                if (ticket.type_id && !types.has(ticket.type_id)) types.set(ticket.type_id, await deps.getType(ticket.type_id));
+                const wanted = staffOverwrites(guild, ticket.type_id ? (types.get(ticket.type_id) ?? null) : null, info.roleIds);
+                const keep = new Set([guildId, ...wanted.map((s) => s.id)]);
+                const stale = (await deps.roleOverwriteIds(channelId)).filter((id) => !keep.has(id));
+                await deps.editOverwrites(channelId, { remove: stale, set: wanted });
+            } catch (err) {
+                logger.warn(`Could not sync the roles of ticket ${ticket.id}: ${asError(err).message}`);
+            }
+        }
+    } catch (err) {
+        logger.warn(`Could not sync the ticket roles of guild ${guildId}: ${asError(err).message}`);
     }
-    return { ok: true, ticket: closed, dmFailed };
 }
 
 /** A ticket channel deleted by hand: the open ticket is closed with reason "Channel deleted", logged, without a transcript. */

@@ -57,7 +57,7 @@ export interface ActionService {
     claim(input: ActionInput): ReturnType<typeof claimTicket>;
     unclaim(input: ActionInput): ReturnType<typeof unclaimTicket>;
     takeover(input: ActionInput & { expectedClaimer: string }): ReturnType<typeof takeoverTicket>;
-    close(input: ActionInput & { reason?: string | null }): ReturnType<typeof closeTicket>;
+    close(input: ActionInput & { reason?: string | null; deferDelete?: boolean }): ReturnType<typeof closeTicket>;
     addMember(input: ActionInput & { userId: string }): ReturnType<typeof addMember>;
     removeMember(input: ActionInput & { userId: string }): ReturnType<typeof removeMember>;
     setPriority(input: ActionInput & { priority: Priority }): ReturnType<typeof setPriority>;

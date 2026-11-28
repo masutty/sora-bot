@@ -3,7 +3,7 @@ import { addDivider, addItems, type Item, type RenderKit, type ViewRender } from
 import { NO_PINGS } from "@/utils/format";
 import { settings } from "../settings";
 import type { Layout } from "../types";
-import { buildPanelPayload } from "./panel.render";
+import { buildPanelPayload, measure, PANEL_LIMITS } from "./panel.render";
 import { entriesScreens } from "./panel-entries.screens";
 import { currentPanel, hex, type ManagerScreen, type ManagerState, refusalText, visibleOf } from "./panel-manager.state";
 import { accent, listFooter, type Parts, pageSlice, row, text } from "./panel-manager.ui";
@@ -166,10 +166,20 @@ function disabled(node: unknown): unknown {
     return copy;
 }
 
+/** The Back row of the preview: one action row and its button. */
+const BACK_ROW_COMPONENTS = 2;
+
 function previewScreen(s: ManagerState, kit: RenderKit): Parts {
     const panel = currentPanel(s);
     if (!panel) return listScreen(s, kit);
     const built = buildPanelPayload(panel, visibleOf(s)).components.map((c) => disabled(c.toJSON()));
+    // The Back row (row + button) shares the message with the panel.
+    const needed = measure(built).components + BACK_ROW_COMPONENTS;
+    if (needed > PANEL_LIMITS.components) {
+        const box = accent(panel.color);
+        text(box, `## Preview\nThis preview needs ${needed} components; a message holds ${PANEL_LIMITS.components}.`);
+        return [box, row(kit.button("back", (b) => b.setLabel("Back")))];
+    }
     return [...(built as Parts), row(kit.button("back", (b) => b.setLabel("Back")))];
 }
 

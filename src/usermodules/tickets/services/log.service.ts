@@ -74,6 +74,10 @@ export interface CloseLogEvent {
     transcript?: string;
     /** Transcript plus re-uploaded attachments. */
     files?: LogFile[];
+    /** Names among `files` of the re-uploaded attachments: each is shown as a File component (V2 hides unreferenced ones). */
+    attachments?: string[];
+    /** The transcript alone, sent when the message with the attachments fails. */
+    fallback?: LogFile;
     dmFailed?: boolean;
 }
 
@@ -216,6 +220,7 @@ const RENDERERS: { [K in TicketLogEvent["kind"]]: (event: Extract<TicketLogEvent
         if (event.transcript) {
             box.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
             box.addFileComponents((f) => f.setURL(`attachment://${event.transcript}`));
+            for (const name of event.attachments ?? []) box.addFileComponents((f) => f.setURL(`attachment://${name}`));
         }
         return box;
     },
@@ -242,9 +247,21 @@ export async function logEvent(
         }
         await deps.send(channelId, { components: [buildLogContainer(event)], files: event.kind === "close" ? event.files : undefined });
     } catch (err) {
-        deps.warn(
-            `Failed to post a ${event.kind} ticket log in guild ${guild.guild_id}: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        deps.warn(failure(guild.guild_id, event.kind, err));
+        if (event.kind === "close" && event.fallback) await retryTranscriptOnly(deps, guild.guild_id, channelId, event, event.fallback);
+    }
+}
+
+const failure = (guildId: string, kind: string, err: unknown) =>
+    `Failed to post a ${kind} ticket log in guild ${guildId}: ${err instanceof Error ? err.message : String(err)}`;
+
+/** One more try for a close log whose attachments made the message fail: the transcript alone, as the only file. */
+async function retryTranscriptOnly(deps: LogDeps, guildId: string, channelId: string, event: CloseLogEvent, fallback: LogFile) {
+    const plain: CloseLogEvent = { ...event, transcript: fallback.name, files: [fallback], attachments: [], fallback: undefined };
+    try {
+        await deps.send(channelId, { components: [buildLogContainer(plain)], files: plain.files });
+    } catch (err) {
+        deps.warn(failure(guildId, event.kind, err));
     }
 }
 

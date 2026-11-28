@@ -361,6 +361,22 @@ describe("refresh", () => {
         await s.service.refreshGuildPanels("g");
     });
 
+    test("a panel with nothing to show is edited to the empty line, single layout included", async () => {
+        const s = setup({ types: [type(1, { enabled: false })] });
+        const single = await mk(s, { channel_id: "c1", message_id: "ms", layout: "single" });
+        const classic = await mk(s, { channel_id: "c1", message_id: "mc" });
+        await s.add(single, 1);
+        await s.add(classic, 1);
+        const bodies: string[] = [];
+        s.deps.edit = async (_c, m, payload) => {
+            bodies.push(`${m}:${JSON.stringify(payload.components)}`);
+            return "ok";
+        };
+        await s.service.refreshGuildPanels("g");
+        expect(bodies).toHaveLength(2);
+        for (const body of bodies) expect(body).toContain("No ticket types are open right now.");
+    });
+
     test("refreshGuildPanels edits every posted panel of the guild", async () => {
         const s = setup();
         const a = await mk(s, { channel_id: "c1", message_id: "ma" });

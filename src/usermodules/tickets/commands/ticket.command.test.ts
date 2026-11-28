@@ -38,7 +38,7 @@ function setup(opts: Opts) {
     const opened: unknown[] = [];
     const ok = (name: string) => async (input: unknown) => {
         log.push({ name, input });
-        return { ok: true, ticket: { type_name: "Type 2" }, unclaimedId: null };
+        return { ok: true, ticket: { type_name: "Type 2" }, unclaimedId: null, finish: async () => void calls.push(`finish:${name}`) };
     };
     const service = {
         claim: ok("claim"),
@@ -176,8 +176,23 @@ test("close without a reason asks for a confirm, with a reason it closes directl
     const direct = setup({ sub: "close", roles: ["staff"], args: { reason: " done " } });
     await runTicket(direct.ctx, direct.deps);
     expect(direct.opened).toEqual([]);
-    expect(direct.log).toEqual([{ name: "close", input: { ticketId: 9, actor: expect.anything(), reason: "done" } }]);
+    expect(direct.log).toEqual([{ name: "close", input: { ticketId: 9, actor: expect.anything(), reason: "done", deferDelete: true } }]);
     expect(text(direct.replies[0]?.payload)).toContain("Ticket #4 closed.");
+});
+
+test("close with a reason deletes the channel after the answer", async () => {
+    const t = setup({ sub: "close", roles: ["staff"], args: { reason: "done" } });
+    t.ctx.reply = async () => {
+        t.calls.push("reply");
+        return undefined as never;
+    };
+    await runTicket(t.ctx, t.deps);
+    expect(t.calls).toEqual(["defer", "reply", "finish:close"]);
+});
+
+test("the /ticket command registers setup, config and panel as slash only", async () => {
+    const { default: command } = await import("./ticket.command");
+    expect(command.subcommandModes).toEqual({ setup: "slash", config: "slash", panel: "slash" });
 });
 
 test("close with a reason survives a failed reply after the channel is gone", async () => {

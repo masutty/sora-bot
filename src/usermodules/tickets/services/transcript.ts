@@ -23,7 +23,7 @@ export interface TranscriptMessage {
     embeds: TranscriptEmbed[];
 }
 
-/** An attachment re-uploaded with the close log; the transcript links it by `attachment://<fileName>`. */
+/** An attachment re-uploaded with the close log; the transcript names its file and says it is in the log message. */
 export interface SavedAttachment {
     id: string;
     fileName: string;
@@ -35,6 +35,8 @@ export interface TranscriptInput {
     authorName: string;
     messages: readonly TranscriptMessage[];
     saved: readonly SavedAttachment[];
+    /** The page is read without the log message (a DM): attachments link their original URL and are not marked "not saved". */
+    linkOriginals?: boolean;
 }
 
 export function escapeHtml(text: string): string {
@@ -81,15 +83,15 @@ header{border-bottom:1px solid #4e5058;margin-bottom:16px;padding-bottom:12px}h1
 .id,.when{color:#949ba4;font-size:12px;margin-left:6px}.body{margin-top:2px;line-height:1.4;word-break:break-word}
 .embed{border-left:4px solid #4e5058;padding:4px 8px;margin-top:4px}.att{margin-top:4px;font-size:14px}a{color:#00a8fc}`;
 
-function renderAttachment(attachment: TranscriptAttachment, saved: ReadonlyMap<string, string>): string {
+function renderAttachment(attachment: TranscriptAttachment, saved: ReadonlyMap<string, string>, linkOriginals: boolean): string {
     const name = escapeHtml(attachment.name);
     const fileName = saved.get(attachment.id);
-    if (fileName) return `<div class="att"><a href="attachment://${escapeHtml(fileName)}">${name}</a></div>`;
+    if (fileName) return `<div class="att">${name} (saved in the log message as ${escapeHtml(fileName)})</div>`;
     const link = isHttps(attachment.url) ? `<a href="${escapeHtml(attachment.url)}">${name}</a>` : name;
-    return `<div class="att">${link} (not saved)</div>`;
+    return `<div class="att">${link}${linkOriginals ? "" : " (not saved)"}</div>`;
 }
 
-function renderMessage(message: TranscriptMessage, saved: ReadonlyMap<string, string>): string {
+function renderMessage(message: TranscriptMessage, saved: ReadonlyMap<string, string>, linkOriginals: boolean): string {
     const avatar =
         message.avatarUrl && isHttps(message.avatarUrl)
             ? `<img class="avatar" src="${escapeHtml(message.avatarUrl)}" alt="">`
@@ -98,7 +100,7 @@ function renderMessage(message: TranscriptMessage, saved: ReadonlyMap<string, st
         `<div class="head"><span class="name">${escapeHtml(message.authorName)}</span><span class="id">${escapeHtml(message.authorId)}</span><span class="when">${time(message.createdAt)}</span></div>`,
     ];
     if (message.content) parts.push(`<div class="body">${multiline(message.content)}</div>`);
-    for (const attachment of message.attachments) parts.push(renderAttachment(attachment, saved));
+    for (const attachment of message.attachments) parts.push(renderAttachment(attachment, saved, linkOriginals));
     for (const embed of message.embeds) {
         if (!embed.title && !embed.description) continue;
         const title = embed.title ? `<strong>${escapeHtml(embed.title)}</strong>` : "";
@@ -120,7 +122,7 @@ export function buildTranscriptHtml(input: TranscriptInput): string {
         ...(ticket.closed_at ? [["Closed", time(ticket.closed_at)]] : []),
     ];
     const header = meta.map(([label, value]) => `<div class="meta">${label}: ${value}</div>`).join("");
-    const body = input.messages.map((m) => renderMessage(m, saved)).join("\n");
+    const body = input.messages.map((m) => renderMessage(m, saved, input.linkOriginals ?? false)).join("\n");
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Ticket #${ticket.number}</title><style>${STYLE}</style></head>
 <body><header><h1>Ticket #${ticket.number}</h1>${header}</header>

@@ -8,7 +8,7 @@ export const settings = {
         addReactions: true,
         externalEmojis: true,
         voiceMessages: false,
-        appCommands: false,
+        appCommands: true,
         mentionEveryone: false,
     } satisfies AuthorPerms,
     maxQuestions: 5,

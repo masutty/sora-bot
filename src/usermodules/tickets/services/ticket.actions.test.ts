@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PermissionFlagsBits } from "discord.js";
+import { DiscordAPIError, PermissionFlagsBits } from "discord.js";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
 import type { AccessMember } from "./access";
 import type { TicketLogEvent } from "./log.service";
@@ -10,6 +10,7 @@ import {
     markChannelDeleted,
     removeMember,
     setPriority,
+    syncStaffOverwrites,
     type TicketActionDeps,
     takeoverTicket,
     transferTicket,
@@ -88,6 +89,16 @@ interface Options {
     dm?: boolean;
     downloadFails?: boolean;
     editFails?: boolean;
+    /** Role overwrites on the channel (the @everyone role included). */
+    present?: string[];
+    /** Overwrite edits throw this. */
+    overwriteError?: Error;
+    parentError?: Error;
+    deleteError?: Error;
+    /** Roles that exist in the guild. */
+    roles?: string[];
+    /** Several tickets for the role sync. */
+    open?: TicketRow[];
 }
 
 function setup(opts: Options = {}) {
@@ -114,10 +125,22 @@ function setup(opts: Options = {}) {
         insertEvent: async (e: { ticketId?: number; kind: string; actorId?: string | null; targetId?: string | null }) =>
             void events.push(e),
         setControlMessage: async () => undefined,
-        guildInfo: async () => ({ name: "Srv", botId: "bot" }),
+        guildInfo: async () => ({
+            name: "Srv",
+            botId: "bot",
+            roleIds: new Set(opts.roles ?? ["billing", "bugs", "staff", "admin"]),
+        }),
+        channelExists: async () => true,
+        markDeleted: async () => undefined,
+        isBot: async (id: string) => id === "robot",
+        listOpenByGuild: async () => opts.open ?? [state.ticket],
+        roleOverwriteIds: async () => opts.present ?? ["g", "billing", "admin"],
         inspectTarget: async (_g: string, categoryId: string | null) => ({ bits: ALL, where: "Tickets", parentId: categoryId }),
         createChannel: async () => "chan",
-        deleteChannel: async (id: string) => void order.push(`delete:${id}`),
+        deleteChannel: async (id: string) => {
+            order.push(`delete:${id}`);
+            if (opts.deleteError) throw opts.deleteError;
+        },
         sendMessage: async () => "msg",
         log: async (_g: GuildRow, e: TicketLogEvent) => {
             order.push(`log:${e.kind}`);
@@ -172,8 +195,14 @@ function setup(opts: Options = {}) {
             edits.push(m);
         },
         sendNotice: async (_c: string, content: string) => void notices.push(content),
-        setParent: async (_c: string, parent: string | null) => void parents.push(parent),
+        setParent: async (_c: string, parent: string | null) => {
+            order.push("setParent");
+            if (opts.parentError) throw opts.parentError;
+            parents.push(parent);
+        },
         editOverwrites: async (_c: string, change: { remove: string[]; set: { id: string }[] }) => {
+            order.push("editOverwrites");
+            if (opts.overwriteError) throw opts.overwriteError;
             overwriteCalls.push({ remove: change.remove, set: change.set.map((s) => s.id) });
         },
         fetchMessages: async () => {
@@ -275,6 +304,38 @@ describe("members and priority", () => {
         expect((await addMember(t.deps, { ticketId: 7, actor: billing, userId: "auth" })).ok).toBe(false);
     });
 
+    test("this bot and any other bot are refused", async () => {
+        const t = setup();
+        expect(await addMember(t.deps, { ticketId: 7, actor: billing, userId: "bot" })).toEqual({
+            ok: false,
+            reason: "Bots can't be added to a ticket.",
+        });
+        expect(await addMember(t.deps, { ticketId: 7, actor: billing, userId: "robot" })).toEqual({
+            ok: false,
+            reason: "Bots can't be added to a ticket.",
+        });
+        expect(await removeMember(t.deps, { ticketId: 7, actor: billing, userId: "bot" })).toEqual({
+            ok: false,
+            reason: "Bots can't be removed from a ticket.",
+        });
+        expect((await removeMember(t.deps, { ticketId: 7, actor: billing, userId: "robot" })).ok).toBe(false);
+        expect(t.overwriteCalls).toEqual([]);
+        expect(t.events).toEqual([]);
+    });
+
+    test("a refused overwrite edit gives a readable reason and writes nothing", async () => {
+        const denied = new DiscordAPIError({ code: 50013, message: "Missing Permissions" }, 50013, 403, "PUT", "", {} as never);
+        const t = setup({ overwriteError: denied });
+        const added = await addMember(t.deps, { ticketId: 7, actor: billing, userId: "inside" });
+        expect(added).toEqual({
+            ok: false,
+            reason: "I can't change this channel's permissions. An admin must give me Manage Channels and Manage Roles.",
+        });
+        expect((await removeMember(t.deps, { ticketId: 7, actor: billing, userId: "inside" })).ok).toBe(false);
+        expect(t.events).toEqual([]);
+        expect(t.logs).toEqual([]);
+    });
+
     test("remove never touches the author and needs manage access", async () => {
         const t = setup();
         expect(await removeMember(t.deps, { ticketId: 7, actor: billing, userId: "auth" })).toEqual({
@@ -324,19 +385,49 @@ describe("transfer", () => {
         expect(both.state.ticket.claimed_by).toBe("b1");
     });
 
-    test("refuses the same type, a disabled type and missing bot permissions", async () => {
+    test("refuses the same type and a disabled type", async () => {
         const t = setup();
         expect((await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 1 })).ok).toBe(false);
         expect(await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 99 })).toEqual({
             ok: false,
             reason: "This ticket type is no longer available.",
         });
-        t.deps.inspectTarget = async () => ({ bits: ALL & ~PermissionFlagsBits.ManageRoles, where: "Bugs", parentId: "catB" });
-        expect(await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 2 })).toEqual({
-            ok: false,
-            reason: "I need **Manage Roles** in **Bugs** to transfer tickets.",
-        });
         expect(t.parents).toHaveLength(0);
+    });
+
+    test("removes every role overwrite on the channel that is not @everyone or the new staff, overwrites before the move", async () => {
+        const t = setup({ present: ["g", "billing", "admin", "manual-role"] });
+        const res = await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 2 });
+        expect(res.ok).toBe(true);
+        expect(t.overwriteCalls[0]?.remove.sort()).toEqual(["billing", "manual-role"]);
+        expect(t.order.indexOf("editOverwrites")).toBeLessThan(t.order.indexOf("setParent"));
+    });
+
+    test("a role that no longer exists is not given an overwrite", async () => {
+        const t = setup({ roles: ["admin"] });
+        await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 2 });
+        expect(t.overwriteCalls[0]?.set).toEqual(["admin"]);
+    });
+
+    test("a failed overwrite edit returns a reason, keeps the row and skips the move", async () => {
+        const t = setup({ overwriteError: new Error("boom") });
+        const res = await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 2 });
+        expect(res).toEqual({ ok: false, reason: "Discord refused the change. Try again." });
+        expect(t.state.ticket).toMatchObject({ type_id: 1, type_name: "Billing" });
+        expect(t.parents).toEqual([]);
+        expect(t.order).not.toContain("setParent");
+        expect(t.events).toEqual([]);
+        expect(t.logs).toEqual([]);
+    });
+
+    test("a failed move puts the old staff back and keeps the row", async () => {
+        const t = setup({ parentError: new Error("boom"), present: ["g", "billing", "admin"] });
+        const res = await transferTicket(t.deps, { ticketId: 7, actor: billing, newTypeId: 2 });
+        expect(res.ok).toBe(false);
+        expect(t.state.ticket).toMatchObject({ type_id: 1 });
+        expect(t.events).toEqual([]);
+        // The first edit swaps the staff, the second restores the old ones.
+        expect(t.overwriteCalls).toHaveLength(2);
     });
 });
 
@@ -357,6 +448,39 @@ describe("close", () => {
             transcript: "ticket-12.html",
         });
         expect(t.events[0]).toMatchObject({ kind: "close", actorId: "adm" });
+    });
+
+    test("a failed delete is logged, the channel gets a notice and the close still succeeds", async () => {
+        const t = setup({ deleteError: new Error("Missing Permissions") });
+        const res = await closeTicket(t.deps, { ticketId: 7, actor: admin });
+        expect(res.ok).toBe(true);
+        expect(t.notices).toEqual(["This ticket is closed. I couldn't delete this channel."]);
+        expect(t.state.ticket.status).toBe("closed");
+    });
+
+    test("with deferDelete the channel stays until finish runs", async () => {
+        const t = setup();
+        const res = await closeTicket(t.deps, { ticketId: 7, actor: admin, deferDelete: true });
+        if (!res.ok) throw new Error("expected ok");
+        expect(t.order).not.toContain("delete:chan");
+        await res.finish();
+        expect(t.order.at(-1)).toBe("delete:chan");
+    });
+
+    test("a DM-only close downloads nothing and links the original attachments", async () => {
+        const t = setup({
+            guild: { log_channel_id: null, dm_transcript: true },
+            messages: [msg("1", [{ id: "a", name: "a.png", size: 10 }])],
+        });
+        let downloads = 0;
+        t.deps.download = async () => {
+            downloads++;
+            return new Uint8Array(10);
+        };
+        await closeTicket(t.deps, { ticketId: 7, actor: admin });
+        expect(downloads).toBe(0);
+        expect(t.dms[0]?.files).toEqual(["ticket-12.html"]);
+        expect(t.logs[0]).toMatchObject({ files: [expect.anything()], attachments: [] });
     });
 
     test("a failed DM is flagged for the log", async () => {
@@ -400,10 +524,24 @@ describe("close", () => {
         const log = t.logs[0];
         if (log?.kind !== "close") throw new Error("expected a close log");
         expect(log.files?.map((f) => f.name)).toEqual(["ticket-12.html", "1-big_one.png", "2-small.txt"]);
+        expect(log.attachments).toEqual(["1-big_one.png", "2-small.txt"]);
         const html = new TextDecoder().decode(log.files?.[0]?.data);
-        expect(html).toContain('href="attachment://1-big_one.png"');
-        expect(html).toContain('href="attachment://2-small.txt"');
+        expect(html).toContain("big one.png (saved in the log message as 1-big_one.png)");
+        expect(html).toContain("small.txt (saved in the log message as 2-small.txt)");
+        expect(html).not.toContain("attachment://");
         expect(html).toContain('<a href="https://cdn.test/huge.zip#4194304">huge.zip</a> (not saved)');
+        // The DM and the fallback keep the original links.
+        expect(new TextDecoder().decode(log.fallback?.data)).toContain('<a href="https://cdn.test/big one.png#5242880">big one.png</a>');
+    });
+
+    test("the transcript counts against the upload budget", async () => {
+        // Two 4 MB files fit 8 MB alone, but not together with the transcript page.
+        const messages = [msg("1", [{ id: "a", name: "a.bin", size: 4 * MB }]), msg("2", [{ id: "b", name: "b.bin", size: 4 * MB }])];
+        const t = setup({ messages });
+        await closeTicket(t.deps, { ticketId: 7, actor: admin });
+        const log = t.logs[0];
+        if (log?.kind !== "close") throw new Error("expected a close log");
+        expect(log.attachments).toEqual(["1-a.bin"]);
     });
 
     test("a failed download is marked not saved", async () => {
@@ -412,6 +550,7 @@ describe("close", () => {
         const log = t.logs[0];
         if (log?.kind !== "close") throw new Error("expected a close log");
         expect(log.files).toHaveLength(1);
+        expect(log.fallback).toBeUndefined();
         expect(new TextDecoder().decode(log.files?.[0]?.data)).toContain("(not saved)");
     });
 
@@ -422,6 +561,36 @@ describe("close", () => {
         expect(res.ok).toBe(true);
         expect(t.logs[0]).toMatchObject({ transcript: undefined });
         expect(t.order).toContain("delete:chan");
+    });
+});
+
+describe("syncStaffOverwrites", () => {
+    test("every open ticket gets the current staff and loses the roles that are no longer staff", async () => {
+        const open = [
+            baseTicket({ id: 1, channel_id: "c1", type_id: 1 }),
+            baseTicket({ id: 2, channel_id: "c2", type_id: 2 }),
+            baseTicket({ id: 3, channel_id: null }),
+        ];
+        const t = setup({ open, present: ["g", "old-staff", "billing"] });
+        await syncStaffOverwrites(t.deps, "g");
+        expect(t.overwriteCalls).toEqual([
+            { remove: ["old-staff"], set: ["billing", "admin"] },
+            { remove: ["old-staff", "billing"], set: ["bugs", "admin"] },
+        ]);
+    });
+
+    test("a failing channel does not stop the others and nothing throws", async () => {
+        const open = [baseTicket({ id: 1, channel_id: "c1" }), baseTicket({ id: 2, channel_id: "c2" })];
+        const t = setup({ open });
+        let calls = 0;
+        t.deps.editOverwrites = async () => {
+            calls++;
+            if (calls === 1) throw new Error("gone");
+        };
+        await syncStaffOverwrites(t.deps, "g");
+        expect(calls).toBe(2);
+        t.deps.listOpenByGuild = async () => Promise.reject(new Error("db"));
+        await syncStaffOverwrites(t.deps, "g");
     });
 });
 

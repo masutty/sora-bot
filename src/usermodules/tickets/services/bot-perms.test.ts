@@ -1,15 +1,7 @@
 import { expect, test } from "bun:test";
 import { PermissionFlagsBits as P } from "discord.js";
 import { mergeAuthorPerms } from "./author-perms";
-import {
-    formatMissing,
-    logChannelMissing,
-    mentionWarning,
-    missingPerms,
-    panelChannelMissing,
-    permissionName,
-    requiredBits,
-} from "./bot-perms";
+import { formatMissing, logChannelMissing, mentionWarning, panelChannelMissing, permissionName, ticketProblems } from "./bot-perms";
 import { ticketOverwrites } from "./overwrites";
 
 const guild = { guild_id: "g", admin_role_ids: ["admin"], staff_role_ids: ["staff"] };
@@ -21,25 +13,34 @@ test("readable names split camel case", () => {
     expect(permissionName(P.UseExternalEmojis)).toBe("Use External Emojis");
 });
 
-test("required bits come from the overwrites plus ManageChannels and ManageRoles", () => {
-    const bits = requiredBits(set());
-    expect(bits).toEqual(expect.arrayContaining([P.ManageRoles, P.ManageChannels, P.SendVoiceMessages, P.UseExternalStickers]));
+test("nothing is predicted with full permissions or Administrator", () => {
+    expect(ticketProblems(ALL, set(), "Tickets")).toEqual([]);
+    expect(ticketProblems(P.Administrator, set(), "Tickets")).toEqual([]);
 });
 
-test("nothing is missing with full permissions or Administrator", () => {
-    expect(missingPerms(ALL, set())).toEqual([]);
-    expect(missingPerms(P.Administrator, set())).toEqual([]);
+test("Manage Channels and Manage Roles are the permissions a ticket cannot open without", () => {
+    expect(ticketProblems(ALL & ~P.ManageChannels, set(), "Tickets")).toEqual([
+        "I need **Manage Channels** in **Tickets** to open tickets.",
+    ]);
+    expect(ticketProblems(ALL & ~P.ManageChannels & ~P.ManageRoles, set(), "Tickets")).toEqual([
+        "I need **Manage Channels** and **Manage Roles** in **Tickets** to open tickets.",
+    ]);
 });
 
-test("missing names are derived from the overwrites", () => {
-    expect(missingPerms(ALL & ~P.ManageChannels & ~P.AttachFiles, set())).toEqual(["Manage Channels", "Attach Files"]);
-    expect(missingPerms(ALL & ~P.SendVoiceMessages, set())).toEqual(["Send Voice Messages"]);
-    expect(missingPerms(ALL & ~P.ManageRoles, set())).toEqual(["Manage Roles"]);
+test("overwrite bits the bot cannot set are listed as skipped", () => {
+    expect(ticketProblems(ALL & ~P.AttachFiles & ~P.SendVoiceMessages, set(), "Tickets")).toEqual([
+        "I can't set **Attach Files** and **Send Voice Messages** in **Tickets**, so tickets skip them.",
+    ]);
+    expect(ticketProblems(ALL & ~P.SendVoiceMessages, set(), "Tickets")).toEqual([
+        "I can't set **Send Voice Messages** in **Tickets**, so tickets skip it.",
+    ]);
 });
 
-test("a flag that is turned on adds its bit to the check", () => {
+test("a flag that is turned on adds its bit to the prediction", () => {
     const withMention = set(mergeAuthorPerms({ mentionEveryone: true }));
-    expect(missingPerms(ALL & ~P.MentionEveryone, withMention)).toEqual(["Mention Everyone"]);
+    expect(ticketProblems(ALL & ~P.MentionEveryone, withMention, "Tickets")).toEqual([
+        "I can't set **Mention Everyone** in **Tickets**, so tickets skip it.",
+    ]);
 });
 
 test("panel and log channel checks", () => {

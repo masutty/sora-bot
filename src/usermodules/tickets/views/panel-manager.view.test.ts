@@ -309,6 +309,20 @@ test("Preview renders the panel with every control disabled; Back returns to the
     expect(has(t.fake.lastPayload(), "layout")).toBe(true);
 });
 
+test("Preview shows the capacity reason when the panel and the Back row would not fit one message", async () => {
+    const types = Array.from({ length: 12 }, (_, i) => type(i + 1));
+    const t = setup({
+        panels: [panel(1, { layout: "inline", footer: "x" })],
+        types,
+        entries: types.map((ty) => entry(1, ty.id)),
+    });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    await t.fake.emit(t.fake.click("preview", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("This preview needs 41 components; a message holds 40.");
+    expect(has(t.fake.lastPayload(), "back")).toBe(true);
+});
+
 test("Publish asks for a channel, shows refusals as is, then Update reports a deleted message and offers Repost", async () => {
     const t = setup({ panels: [panel(1)], types: [type(1)], entries: [entry(1, 1)] });
     await start(t);

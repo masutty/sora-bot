@@ -169,7 +169,10 @@ export function panelService(deps: PanelDeps) {
         if (!panel.channel_id || !panel.message_id) return;
         try {
             const { visible, fit } = await view(panel);
-            if (!fit.ok) return void logger.warn(`Panel ${panel.id} does not fit and was not refreshed: ${fit.reason}`);
+            // With nothing to show the panel is the empty line, whatever its layout needs.
+            if (visible.length > 0 && !fit.ok) {
+                return void logger.warn(`Panel ${panel.id} does not fit and was not refreshed: ${fit.reason}`);
+            }
             if ((await deps.edit(panel.channel_id, panel.message_id, panelMessage(panel, visible))) === "gone") {
                 logger.warn(`The message of panel ${panel.id} is gone.`);
             }

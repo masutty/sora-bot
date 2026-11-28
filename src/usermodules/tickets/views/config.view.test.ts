@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { PermissionFlagsBits as P } from "discord.js";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import { defaultGuild } from "../repository/guilds.repository";
 import { settings } from "../settings";
@@ -49,11 +50,18 @@ const type = (id: number, over: Partial<TypeRow> = {}): TypeRow => ({
 
 const question = (label: string, over: Partial<Question> = {}): Question => ({ label, required: true, long: false, ...over });
 
-async function open(seed: TypeRow[] = [type(1)], withPanels = false) {
+interface ProbeOptions {
+    /** Bot permissions everywhere; Administrator by default. */
+    have?: bigint;
+    unmentionable?: string[];
+}
+
+async function open(seed: TypeRow[] = [type(1)], withPanels = false, probe: ProbeOptions = {}) {
     let guild: GuildRow = defaultGuild("g1");
     let types = seed;
     const calls: string[] = [];
     const opened: string[] = [];
+    const resyncs: string[] = [];
     const deps: ConfigDeps = {
         guildId: "g1",
         getGuild: async () => guild,
@@ -94,12 +102,19 @@ async function open(seed: TypeRow[] = [type(1)], withPanels = false) {
             refreshPanelsForType: async (_g, typeId) => void calls.push(`refresh ${typeId}`),
             refreshGuildPanels: async () => void calls.push("refreshAll"),
         },
+        probe: {
+            botId: "bot",
+            channelPerms: async (id) => ({ have: probe.have ?? P.Administrator, name: id }),
+            guildPerms: async () => ({ have: probe.have ?? P.Administrator, name: "Guild" }),
+            roles: (ids) => ids.map((id) => ({ id, mentionable: !probe.unmentionable?.includes(id) })),
+        },
+        resyncRoles: async (id) => void resyncs.push(id),
         openPanels: withPanels ? async () => void opened.push("panels") : undefined,
     };
     const fake = createFakeViewTransport();
     void fake.run(configView(deps), undefined, OWNER);
     await fake.flush();
-    return { fake, guild: () => guild, types: () => types, calls, opened };
+    return { fake, guild: () => guild, types: () => types, calls, opened, resyncs };
 }
 
 type Fake = Awaited<ReturnType<typeof open>>["fake"];
@@ -166,6 +181,60 @@ test("role and log selects save, an empty pick clears", async () => {
     expect(guild()).toMatchObject({ log_channel_id: "c1", log_events: ["open", "close"], dm_transcript: true });
     await click(fake, "logChannel", []);
     expect(guild().log_channel_id).toBeNull();
+});
+
+test("every change of a role list resyncs the overwrites of the open tickets", async () => {
+    const { fake, resyncs } = await open();
+    await click(fake, "roles");
+    await click(fake, "adminRoles", ["r1"]);
+    await click(fake, "staffRoles", ["r3"]);
+    expect(resyncs).toEqual(["g1", "g1"]);
+    await click(fake, "back");
+    await toEditor(fake);
+    await click(fake, "typeRoles");
+    await click(fake, "typeStaff", ["r9"]);
+    expect(resyncs).toEqual(["g1", "g1", "g1"]);
+});
+
+test("the general, roles and permissions screens warn about what the bot can't do in the category", async () => {
+    const have = (1n << 50n) - 1n - P.Administrator - P.ManageChannels - P.SendVoiceMessages;
+    const { fake } = await open([type(1)], false, { have });
+    await click(fake, "general");
+    expect(text(fake.lastPayload())).toContain("⚠️ I need **Manage Channels** in **Guild** to open tickets.");
+    expect(text(fake.lastPayload())).toContain("I can't set **Send Voice Messages**");
+    await click(fake, "back");
+    await click(fake, "roles");
+    expect(text(fake.lastPayload())).toContain("to open tickets");
+    await click(fake, "back");
+    await click(fake, "perms");
+    expect(text(fake.lastPayload())).toContain("to open tickets");
+});
+
+test("no warning shows when the bot has what it needs", async () => {
+    const { fake } = await open();
+    await click(fake, "general");
+    expect(text(fake.lastPayload())).not.toContain("⚠️");
+});
+
+test("the logs screen warns when the bot can't post in the log channel", async () => {
+    const { fake } = await open([type(1)], false, { have: P.ViewChannel });
+    await click(fake, "logs");
+    expect(text(fake.lastPayload())).not.toContain("⚠️");
+    await click(fake, "logChannel", ["c1"]);
+    expect(text(fake.lastPayload())).toContain(
+        "⚠️ I need **Send Messages**, **Embed Links**, and **Attach Files** in **#c1** to post logs.",
+    );
+});
+
+test("a type's category, permissions and mention screens warn too", async () => {
+    const have = (1n << 50n) - 1n - P.Administrator - P.ManageRoles - P.MentionEveryone;
+    const { fake } = await open([type(1, { mention_mode: "roles", mention_role_ids: ["r1"] })], false, { have, unmentionable: ["r1"] });
+    await toEditor(fake);
+    await click(fake, "typeCategoryOpen");
+    expect(text(fake.lastPayload())).toContain("**Manage Roles**");
+    await click(fake, "type");
+    await click(fake, "mention");
+    expect(text(fake.lastPayload())).toContain("I can't ping <@&r1>");
 });
 
 test("global author permissions toggle one flag", async () => {

@@ -34,7 +34,44 @@ const buttons = (p: Payload): { id: string; label: string; style: number }[] =>
     (json(p)[2] as any).components.map((b: any) => ({ id: b.custom_id, label: b.label, style: b.style }));
 const text = (p: Payload) => JSON.stringify(json(p)[1]);
 
+/** Every text display of the message, in order. */
+function allText(p: Payload): string[] {
+    const out: string[] = [];
+    const walk = (node: unknown) => {
+        if (!node || typeof node !== "object") return;
+        const n = node as { type?: number; content?: string; components?: unknown[] };
+        if (n.type === 10 && typeof n.content === "string") out.push(n.content);
+        n.components?.forEach(walk);
+    };
+    json(p).forEach(walk);
+    return out;
+}
+
 describe("buildTicketMessage", () => {
+    test("five long answers, a long welcome and many roles stay within 4000 characters", () => {
+        const roles = Array.from({ length: 25 }, (_, i) => `${100000000000000000n + BigInt(i)}`);
+        const crowded = {
+            ...type,
+            welcome_message: "w".repeat(1000),
+            mention_mode: "roles",
+            mention_role_ids: roles,
+        } as unknown as TypeRow;
+        const answers = Array.from({ length: 5 }, (_, i) => ({ label: `Question ${i} ${"l".repeat(30)}`, value: "line\n".repeat(400) }));
+        const p = buildTicketMessage(ticket({ answers }), crowded, guild, opts);
+        expect(allText(p).join("").length).toBeLessThanOrEqual(4000);
+        const mentionLine = allText(p)[0] ?? "";
+        expect(mentionLine.length).toBeLessThanOrEqual(400);
+        // Only the roles shown are pinged.
+        expect(p.allowedMentions.roles).toHaveLength(mentionLine.split("<@&").length - 1);
+        expect(text(p)).toContain("…");
+    });
+
+    test("short answers are shown whole", () => {
+        const p = buildTicketMessage(ticket({ answers: [{ label: "Order", value: "12345" }] }), type, guild, opts);
+        expect(text(p)).toContain("> 12345");
+        expect(text(p)).not.toContain("…");
+    });
+
     test("unclaimed shows Claim then the close buttons", () => {
         const p = buildTicketMessage(ticket(), type, guild, opts);
         expect(buttons(p).map((b) => b.label)).toEqual(["Claim", "Close", "Close with reason", "Manage"]);

@@ -48,7 +48,7 @@ describe("buildTranscriptHtml", () => {
         expect(html).toContain("2026-01-01 10:05:09 UTC");
     });
 
-    test("links saved attachments to attachment:// and others to the original URL", () => {
+    test("a saved attachment says it is in the log message; the others link their original URL", () => {
         const html = buildTranscriptHtml({
             ticket,
             serverName: "S",
@@ -63,8 +63,22 @@ describe("buildTranscriptHtml", () => {
                 }),
             ],
         });
-        expect(html).toContain('<a href="attachment://1-pic.png">pic.png</a>');
+        expect(html).toContain("pic.png (saved in the log message as 1-pic.png)");
+        expect(html).not.toContain("attachment://");
         expect(html).toContain('<a href="https://cdn.test/doc.pdf?x=1&amp;y=2">doc.pdf</a> (not saved)');
+    });
+
+    test("a page for a DM links every original URL without a not-saved note", () => {
+        const html = buildTranscriptHtml({
+            ticket,
+            serverName: "S",
+            authorName: "Ann",
+            saved: [],
+            linkOriginals: true,
+            messages: [message({ attachments: [{ id: "a2", name: "doc.pdf", url: "https://cdn.test/doc.pdf", size: 1 }] })],
+        });
+        expect(html).toContain('<a href="https://cdn.test/doc.pdf">doc.pdf</a></div>');
+        expect(html).not.toContain("not saved");
     });
 });
 

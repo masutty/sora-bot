@@ -110,3 +110,9 @@ export async function updateTicket(id: number, patch: TicketPatch): Promise<Tick
     ]);
     return result.rows[0] ?? null;
 }
+
+/** Every open ticket of a guild, oldest first. */
+export async function listOpenByGuild(guildId: string): Promise<TicketRow[]> {
+    const result = await query<TicketRow>(`SELECT * FROM tk_tickets WHERE guild_id = $1 AND status = 'open' ORDER BY number`, [guildId]);
+    return result.rows;
+}
