@@ -61,9 +61,9 @@ test("the bot without Manage Messages gets a clear UserFacingError", () => {
     expect(() => assertBotCanClear(perms([PermissionFlagsBits.ManageMessages]))).not.toThrow();
 });
 
-test("slashReplies also takes the bot's slash command replies, and windowMs widens the window", async () => {
-    const slash = { ...msg("s", BOT, "slash reply", 60), interactionMetadata: { id: "i" } } as unknown as Message;
-    const messages = [slash, msg("a", "u1", "!warn @x", 60), msg("b", BOT, "plain bot post", 60)];
+test("slashReplies also takes the bot's slash command replies", async () => {
+    const slash = { ...msg("s", BOT, "slash reply"), interactionMetadata: { id: "i" } } as unknown as Message;
+    const messages = [slash, msg("a", "u1", "!warn @x"), msg("b", BOT, "plain bot post"), msg("o", BOT, "old slash", 11)];
     const deleted: string[] = [];
     const channel: ClearChannel = {
         messages: { fetch: async () => new Map(messages.map((m) => [m.id, m])) },
@@ -77,7 +77,6 @@ test("slashReplies also takes the bot's slash command replies, and windowMs wide
         commandNames: NAMES,
         botId: BOT,
         now: NOW,
-        windowMs: 2 * 3600_000,
         slashReplies: true,
     });
     expect(deleted.sort()).toEqual(["a", "s"]);
@@ -125,4 +124,19 @@ test("clearRecentMessages stops at messages too old to bulk delete", async () =>
     const { channel, deleted } = history(10, { stale: 4 });
     expect(await clearRecentMessages(channel, { count: 10, now: NOW })).toBe(6);
     expect(deleted).toHaveLength(6);
+});
+
+test("the invocation itself is left out of the deletion and the count", async () => {
+    const messages = [msg("k", "u1", "!mclear"), msg("a", "u1", "!warn @x"), msg("b", BOT, "Warned", 1, "a")];
+    const deleted: string[] = [];
+    const channel: ClearChannel = {
+        messages: { fetch: async () => new Map(messages.map((m) => [m.id, m])) },
+        bulkDelete: async (ids) => {
+            deleted.push(...ids);
+            return { size: ids.length };
+        },
+    };
+    const count = await clearCommandMessages(channel, { prefix: "!", commandNames: NAMES, botId: BOT, now: NOW, invocationId: "k" });
+    expect(deleted.sort()).toEqual(["a", "b"]);
+    expect(count).toBe(2);
 });
