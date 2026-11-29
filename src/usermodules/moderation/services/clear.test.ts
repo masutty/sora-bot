@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Message, PermissionFlagsBits } from "discord.js";
 import { UserFacingError } from "@/define";
-import { assertBotCanClear, type ClearChannel, clearCommandMessages } from "./clear";
+import { assertBotCanClear, type ClearChannel, clearCommandMessages, clearRecentMessages } from "./clear";
 
 const NOW = 10_000_000_000;
 const BOT = "bot";
@@ -59,4 +59,70 @@ test("the bot without Manage Messages gets a clear UserFacingError", () => {
     expect(() => assertBotCanClear(perms([]))).toThrow(UserFacingError);
     expect(() => assertBotCanClear(null)).toThrow("I need Manage Messages here.");
     expect(() => assertBotCanClear(perms([PermissionFlagsBits.ManageMessages]))).not.toThrow();
+});
+
+test("slashReplies also takes the bot's slash command replies, and windowMs widens the window", async () => {
+    const slash = { ...msg("s", BOT, "slash reply", 60), interactionMetadata: { id: "i" } } as unknown as Message;
+    const messages = [slash, msg("a", "u1", "!warn @x", 60), msg("b", BOT, "plain bot post", 60)];
+    const deleted: string[] = [];
+    const channel: ClearChannel = {
+        messages: { fetch: async () => new Map(messages.map((m) => [m.id, m])) },
+        bulkDelete: async (ids) => {
+            deleted.push(...ids);
+            return { size: ids.length };
+        },
+    };
+    const count = await clearCommandMessages(channel, {
+        prefix: "!",
+        commandNames: NAMES,
+        botId: BOT,
+        now: NOW,
+        windowMs: 2 * 3600_000,
+        slashReplies: true,
+    });
+    expect(deleted.sort()).toEqual(["a", "s"]);
+    expect(count).toBe(2);
+});
+
+/** A channel of `total` messages, newest first, one minute apart; `stale` of the oldest are 15 days old. */
+function history(total: number, opts: { pinned?: string[]; stale?: number } = {}) {
+    const all = Array.from({ length: total }, (_, i) => {
+        const age = i >= total - (opts.stale ?? 0) ? 15 * 1440 : i + 1;
+        return { ...msg(`m${i}`, "u", "hi", age), pinned: opts.pinned?.includes(`m${i}`) ?? false } as unknown as Message;
+    });
+    const deleted: string[] = [];
+    const channel: ClearChannel = {
+        messages: {
+            fetch: async ({ limit, before }) => {
+                const start = before ? all.findIndex((m) => m.id === before) + 1 : 0;
+                return new Map(all.slice(start, start + limit).map((m) => [m.id, m]));
+            },
+        },
+        bulkDelete: async (ids) => {
+            deleted.push(...ids);
+            return { size: ids.length };
+        },
+    };
+    return { channel, deleted };
+}
+
+test("clearRecentMessages deletes exactly the amount before the invocation, across batches", async () => {
+    const { channel, deleted } = history(300);
+    const count = await clearRecentMessages(channel, { count: 150, beforeId: "m0", now: NOW });
+    expect(count).toBe(150);
+    expect(deleted).toEqual(Array.from({ length: 150 }, (_, i) => `m${i + 1}`));
+});
+
+test("clearRecentMessages skips pinned messages without counting them, and stops at the channel's start", async () => {
+    const { channel, deleted } = history(5, { pinned: ["m2"] });
+    expect(await clearRecentMessages(channel, { count: 3, now: NOW })).toBe(3);
+    expect(deleted).toEqual(["m0", "m1", "m3"]);
+    const small = history(2);
+    expect(await clearRecentMessages(small.channel, { count: 50, now: NOW })).toBe(2);
+});
+
+test("clearRecentMessages stops at messages too old to bulk delete", async () => {
+    const { channel, deleted } = history(10, { stale: 4 });
+    expect(await clearRecentMessages(channel, { count: 10, now: NOW })).toBe(6);
+    expect(deleted).toHaveLength(6);
 });
