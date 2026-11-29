@@ -25,9 +25,10 @@ const invokedName = (m: Message, prefix: string): string | null =>
     m.content.startsWith(prefix) ? (m.content.slice(prefix.length).trim().split(/\s+/)[0]?.toLowerCase() ?? "") : null;
 
 /**
- * Deletes, among the last 100 messages younger than `windowMs` (10 minutes by default), the prefix invocations of
+ * Deletes, among the last 100 messages of the last 10 minutes, the prefix invocations of
  * `commandNames` by anyone and the bot's replies to them. With `slashReplies`, the bot's slash command replies go
- * too. Returns how many messages were deleted.
+ * too. `invocationId` (the clear command itself) is left for the caller and not counted. Returns how many
+ * messages were deleted.
  */
 export async function clearCommandMessages(
     channel: ClearChannel,
@@ -36,12 +37,12 @@ export async function clearCommandMessages(
         commandNames: ReadonlySet<string>;
         botId: string;
         now: number;
-        windowMs?: number;
         slashReplies?: boolean;
+        invocationId?: string;
     },
 ): Promise<number> {
     const fetched = await channel.messages.fetch({ limit: BATCH });
-    const since = opts.now - (opts.windowMs ?? CLEAR_WINDOW_MS);
+    const since = opts.now - CLEAR_WINDOW_MS;
     const recent = [...fetched.values()].filter((m) => m.createdTimestamp >= since);
     const invocations = recent.filter((m) => {
         if (m.author.bot) return false;
@@ -54,7 +55,7 @@ export async function clearCommandMessages(
             m.author.id === opts.botId &&
             ((m.reference?.messageId && ids.has(m.reference.messageId)) || (opts.slashReplies && m.interactionMetadata)),
     );
-    const targets = [...invocations, ...replies].map((m) => m.id);
+    const targets = [...invocations, ...replies].map((m) => m.id).filter((id) => id !== opts.invocationId);
     if (targets.length === 0) return 0;
     return (await channel.bulkDelete(targets, true)).size;
 }

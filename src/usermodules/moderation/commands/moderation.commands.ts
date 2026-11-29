@@ -7,7 +7,7 @@ import * as casesRepo from "../repository/cases.repository";
 import * as settingsRepo from "../repository/settings.repository";
 import type { CaseService } from "../services/case.service";
 import { normalizeCaseId } from "../services/case-id";
-import { assertBotCanClear, BULK_DELETE_MAX_AGE_MS, type ClearChannel, clearCommandMessages, clearRecentMessages } from "../services/clear";
+import { assertBotCanClear, type ClearChannel, clearCommandMessages, clearRecentMessages } from "../services/clear";
 import { splitDuration, splitWeight } from "../services/parse-args";
 import { assertCanModerate, canManageSettings, canModerate, type ModAction } from "../services/permission";
 import { caseService } from "../services/runtime";
@@ -291,7 +291,9 @@ export const handlers = {
             commandNames: COMMAND_NAMES,
             botId: botIdOf(ctx),
             now: Date.now(),
+            invocationId: ctx.raw.message.id,
         });
+        await ctx.raw.message.delete().catch(() => {});
         await notice(ctx, channel, count);
     },
 };
@@ -480,7 +482,7 @@ const moderator = defineCommand({
     },
 });
 
-/** Bot owner only: every prefix command, its replies and the bot's slash replies, in the last 100 messages. */
+/** Bot owner only: like `mclear`, for every bot command, and the bot's slash replies too. */
 const bclear = defineCommand({
     name: "bclear",
     description: "Delete recent bot commands and my replies.",
@@ -496,9 +498,10 @@ const bclear = defineCommand({
             commandNames: new Set(ctx.client.commands.getAll().map((c) => c.name.toLowerCase())),
             botId: botIdOf(ctx),
             now: Date.now(),
-            windowMs: BULK_DELETE_MAX_AGE_MS,
             slashReplies: true,
+            invocationId: ctx.raw.kind === "prefix" ? ctx.raw.message.id : undefined,
         });
+        if (ctx.raw.kind === "prefix") await ctx.raw.message.delete().catch(() => {});
         await notice(ctx, channel, count);
     },
 });
