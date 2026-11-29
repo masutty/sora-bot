@@ -7,7 +7,7 @@ import * as casesRepo from "../repository/cases.repository";
 import * as settingsRepo from "../repository/settings.repository";
 import type { CaseService } from "../services/case.service";
 import { normalizeCaseId } from "../services/case-id";
-import { assertBotCanClear, type ClearChannel, clearCommandMessages } from "../services/clear";
+import { assertBotCanClear, BULK_DELETE_MAX_AGE_MS, type ClearChannel, clearCommandMessages, clearRecentMessages } from "../services/clear";
 import { splitDuration, splitWeight } from "../services/parse-args";
 import { assertCanModerate, canManageSettings, canModerate, type ModAction } from "../services/permission";
 import { caseService } from "../services/runtime";
@@ -267,23 +267,52 @@ export const handlers = {
         await ctx.open(settingsView({ guildId: ctx.guild.id, ...repo }), undefined);
     },
 
+    /** Deletes `amount` messages before the invocation; on prefix the invocation goes too and the note removes itself. */
+    async clear(ctx: GuildCommandContext) {
+        const amount = ctx.args.getInteger("amount", true);
+        const channel = clearableChannel(ctx);
+        if (ctx.mode === "slash") await ctx.defer({ ephemeral: true });
+        const invocation = ctx.raw.kind === "prefix" ? ctx.raw.message : null;
+        const count = await clearRecentMessages(channel as unknown as ClearChannel, {
+            count: amount,
+            beforeId: invocation?.id,
+            now: Date.now(),
+        });
+        await invocation?.delete().catch(() => {});
+        await notice(ctx, channel, count);
+    },
+
     /** Prefix only: the reply is public and removed after a few seconds, and the invocation itself goes with the rest. */
     async mclear(ctx: GuildCommandContext) {
         if (ctx.raw.kind !== "prefix") throw new ModerationError("`mclear` only works as a prefix command.");
-        const { channel } = ctx.raw.message;
-        if (!("bulkDelete" in channel)) throw new ModerationError("I can't clear messages here.");
-        const botId = (ctx.client.user as { id: string }).id;
-        assertBotCanClear(channel.permissionsFor(ctx.guild.members.me ?? botId));
+        const channel = clearableChannel(ctx);
         const count = await clearCommandMessages(channel as unknown as ClearChannel, {
             prefix: ctx.invokePrefix,
             commandNames: COMMAND_NAMES,
-            botId,
+            botId: botIdOf(ctx),
             now: Date.now(),
         });
-        const note = await channel.send(`Cleared ${count} ${count === 1 ? "message" : "messages"}.`);
-        setTimeout(() => void note.delete().catch(() => {}), CLEAR_NOTE_MS).unref?.();
+        await notice(ctx, channel, count);
     },
 };
+
+const botIdOf = (ctx: GuildCommandContext): string => (ctx.client.user as { id: string }).id;
+
+/** The command's channel, once the bot is known to be able to bulk delete in it. */
+function clearableChannel(ctx: GuildCommandContext) {
+    const { channel } = ctx.raw.kind === "prefix" ? ctx.raw.message : ctx.raw.interaction;
+    if (!channel || !("bulkDelete" in channel)) throw new ModerationError("I can't clear messages here.");
+    assertBotCanClear(channel.permissionsFor(ctx.guild.members.me ?? botIdOf(ctx)));
+    return channel;
+}
+
+/** "Cleared N messages.": ephemeral on slash, a public note that removes itself on prefix. */
+async function notice(ctx: GuildCommandContext, channel: ReturnType<typeof clearableChannel>, count: number): Promise<void> {
+    const text = `Cleared ${count} ${count === 1 ? "message" : "messages"}.`;
+    if (ctx.mode === "slash") return say(ctx, text);
+    const note = await channel.send(text);
+    setTimeout(() => void note.delete().catch(() => {}), CLEAR_NOTE_MS).unref?.();
+}
 
 // ─── Definitions ──────────────────────────────────────────────────────────────
 
@@ -379,6 +408,15 @@ const SPECS: Spec[] = [
             ),
     },
     {
+        name: "clear",
+        description: "Delete recent messages in this channel.",
+        action: "moderate",
+        build: (b) =>
+            b.addIntegerOption((o) =>
+                o.setName("amount").setDescription("How many messages").setRequired(true).setMinValue(1).setMaxValue(settings.maxClear),
+            ),
+    },
+    {
         name: "mclear",
         description: "Delete recent moderation commands and my replies.",
         action: "moderate",
@@ -442,4 +480,27 @@ const moderator = defineCommand({
     },
 });
 
-export const moderationCommands: CommandDefinition[] = [...SPECS.map(command), moderator];
+/** Bot owner only: every prefix command, its replies and the bot's slash replies, in the last 100 messages. */
+const bclear = defineCommand({
+    name: "bclear",
+    description: "Delete recent bot commands and my replies.",
+    category: CommandCategory.MODERATION,
+    showOnHelp: false,
+    guildOnly: true,
+    botOwnerOnly: true,
+    modes: "prefix",
+    run: async (ctx) => {
+        const channel = clearableChannel(ctx);
+        const count = await clearCommandMessages(channel as unknown as ClearChannel, {
+            prefix: ctx.invokePrefix,
+            commandNames: new Set(ctx.client.commands.getAll().map((c) => c.name.toLowerCase())),
+            botId: botIdOf(ctx),
+            now: Date.now(),
+            windowMs: BULK_DELETE_MAX_AGE_MS,
+            slashReplies: true,
+        });
+        await notice(ctx, channel, count);
+    },
+});
+
+export const moderationCommands: CommandDefinition[] = [...SPECS.map(command), moderator, bclear];

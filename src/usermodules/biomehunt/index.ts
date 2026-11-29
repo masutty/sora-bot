@@ -8,6 +8,7 @@ import _network from "./commands/network.command";
 import _networkAdmin from "./commands/network-admin.command";
 import _owner from "./commands/owner.command";
 import _stats from "./commands/stats.command";
+import _vote from "./commands/vote.command";
 import _webhook from "./commands/webhook.command";
 import { biomeVoteComponent } from "./components/biome-vote.component";
 import { casualVoteComponent } from "./components/casual-vote.component";
@@ -40,7 +41,7 @@ export default defineCog({
     description: "Tracks macro-driven activity, enforces quotas, and automates roles.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 
-    commands: [_bh, _admin, _owner, _stats, _manageMember, _checkVote, _network, _networkAdmin, _webhook],
+    commands: [_bh, _admin, _owner, _stats, _manageMember, _checkVote, _network, _networkAdmin, _vote, _webhook],
 
     migrations: [BIOMEHUNT_SCHEMA, INFINITY_BADGE_BACKFILL, HERBARIUM_BACKFILL, PAUSE_BACKFILL],
 

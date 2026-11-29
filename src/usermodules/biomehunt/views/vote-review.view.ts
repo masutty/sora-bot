@@ -100,7 +100,7 @@ export interface VoteReviewInput {
     guildId: string;
     /** Who opened it - a bot owner also gets Mark real / Mark fake on the Network tab. */
     viewerId: string;
-    /** `network` (`/network check-vote`) opens the Network tab, and fails for a find that never reached the Network. */
+    /** `network` opens the Network tab, and fails for a find that never reached the Network. */
     tab?: Tab;
 }
 
@@ -322,7 +322,7 @@ function finderOf(s: VoteReviewState): string | null {
 }
 
 /**
- * `/admin check-vote`, `/network check-vote` and the "Check vote" message menu: one find's local vote
+ * `/vote review`, `/network check-vote` and the "Check vote" message menu: one find's local vote
  * and, when it reached the Network, its Network vote on a second tab. Admins can Mark real / Mark fake
  * the local vote at any time (an early decision, or overriding a closed one) after a confirm step; only
  * a bot owner gets those buttons on the Network tab, where they work the same way. `back` is for opening it from the member panel's

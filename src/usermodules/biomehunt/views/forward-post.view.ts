@@ -31,7 +31,7 @@ export interface VoteRenderInfo {
     decidedByUserId?: string;
     /** Prefix of the Real/Fake customIds. Default: the rare-biome vote. */
     prefix?: string;
-    /** Keep the id out of "?" - for votes `/admin check-vote` cannot resolve. */
+    /** Keep the id out of "?" - for votes `/vote review` cannot resolve. */
     hideId?: boolean;
 }
 

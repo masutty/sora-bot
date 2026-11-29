@@ -80,7 +80,7 @@ function queueContainer(state: ReviewQueueState, kit: RenderKit): ContainerBuild
 }
 
 /**
- * `/admin check-vote` without an id: the server's recent closed votes worth a second look, five per
+ * `/vote review` without an id: the server's recent closed votes worth a second look, five per
  * page. "Check" opens the vote's review as a child and reloads the queue when it returns, so a vote
  * that was marked or passed with "Looks fine" drops out.
  */

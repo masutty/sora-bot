@@ -80,8 +80,10 @@ describe("definitions", () => {
             "modlogs",
             "case",
             "reason",
+            "clear",
             "mclear",
             "moderator",
+            "bclear",
         ]);
     });
 
@@ -97,6 +99,7 @@ describe("definitions", () => {
             expect(c.options?.toJSON().default_member_permissions ?? null).toBeNull();
         }
         expect(byName("mclear").modes).toBe("prefix");
+        expect(byName("bclear")).toMatchObject({ modes: "prefix", botOwnerOnly: true, showOnHelp: false });
     });
 
     test("modlogs is cases with another name: same options and handler", () => {
@@ -233,5 +236,46 @@ describe("mclear", () => {
         const t = ctx(false);
         await expect(handlers.mclear(t.ctx)).rejects.toThrow("I need Manage Messages here.");
         expect(t.sent).toEqual([]);
+    });
+});
+
+describe("clear", () => {
+    test("on prefix it deletes the amount before the invocation, then the invocation, and posts a note", async () => {
+        const fetches: { limit: number; before?: string }[] = [];
+        const sent: string[] = [];
+        let invocationDeleted = false;
+        const old = Array.from({ length: 3 }, (_, i) => ({ id: `m${i}`, createdTimestamp: Date.now() - (i + 1) * 1000, pinned: false }));
+        const channel = {
+            messages: {
+                fetch: async (o: { limit: number; before?: string }) => {
+                    fetches.push(o);
+                    return new Map(old.slice(0, o.limit).map((m) => [m.id, m]));
+                },
+            },
+            bulkDelete: async (ids: string[]) => ({ size: ids.length }),
+            permissionsFor: () => ({ has: () => true }),
+            send: async (t: string) => {
+                sent.push(t);
+                return { delete: async () => {} };
+            },
+        };
+        const message = {
+            id: "inv",
+            channel,
+            delete: async () => {
+                invocationDeleted = true;
+            },
+        };
+        const ctx = {
+            mode: "prefix",
+            args: { getInteger: () => 3 },
+            client: { user: { id: "bot" } },
+            guild: { id: GUILD, members: { me: { id: "bot" } } },
+            raw: { kind: "prefix", message },
+        } as unknown as GuildCommandContext;
+        await handlers.clear(ctx);
+        expect(fetches[0]).toEqual({ limit: 3, before: "inv" });
+        expect(invocationDeleted).toBe(true);
+        expect(sent).toEqual(["Cleared 3 messages."]);
     });
 });

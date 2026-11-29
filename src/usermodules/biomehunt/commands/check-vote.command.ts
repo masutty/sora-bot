@@ -2,7 +2,7 @@ import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
 import { openVoteReview, requireVoteIdOfMessage } from "../views/vote-review.open";
 
-/** Right-click a forward or Network Mirror, then Apps, then "Check vote": the same screen as `/admin check-vote`. */
+/** Right-click a forward or Network Mirror, then Apps, then "Check vote": the same screen as `/vote review`. */
 export default defineCommand({
     name: "Check vote",
     description: "See who voted on a rare find and mark it real or fake.",

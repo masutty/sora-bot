@@ -19,7 +19,7 @@ export interface VoteOutcome {
 
 /**
  * The one line saying how a closed vote ended - shared by the forward post, the Network Mirror and
- * `/admin check-vote`, so the three never word an outcome differently.
+ * `/vote review`, so the three never word an outcome differently.
  */
 export function voteOutcomeLine(o: VoteOutcome): string {
     const chips = ` \`✅ ${o.tally.real}\` \`❌ ${o.tally.fake}\``;
@@ -41,7 +41,7 @@ export function voteOutcomeLine(o: VoteOutcome): string {
 
 /**
  * How a closed vote ended, as the one bullet on a forward card or Network Mirror: our own filled
- * icon, then who decided - no counts, the buttons carry them. `/admin check-vote` keeps
+ * icon, then who decided - no counts, the buttons carry them. `/vote review` keeps
  * `voteOutcomeLine`.
  */
 export function voteResultLine(o: VoteOutcome): string {
