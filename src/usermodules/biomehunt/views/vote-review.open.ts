@@ -20,13 +20,13 @@ export function reviewDepsFor(client: BotClient, guild: Guild, adminId: string):
     });
 }
 
-/** Opens the review of a local vote id or Network post id. Shared by both `check-vote` commands and the "Check vote" message menu. */
+/** Opens the review of a local vote id or Network post id. Shared by `vote review` and the "Check vote" message menu. */
 export async function openVoteReview(ctx: CommandContext, guild: Guild, id: string, tab?: Tab): Promise<void> {
     await ctx.defer();
     await ctx.open(voteReviewView(reviewDepsFor(ctx.client, guild, ctx.user.id)), { id, guildId: guild.id, viewerId: ctx.user.id, tab });
 }
 
-/** `/admin check-vote` without an id: the server's review queue. */
+/** `vote review` without an id: the server's review queue. */
 export async function openReviewQueue(ctx: CommandContext, guild: Guild): Promise<void> {
     await ctx.defer();
     const deps = defaultReviewQueueDeps(reviewDepsFor(ctx.client, guild, ctx.user.id), voteReviewView);
@@ -72,7 +72,7 @@ function choiceLabel(guild: Guild, biome: string, finderId: string | null, at: D
 }
 
 /**
- * `/admin check-vote id:` choices: the server's newest rare-find votes and the newest Network
+ * `/vote review id:` choices: the server's newest rare-find votes and the newest Network
  * finds mirrored here from other servers (its own Network finds open from their local vote), as
  * `Glitched · masutty · 5m ago · Local`.
  */
@@ -99,24 +99,7 @@ export async function checkVoteChoices(
     return toChoices(rows, typed);
 }
 
-/** `/network check-vote id:` choices: the newest Network finds this server can see, its own included, tagged with their server. */
-export async function networkCheckVoteChoices(
-    guild: Guild,
-    typed: string,
-    now = new Date(),
-): Promise<ApplicationCommandOptionChoiceData<string>[]> {
-    const posts = await getRecentNetworkPostsInGuild(guild.id, RECENT);
-    return toChoices(
-        posts.map((p) => ({
-            id: p.id,
-            at: p.created_at,
-            label: choiceLabel(guild, p.biome, p.finder_discord_id, p.created_at, now, p.origin_name),
-        })),
-        typed,
-    );
-}
-
-/** The id the "Check vote" message menu was used on, or a clear error. */
+/** The vote of the message the "Check vote" menu or a `vote review` reply points at, or a clear error. */
 export async function requireVoteIdOfMessage(guildId: string, messageId: string | null): Promise<string> {
     const id = messageId ? await voteIdOfMessage(guildId, messageId) : null;
     if (!id) throw new BiomeHuntError("That message isn't a rare find with a vote.");

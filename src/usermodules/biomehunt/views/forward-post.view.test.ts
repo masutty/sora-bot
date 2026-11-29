@@ -196,7 +196,7 @@ test("a closed vote adds one result bullet with our filled icon; an open vote ad
     expect(textFor(VoteStatus.COMMUNITY_REAL)).not.toContain("`✅");
 });
 
-test("a vote that check-vote can't resolve (a preview, a dry run) keeps its id out of '?'", () => {
+test("a vote that vote review can't resolve (a preview, a dry run) keeps its id out of '?'", () => {
     const json = buildForwardContainer({ ...BASE, vote: { ...OPEN, hideId: true } }).toJSON() as Json;
     expect(customIdsOf(json).some((id) => id.startsWith(FORWARD_INFO_PREFIX))).toBe(false);
 });

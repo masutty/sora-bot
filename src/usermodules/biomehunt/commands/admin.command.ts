@@ -18,7 +18,6 @@ import { openMemberAdmin, resolveTargetMember } from "../views/member-admin.open
 import { defaultQuotasDeps, loadQuotasInput, quotasView } from "../views/quotas.view";
 import { defaultSettingsDeps, loadSettingsInput, settingsView } from "../views/settings.view";
 import { shopAdminView } from "../views/shop-admin.view";
-import { checkVoteChoices, openReviewQueue, openVoteReview } from "../views/vote-review.open";
 
 /**
  * Autocomplete for the `badge` option of `badges set` - only the badges a role can be
@@ -113,14 +112,6 @@ export default defineCommand({
         .addSubcommand((s) =>
             s.setName("settings").setDescription("Activity, status roles, macro channels, auto-delete and the live counter."),
         )
-        .addSubcommand((s) =>
-            s
-                .setName("check-vote")
-                .setDescription("Review recent votes, or see who voted on a rare find and mark it real or fake.")
-                .addStringOption((o) =>
-                    o.setName("id").setDescription("A recent rare find, or the Vote id on its post").setAutocomplete(true),
-                ),
-        )
         .addSubcommandGroup((g) =>
             g
                 .setName("badges")
@@ -172,8 +163,6 @@ export default defineCommand({
 
     async executeAutocomplete(interaction) {
         const focused = interaction.options.getFocused(true);
-        if (focused.name === "id" && interaction.guild)
-            return interaction.respond(await checkVoteChoices(interaction.guild, focused.value));
         if (focused.name === "until") return interaction.respond(untilChoices(focused.value));
         if (focused.name !== "badge") return interaction.respond([]);
         await interaction.respond(badgeAutocompleteChoices(focused.value));
@@ -192,13 +181,6 @@ export default defineCommand({
 
         if (routeKey === "member") {
             await openMemberAdmin(ctx, ctx.guild, await resolveTargetMember(ctx.args));
-            return;
-        }
-
-        if (routeKey === "check-vote") {
-            const id = ctx.args.getString("id")?.trim();
-            if (id) await openVoteReview(ctx, ctx.guild, id);
-            else await openReviewQueue(ctx, ctx.guild);
             return;
         }
 
