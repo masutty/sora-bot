@@ -16,7 +16,7 @@ import { formatBiomeName, getBiomeColor, getBiomeIconUrl, getBiomeMeta, spoofBio
 import { merchantOfTarget } from "../constants/merchants.constants";
 import { VOTE_EMOJIS } from "../constants/vote-emojis.constants";
 import { VoteStatus } from "../types";
-import { localVoteVerdict, voteResultLine } from "./vote-outcome";
+import { localVoteVerdict, type VoteOutcome, voteResultLine } from "./vote-outcome";
 
 /** Customid prefix of the Real/Fake buttons on a forward - routed by `biome-vote.component.ts`. */
 export const BIOME_VOTE_PREFIX = "biomehunt:vote";
@@ -51,6 +51,8 @@ export interface ForwardContainerParams {
     /** When this forward was posted - a relative `<t:R>` beside the ping, so busy channels don't need Discord's own timestamp. */
     sentAt?: Date;
     vote?: VoteRenderInfo;
+    /** How the find's vote ended, as the result line alone - for the delayed card, which has no vote buttons. */
+    outcome?: Omit<VoteOutcome, "tally"> | null;
     badges?: ForwardBadges;
     /** The biome's optional in-game style line (`getBiomeMeta(biome)?.flavorText`), shown small on its own line right under the title. */
     flavorText?: string | null;
@@ -254,7 +256,9 @@ function detailLines(params: ForwardContainerParams): string[] {
     if (counts) lines.push(`- ${counts}`);
     if (params.vote && params.vote.status !== VoteStatus.OPEN) {
         const verdict = localVoteVerdict(params.vote.status);
-        lines.push(`- ${voteResultLine({ verdict, tally: params.vote.tally, decidedBy: params.vote.decidedByUserId })}`);
+        lines.push(`- ${voteResultLine({ verdict, decidedBy: params.vote.decidedByUserId })}`);
+    } else if (params.outcome) {
+        lines.push(`- ${voteResultLine(params.outcome)}`);
     }
     const badgeLine = forwardBadgeLine(params.badges);
     if (badgeLine) lines.push(badgeLine);

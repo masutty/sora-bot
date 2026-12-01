@@ -44,7 +44,7 @@ export function voteOutcomeLine(o: VoteOutcome): string {
  * icon, then who decided - no counts, the buttons carry them. `/vote review` keeps
  * `voteOutcomeLine`.
  */
-export function voteResultLine(o: VoteOutcome): string {
+export function voteResultLine(o: Omit<VoteOutcome, "tally">): string {
     const by = o.decidedBy ? `<@${o.decidedBy}>` : (o.voters ?? "community voting");
     switch (o.verdict) {
         case "no_votes":
@@ -77,6 +77,13 @@ export function findResultLabel(vote: RareFind["vote"]): string {
         case VoteStatus.ADMIN_DENIED:
             return `❌ Denied by <@${vote.decidedBy}>`;
     }
+}
+
+/** A local vote's real/fake verdict - `null` while open, tied or without votes. */
+export function decisiveOutcome(status: VoteStatus, decidedBy: string | null): Omit<VoteOutcome, "tally"> | null {
+    if (status === VoteStatus.OPEN) return null;
+    const verdict = localVoteVerdict(status);
+    return verdict === "real" || verdict === "fake" ? { verdict, decidedBy } : null;
 }
 
 /** A closed local vote's status as a verdict - `open` has none. */

@@ -222,6 +222,10 @@ export interface BiomeVoteRow {
     last_seen_in_server_at: Date | null;
     /** When a fake-find report was sent for this vote - the once-per-vote guard. */
     fake_reported_at: Date | null;
+    /** The delayed forward of the same find, once sent - its role differs from the live post's. */
+    delayed_channel_id: string | null;
+    delayed_message_id: string | null;
+    delayed_role_id: string | null;
     status: VoteStatus;
     /** Discord id of the deciding admin - set only for admin_confirmed/admin_denied. */
     decided_by: string | null;

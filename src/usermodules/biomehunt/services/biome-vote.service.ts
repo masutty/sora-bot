@@ -1,4 +1,4 @@
-import { MessageFlags } from "discord.js";
+import { type Client, MessageFlags } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
@@ -13,6 +13,7 @@ import { settings } from "../settings";
 import type { BiomeVoteBallotRow, BiomeVoteRow } from "../types";
 import { BiomeHuntError, VoteChoice, VoteStatus } from "../types";
 import { buildForwardContainer, type VoteRenderInfo } from "../views/forward-post.view";
+import { decisiveOutcome } from "../views/vote-outcome";
 import { grantBiomeReward, revertBiomeRewards, revokeOrphanedBadges } from "./biome-reward.service";
 import { type RevertedRewards, reportFakeFind } from "./fake-find.service";
 import { guildLog } from "./guild-log.service";
@@ -283,6 +284,35 @@ async function refreshVoteMessage(client: BotClient, vote: BiomeVoteRow, render:
     await message.edit({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS }).catch(() => {});
 }
 
+/**
+ * Adds the verdict to the find's delayed forward once the vote ends real or fake - a tie or no
+ * votes leaves it alone. Rebuilt from the vote's stored inputs, with the delayed post's own role.
+ * Best-effort, like `refreshVoteMessage`.
+ */
+export async function refreshDelayedMessage(client: Client, vote: BiomeVoteRow): Promise<void> {
+    const outcome = decisiveOutcome(vote.status, vote.decided_by);
+    if (!outcome || !vote.delayed_channel_id || !vote.delayed_message_id) return;
+    const channel = await client.channels.fetch(vote.delayed_channel_id).catch(() => null);
+    if (!channel || channel.isDMBased() || !channel.isTextBased()) return;
+    const message = await channel.messages.fetch(vote.delayed_message_id).catch(() => null);
+    if (!message) return;
+
+    const container = buildForwardContainer({
+        biome: vote.biome,
+        flavorText: getBiomeMeta(vote.biome)?.flavorText,
+        roleId: vote.delayed_role_id,
+        serverLink: vote.server_link,
+        jumpLink: vote.jump_link,
+        finderDiscordId: vote.finder_discord_id,
+        findCount: vote.find_count,
+        serverFindCount: vote.server_find_count,
+        sentAt: message.createdAt,
+        outcome,
+        badges: { delayed: true },
+    });
+    await message.edit({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS }).catch(() => {});
+}
+
 export type CastBallotResult =
     | { kind: "ok" }
     | { kind: "changed" }
@@ -364,6 +394,7 @@ export async function adminDecide(
     // (it landed before the commit) or cleanly rejected by insertBallot's own atomicity (after).
     const ballots = await deps.getBallotsForVote(voteId);
     await refreshVoteMessage(client, closed, renderInfoFor(closed, ballots));
+    await refreshDelayedMessage(client, closed);
 
     return { kind: "ok", status };
 }
@@ -399,6 +430,7 @@ export async function closeDueVotes(
             // shows a count/tally consistent with what's actually in the DB right now.
             const ballots = await deps.getBallotsForVote(vote.id);
             await refreshVoteMessage(client, closed, renderInfoFor(closed, ballots));
+            await refreshDelayedMessage(client, closed);
         } catch (err) {
             logger.error(err instanceof Error ? err : new Error(String(err)), { voteId: vote.id });
         }

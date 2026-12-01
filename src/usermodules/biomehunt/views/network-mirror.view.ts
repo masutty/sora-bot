@@ -132,7 +132,7 @@ export function buildMirrorContainer(p: MirrorParams): ContainerBuilder {
     if (vote && vote.status !== "open") {
         const tally = vote.scoreboard ?? { real: 0, fake: 0 };
         const verdict = vote.status !== "inconclusive" ? vote.status : tally.real + tally.fake === 0 ? "no_votes" : "tie";
-        details.push(`- ${voteResultLine({ verdict, tally, decidedBy: vote.decidedBy, voters: "the Network" })}`);
+        details.push(`- ${voteResultLine({ verdict, decidedBy: vote.decidedBy, voters: "the Network" })}`);
     }
     const badgeLine = forwardBadgeLine(badges);
     if (badgeLine) details.push(badgeLine);

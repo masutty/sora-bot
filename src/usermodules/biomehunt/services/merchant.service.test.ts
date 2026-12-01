@@ -130,6 +130,8 @@ test("a delayed merchant forward asks the merchant finds whether it still exists
             return false;
         },
         getVoteById: async () => null,
+        setDelayedMessage: async () => null,
+        refreshDelayedMessage: async () => {},
         schedule: () => {},
         log: async () => {},
     };

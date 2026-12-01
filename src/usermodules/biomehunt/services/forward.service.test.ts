@@ -245,17 +245,27 @@ function job(client: Client, overrides: Partial<DelayedForwardJob> = {}): Delaye
     };
 }
 
-function fakeDeps(opts: { eventExists?: boolean; voteStatus?: VoteStatus | null } = {}) {
+function fakeDeps(opts: { eventExists?: boolean; voteStatus?: VoteStatus | null; storedStatus?: VoteStatus; decidedBy?: string } = {}) {
     const scheduledMs: number[] = [];
+    const linked: Array<{ voteId: string; channelId: string; messageId: string; roleId: string | null }> = [];
+    const refreshed: BiomeVoteRow[] = [];
+    const vote = (status: VoteStatus) => ({ id: "vote0001", status, decided_by: opts.decidedBy ?? null }) as BiomeVoteRow;
     const deps: DelayedForwardDeps = {
         eventExists: async () => opts.eventExists ?? true,
-        getVoteById: async () => (opts.voteStatus ? ({ status: opts.voteStatus } as BiomeVoteRow) : null),
+        getVoteById: async () => (opts.voteStatus ? vote(opts.voteStatus) : null),
+        setDelayedMessage: async (voteId, delayed) => {
+            linked.push({ voteId, ...delayed });
+            return vote(opts.storedStatus ?? opts.voteStatus ?? VoteStatus.OPEN);
+        },
+        refreshDelayedMessage: async (_client, row) => {
+            refreshed.push(row);
+        },
         schedule: (_fn, ms) => {
             scheduledMs.push(ms);
         },
         log: async () => {},
     };
-    return { deps, scheduledMs };
+    return { deps, scheduledMs, linked, refreshed };
 }
 
 test("scheduleDelayedForward waits the configured delay, in ms", () => {
@@ -304,6 +314,37 @@ test("sendDelayedForward: the delayed card carries the biome's flavor text too",
     const client = fakeClient(sent);
     await sendDelayedForward(job(client), fakeDeps({ voteStatus: VoteStatus.OPEN }).deps);
     expect(JSON.stringify(sent[0])).toContain("Unexpected error occurred. [Code 404]");
+});
+
+test("sendDelayedForward stores the sent post on the vote, with the delayed role", async () => {
+    const { deps, linked, refreshed } = fakeDeps({ voteStatus: VoteStatus.OPEN });
+    await sendDelayedForward(job(fakeClient()), deps);
+    expect(linked).toEqual([{ voteId: "vote0001", channelId: "forward-channel", messageId: "sent-msg-1", roleId: "public-role" }]);
+    expect(refreshed).toHaveLength(0);
+});
+
+test("sendDelayedForward: a vote already ruled real shows its verdict on the first send", async () => {
+    const sent: unknown[] = [];
+    await sendDelayedForward(job(fakeClient(sent)), fakeDeps({ voteStatus: VoteStatus.ADMIN_CONFIRMED, decidedBy: "admin-1" }).deps);
+    expect(JSON.stringify(sent[0])).toContain("Marked as real by <@admin-1>");
+});
+
+test("sendDelayedForward: an open vote shows no verdict", async () => {
+    const sent: unknown[] = [];
+    await sendDelayedForward(job(fakeClient(sent)), fakeDeps({ voteStatus: VoteStatus.OPEN }).deps);
+    expect(JSON.stringify(sent[0])).not.toContain("Marked as");
+});
+
+test("sendDelayedForward: a vote that closed while the post was being sent gets its verdict added", async () => {
+    const { deps, refreshed } = fakeDeps({ voteStatus: VoteStatus.OPEN, storedStatus: VoteStatus.COMMUNITY_FAKE });
+    await sendDelayedForward(job(fakeClient()), deps);
+    expect(refreshed.map((v) => v.status)).toEqual([VoteStatus.COMMUNITY_FAKE]);
+});
+
+test("sendDelayedForward: a dry run stores nothing", async () => {
+    const { deps, linked } = fakeDeps();
+    await sendDelayedForward(job(fakeClient(), { eventId: null, voteId: null, dryRun: true }), deps);
+    expect(linked).toHaveLength(0);
 });
 
 test("forward send failure logs a warning once", async () => {
