@@ -68,6 +68,9 @@ function createFakeDeps(seedUsers: UserRow[] = [fakeUser()]) {
                 server_find_count: params.serverFindCount,
                 last_seen_in_server_at: params.lastSeenInServerAt,
                 fake_reported_at: null,
+                delayed_channel_id: null,
+                delayed_message_id: null,
+                delayed_role_id: null,
                 status: VoteStatus.OPEN,
                 decided_by: null,
                 closes_at: params.closesAt,
@@ -716,4 +719,52 @@ test("a failing fake-find report is not logged as an outcome failure", async () 
     await expect(adminDecide(client, vote.id, "admin-1", VoteChoice.FAKE, deps)).rejects.toThrow("boom");
     expect(calls.logged).toHaveLength(0);
     logSpy.mockRestore();
+});
+
+// ─── delayed forward verdict ────────────────────────────────────────────────────────────────────
+
+/** An open vote whose find also got a delayed forward. */
+async function seedVoteWithDelayed(deps: VoteServiceDeps, votes: Map<string, BiomeVoteRow>) {
+    const vote = await seedOpenVote(deps);
+    votes.set(vote.id, { ...vote, delayed_channel_id: "dc1", delayed_message_id: "dm1", delayed_role_id: "public-role" });
+    return vote;
+}
+
+test("closeDueVotes: a real/fake verdict is added to the delayed forward, without vote buttons", async () => {
+    for (const choice of [VoteChoice.REAL, VoteChoice.FAKE]) {
+        const { deps, votes } = createFakeDeps();
+        const { client, editCalls } = fakeClient();
+        const vote = await seedVoteWithDelayed(deps, votes);
+        await castBallot(client, vote.id, "voter-1", choice, deps);
+        editCalls.length = 0;
+
+        await closeDueVotes(client, new Date("2026-01-01T00:02:00Z"), deps);
+
+        expect(editCalls).toHaveLength(2);
+        const delayed = textOfEdit(editCalls[1]);
+        expect(delayed).toContain(choice === VoteChoice.REAL ? "Marked as real by community voting" : "Marked as fake by community voting");
+        expect(delayed).toContain("<@&public-role>");
+        expect(JSON.stringify(editCalls[1])).not.toContain("biomehunt:vote:");
+    }
+});
+
+test("closeDueVotes: a tie or no votes leaves the delayed forward alone", async () => {
+    const { deps, votes } = createFakeDeps();
+    const { client, editCalls } = fakeClient();
+    await seedVoteWithDelayed(deps, votes);
+
+    await closeDueVotes(client, new Date("2026-01-01T00:02:00Z"), deps);
+
+    expect(editCalls).toHaveLength(1);
+});
+
+test("adminDecide: the admin's verdict is added to the delayed forward", async () => {
+    const { deps, votes } = createFakeDeps();
+    const { client, editCalls } = fakeClient();
+    const vote = await seedVoteWithDelayed(deps, votes);
+
+    await adminDecide(client, vote.id, "admin-1", VoteChoice.REAL, deps);
+
+    expect(editCalls).toHaveLength(2);
+    expect(textOfEdit(editCalls[1])).toContain("Marked as real by <@admin-1>");
 });

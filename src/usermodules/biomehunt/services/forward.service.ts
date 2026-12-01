@@ -9,11 +9,19 @@ import { getDelayedForwardConfig, removeDelayedForwardConfig, setDelayedForwardC
 import { getForwardConfig } from "../repository/forwards.repository";
 import { getGuildMerchantFindStats, getMerchantCountForUser, merchantEventExists } from "../repository/merchant-events.repository";
 import { getUserById } from "../repository/users.repository";
-import { getVoteById } from "../repository/votes.repository";
+import { getVoteById, setDelayedMessage } from "../repository/votes.repository";
 import { settings } from "../settings";
-import { type BiomeDelayedForwardRow, type BiomeForwardRow, BiomeHuntError, type ParsedEvent, VoteStatus } from "../types";
+import {
+    type BiomeDelayedForwardRow,
+    type BiomeForwardRow,
+    BiomeHuntError,
+    type BiomeVoteRow,
+    type ParsedEvent,
+    VoteStatus,
+} from "../types";
 import { buildForwardContainer, type ForwardFindStats, forwardMentions, type VoteRenderInfo } from "../views/forward-post.view";
-import { getVoteWindowMs, newVoteId, openVote } from "./biome-vote.service";
+import { decisiveOutcome } from "../views/vote-outcome";
+import { getVoteWindowMs, newVoteId, openVote, refreshDelayedMessage } from "./biome-vote.service";
 import { CASUAL_VOTE_PREFIX, openCasualVote } from "./casual-vote.service";
 import { clearLogDedup, describeDiscordError, type GuildLogEntry, guildLog } from "./guild-log.service";
 
@@ -271,6 +279,9 @@ export interface DelayedForwardDeps {
     /** Whether the find behind an event is still recorded; `target` says which kind of event it is. */
     eventExists: (eventId: number, target: string) => Promise<boolean>;
     getVoteById: typeof getVoteById;
+    /** Stores the sent delayed post on the vote, so its close can add the verdict. */
+    setDelayedMessage: typeof setDelayedMessage;
+    refreshDelayedMessage: typeof refreshDelayedMessage;
     schedule(fn: () => Promise<void>, ms: number): void;
     log: typeof logToGuild;
 }
@@ -279,6 +290,8 @@ export function defaultDelayedForwardDeps(): DelayedForwardDeps {
     return {
         eventExists: (eventId, target) => (isMerchantTarget(target) ? merchantEventExists(eventId) : eventExists(eventId)),
         getVoteById,
+        setDelayedMessage,
+        refreshDelayedMessage,
         schedule: (fn, ms) => {
             setTimeout(() => void fn(), ms);
         },
@@ -297,7 +310,7 @@ export interface DelayedForwardJob {
     stats: ForwardFindStats;
     /** `null` for a dry-run simulation - there's no event that could get deleted. */
     eventId: number | null;
-    /** The live forward's vote, if it opened one - a fake/denied outcome cancels the delayed send. */
+    /** The live forward's vote, if it opened one - a fake/denied outcome cancels the delayed send, a later real/fake one is added to it. */
     voteId: string | null;
     /** A `/owner simulate-biome` dry run - sent without pinging anyone. */
     dryRun: boolean;
@@ -311,17 +324,22 @@ export function scheduleDelayedForward(job: DelayedForwardJob, deps: DelayedForw
     deps.schedule(() => sendDelayedForward(job, deps), job.config.delay_s * 1000);
 }
 
-/** A find invalidated during the delay (its event deleted, or its vote ruled fake) never gets the delayed ping. */
-async function isInvalidated(job: DelayedForwardJob, deps: DelayedForwardDeps): Promise<boolean> {
-    if (job.eventId !== null && !(await deps.eventExists(job.eventId, job.biome))) return true;
-    if (!job.voteId) return false;
+/**
+ * The find's vote as of now, or `"invalidated"` when the find was invalidated during the delay
+ * (its event deleted, or its vote ruled fake) - those never get the delayed ping.
+ */
+async function currentVote(job: DelayedForwardJob, deps: DelayedForwardDeps): Promise<BiomeVoteRow | null | "invalidated"> {
+    if (job.eventId !== null && !(await deps.eventExists(job.eventId, job.biome))) return "invalidated";
+    if (!job.voteId) return null;
     const vote = await deps.getVoteById(job.voteId);
-    return vote?.status === VoteStatus.COMMUNITY_FAKE || vote?.status === VoteStatus.ADMIN_DENIED;
+    if (vote?.status === VoteStatus.COMMUNITY_FAKE || vote?.status === VoteStatus.ADMIN_DENIED) return "invalidated";
+    return vote;
 }
 
 export async function sendDelayedForward(job: DelayedForwardJob, deps: DelayedForwardDeps = defaultDelayedForwardDeps()): Promise<void> {
     try {
-        if (await isInvalidated(job, deps)) {
+        const vote = await currentVote(job, deps);
+        if (vote === "invalidated") {
             logger.info(`Delayed forward of ${job.biome} cancelled - find was invalidated during the delay`, { guildId: job.guildId });
             return;
         }
@@ -336,18 +354,34 @@ export async function sendDelayedForward(job: DelayedForwardJob, deps: DelayedFo
             jumpLink: job.jumpLink,
             ...job.stats,
             sentAt: new Date(),
+            // A vote that already ended real shows it right away.
+            outcome: vote ? decisiveOutcome(vote.status, vote.decided_by) : null,
             badges: { delayed: true, simulated: job.dryRun },
             flavorText: getBiomeFlavorText(job.biome),
         });
-        await channel.send({
+        const sent = await channel.send({
             components: [container],
             flags: MessageFlags.IsComponentsV2,
             allowedMentions: forwardMentions(job.config.role_id, job.dryRun),
         });
         clearLogDedup(job.guildId, `forward:${job.config.channel_id}`);
+        if (vote) await linkDelayedMessage(job, vote, sent, deps);
     } catch (err) {
         logger.error(err instanceof Error ? err : new Error(String(err)), { guildId: job.guildId, biome: job.biome });
         await deps.log(job.client, job.guildId, forwardFailure(job.biome, job.stats.finderDiscordId ?? null, job.config.channel_id, err));
+    }
+}
+
+/**
+ * Stores the delayed post on its vote. A vote that closed between the read above and this write
+ * already missed the post, so its verdict is added here instead.
+ */
+async function linkDelayedMessage(job: DelayedForwardJob, vote: BiomeVoteRow, sent: Message, deps: DelayedForwardDeps): Promise<void> {
+    try {
+        const stored = await deps.setDelayedMessage(vote.id, { channelId: sent.channelId, messageId: sent.id, roleId: job.config.role_id });
+        if (stored && stored.status !== vote.status) await deps.refreshDelayedMessage(job.client, stored);
+    } catch (err) {
+        logger.error(err instanceof Error ? err : new Error(String(err)), { guildId: job.guildId, voteId: vote.id });
     }
 }
 

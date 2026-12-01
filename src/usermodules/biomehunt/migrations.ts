@@ -292,6 +292,10 @@ ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS finder_discord_id VARCHAR(20
 ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS server_find_count INTEGER;
 ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS last_seen_in_server_at TIMESTAMPTZ;
 ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS fake_reported_at TIMESTAMPTZ;
+/* The delayed forward of the same find - edited with the verdict once the vote ends real or fake. */
+ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS delayed_channel_id VARCHAR(20);
+ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS delayed_message_id VARCHAR(20);
+ALTER TABLE bh_biome_votes ADD COLUMN IF NOT EXISTS delayed_role_id VARCHAR(20);
 
 /*
  * event_id used to be NOT NULL with ON DELETE CASCADE - an admin's deny deletes the underlying

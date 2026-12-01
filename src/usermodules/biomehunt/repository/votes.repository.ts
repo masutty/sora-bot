@@ -99,6 +99,18 @@ export async function getBallotsForVote(voteId: string): Promise<BiomeVoteBallot
     return result.rows;
 }
 
+/** Stores the delayed forward sent for this vote's find - returns the row as it is now, so a vote that closed meanwhile is seen. */
+export async function setDelayedMessage(
+    voteId: string,
+    delayed: { channelId: string; messageId: string; roleId: string | null },
+): Promise<BiomeVoteRow | null> {
+    const result = await query<BiomeVoteRow>(
+        `UPDATE bh_biome_votes SET delayed_channel_id = $2, delayed_message_id = $3, delayed_role_id = $4 WHERE id = $1 RETURNING *`,
+        [voteId, delayed.channelId, delayed.messageId, delayed.roleId],
+    );
+    return result.rows[0] ?? null;
+}
+
 /** Marks the vote's fake-find report as sent - `true` only for the call that wins, so a report goes out once per vote. */
 export async function markFakeReported(voteId: string): Promise<boolean> {
     const result = await query<{ id: string }>(
