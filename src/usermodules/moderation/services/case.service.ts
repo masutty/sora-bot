@@ -35,6 +35,7 @@ export interface CaseRepo {
     reopenCase(id: string): Promise<void>;
     updateReason(id: string, reason: string): Promise<CaseRow | null>;
     setDmDelivered(id: string, delivered: boolean): Promise<void>;
+    setLogMessage(id: string, ref: PostRef): Promise<void>;
     insertEvent(event: {
         caseId: string;
         kind: CaseEventKind;
@@ -183,6 +184,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
         try {
             const ref = await discord.postCaseChannel(cfg.case_channel_id, caseChannelPayload(event));
             if (event.event === "created") {
+                if (ref) await repo.setLogMessage(event.case.id, ref);
                 if (ref && UNDO_LABELS[event.case.kind]) undoPosts.remember(event.case.id, ref);
             } else if (event.event !== "reason_changed") await undoPosts.release(event.case.id);
         } catch (err) {
@@ -215,6 +217,8 @@ export function createCaseService(deps: CaseDeps): CaseService {
             threshold_level: null,
             dm_delivered: null,
             dm_error: null,
+            log_channel_id: null,
+            log_message_id: null,
             ...fields,
             id: deps.newId(),
             created_at: now,
@@ -350,7 +354,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             guildId: warn.guild_id,
             userId: warn.user_id,
             moderatorId: null,
-            reason: `Reached ${fired.warns} active warns`,
+            reason: `Reached \`${fired.warns}\` active warns`,
             triggeredBy: warn.id,
             thresholdLevel: fired.warns,
         };
@@ -366,7 +370,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             // The warn already stands; a refused or failed Auto-Punishment must not undo it.
             logger.error(asError(err), { caseId: warn.id });
             const why = err instanceof ModerationError ? err.message : "Discord refused it.";
-            return { auto: null, autoSkipped: `Auto-Punishment didn't ${fired.action} them at ${fired.warns} warns: ${why}` };
+            return { auto: null, autoSkipped: `Auto-Punishment didn't ${fired.action} them at \`${fired.warns}\` warns: ${why}` };
         }
     }
 

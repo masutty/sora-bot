@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { GuildCommandContext } from "@/define";
 import { fakeClient, fakeGuild, fakeMember, fakeUser } from "../../../core/command/fakes";
-import { deriveSchema, deriveSubcommandSchema, PrefixArgs } from "../../../core/command/prefix-args";
+import { deriveSchema, deriveSubcommandSchema, PrefixArgs, replyUserArgs, typedUser } from "../../../core/command/prefix-args";
+import type { WarnTemplate } from "../types";
 import { handlers, type ModCommandDeps, moderationCommands } from "./moderation.commands";
 
 const GUILD = "guild1";
@@ -15,7 +16,7 @@ const byName = (name: string) => {
 };
 
 /** A prefix invocation parsed by the real PrefixArgs with the command's own schema. */
-function prefix(name: string, tokens: string[]) {
+function prefix(name: string, tokens: string[], templates: WarnTemplate[] = []) {
     const command = byName(name);
     const schema = deriveSchema(command.options as never, new Set(command.prefixNamedOnly));
     const client = fakeClient({ [TARGET]: fakeUser(TARGET) });
@@ -59,7 +60,7 @@ function prefix(name: string, tokens: string[]) {
         defer: async () => {},
         reply: async (p: unknown) => void replies.push(p),
     } as unknown as GuildCommandContext;
-    const deps = { service } as unknown as ModCommandDeps;
+    const deps = { service, repo: { listTemplates: async () => templates } } as unknown as ModCommandDeps;
     return { run: () => handlers[name as "warn"](ctx, deps), calls, replies };
 }
 
@@ -89,7 +90,7 @@ describe("definitions", () => {
 
     test("moderator has the settings and stats subcommands, modstats is gone", () => {
         const json = byName("moderator").options?.toJSON() as { options: { name: string }[] };
-        expect(json.options.map((o) => o.name)).toEqual(["settings", "stats"]);
+        expect(json.options.map((o) => o.name)).toEqual(["settings", "stats", "template"]);
         expect(moderationCommands.some((c) => c.name === "modstats")).toBe(false);
     });
 
@@ -153,6 +154,30 @@ describe("prefix parsing", () => {
         const b = prefix("ban", [`<@${TARGET}>`, "reason:7d"]);
         await b.run();
         expect(b.calls[0]).toMatchObject({ durationS: null, reason: "7d" });
+    });
+
+    test("a reason that names a template warns with its text and weight", async () => {
+        const templates = [{ number: 3, name: "spam", text: "2x Spamming in chat" }];
+        for (const ref of ["spam", "SPAM", "3", "#3"]) {
+            const t = prefix("warn", [`<@${TARGET}>`, ref], templates);
+            await t.run();
+            expect(t.calls[0]).toMatchObject({ weight: 2, reason: "Spamming in chat" });
+        }
+        const other = prefix("warn", [`<@${TARGET}>`, "spam", "again"], templates);
+        await other.run();
+        expect(other.calls[0]).toMatchObject({ weight: 1, reason: "spam again" });
+    });
+
+    test("a reply fills the member of warn, warns and cases, unless one was typed", async () => {
+        for (const name of ["warn", "warns", "cases", "modlogs", "mute", "ban"]) expect(byName(name).prefixReplyUser).toBe("user");
+        for (const name of ["unwarn", "unban", "temprole", "clear"]) expect(byName(name).prefixReplyUser).toBeUndefined();
+        expect(typedUser(["1x", "spam"], "user")).toBe(false);
+        expect(typedUser([`<@${TARGET}>`, "spam"], "user")).toBe(true);
+        expect(typedUser([TARGET], "user")).toBe(true);
+        expect(typedUser(["spam", `user:${TARGET}`], "user")).toBe(true);
+        const t = prefix("warn", replyUserArgs(["1x", "spam"], "user", TARGET));
+        await t.run();
+        expect(t.calls[0]).toMatchObject({ method: "warn", userId: TARGET, weight: 1, reason: "spam" });
     });
 
     test("unban takes the ID as text and refuses garbage", async () => {

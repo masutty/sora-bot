@@ -26,6 +26,9 @@ export interface CaseRow {
     dm_delivered: boolean | null;
     /** Why the DM failed; `null` when it was delivered or never sent. */
     dm_error: string | null;
+    /** Where the Case Channel post of its creation landed; `null` when none was posted. */
+    log_channel_id: string | null;
+    log_message_id: string | null;
 }
 
 export interface CaseEventRow {
@@ -55,3 +58,11 @@ export interface Threshold {
 
 /** Carries a message that is safe to show the user as is. */
 export class ModerationError extends UserFacingError {}
+
+/** A saved warn text: `!warn @x <name or number>` warns with its text. */
+export interface WarnTemplate {
+    /** Per-server number, stable once given. */
+    number: number;
+    name: string;
+    text: string;
+}

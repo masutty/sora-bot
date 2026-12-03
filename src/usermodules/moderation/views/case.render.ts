@@ -13,11 +13,18 @@ export const plainReply = (text: string): FormattedReply => ({
 
 const status = (row: CaseRow): string => (row.ended_at ? (row.end_reason ?? "ended") : "active");
 
-/** One Case in a list: ID, kind and status, then the short reason and when. */
-export function caseLine(row: CaseRow): string {
+/** The Case ID as code, linked to its Case Channel post when there is one. */
+export function caseRef(row: CaseRow): string {
+    const id = `\`${row.id}\``;
+    if (!row.log_channel_id || !row.log_message_id) return id;
+    return `[${id}](https://discord.com/channels/${row.guild_id}/${row.log_channel_id}/${row.log_message_id})`;
+}
+
+/** One Case in a numbered list: ID, kind and status, then the short reason and when. */
+export function caseLine(row: CaseRow, n: number): string {
     const weight = row.kind === "warn" && row.weight > 1 ? ` ${row.weight}x` : "";
     const reason = cut(row.reason.replace(/\s+/g, " "), 120);
-    return `- \`${row.id}\` **${capital(row.kind)}**${weight} (${status(row)})\n> ${reason}\n> <t:${unix(row.created_at)}:R>`;
+    return `${n}. ${caseRef(row)} **${capital(row.kind)}**${weight} (${status(row)})\n> ${reason}\n> <t:${unix(row.created_at)}:R>`;
 }
 
 const by = (id: string | null) => (id ? `<@${id}>` : "Auto");

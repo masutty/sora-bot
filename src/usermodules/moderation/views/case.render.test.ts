@@ -23,6 +23,8 @@ const row = (over: Partial<CaseRow> = {}): CaseRow => ({
     threshold_level: null,
     dm_delivered: null,
     dm_error: null,
+    log_channel_id: null,
+    log_message_id: null,
     ...over,
 });
 
@@ -41,9 +43,14 @@ const texts = (reply: ReturnType<typeof caseDetailReply>): string[] =>
         .components.filter((c: { type: number }) => c.type === 10)
         .map((c: { content: string }) => c.content);
 
-test("a list line is a bullet with the reason and the time on quote lines", () => {
-    expect(caseLine(row({ weight: 3 }))).toBe("- `MUQTQDB` **Warn** 3x (active)\n> test reason\n> <t:1700000000:R>");
-    expect(caseLine(row({ ended_at: new Date(), end_reason: "revoked" }))).toContain("(revoked)");
+test("a list line is numbered, with the reason and the time on quote lines", () => {
+    expect(caseLine(row({ weight: 3 }), 1)).toBe("1. `MUQTQDB` **Warn** 3x (active)\n> test reason\n> <t:1700000000:R>");
+    expect(caseLine(row({ ended_at: new Date(), end_reason: "revoked" }), 2)).toContain("(revoked)");
+});
+
+test("a list line links the Case ID to its Case Channel post", () => {
+    const line = caseLine(row({ log_channel_id: "c1", log_message_id: "m1" }), 3);
+    expect(line).toStartWith(`3. [\`MUQTQDB\`](https://discord.com/channels/${row().guild_id}/c1/m1) **Warn**`);
 });
 
 test("the detail has a header, details and history split by dividers", () => {

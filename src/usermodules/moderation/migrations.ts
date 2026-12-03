@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS mod_cases (
 );
 
 ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS dm_error TEXT;
+ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS log_channel_id VARCHAR(20);
+ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS log_message_id VARCHAR(20);
 
 CREATE INDEX IF NOT EXISTS mod_cases_user_idx ON mod_cases (guild_id, user_id);
 CREATE INDEX IF NOT EXISTS mod_cases_due_idx ON mod_cases (expires_at) WHERE ended_at IS NULL;
@@ -54,4 +56,14 @@ CREATE TABLE IF NOT EXISTS mod_thresholds (
     duration_s INT,
     PRIMARY KEY (guild_id, warns)
 );
+
+CREATE TABLE IF NOT EXISTS mod_warn_templates (
+    guild_id VARCHAR(20) NOT NULL,
+    number   INT NOT NULL,
+    name     VARCHAR(32) NOT NULL,
+    text     TEXT NOT NULL,
+    PRIMARY KEY (guild_id, number)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS mod_warn_templates_name_idx ON mod_warn_templates (guild_id, LOWER(name));
 `;

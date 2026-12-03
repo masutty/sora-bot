@@ -120,6 +120,21 @@ function extractId(input: string, pattern: RegExp): string | null {
     return null;
 }
 
+// ─── Reply target ─────────────────────────────────────────────────────────────
+
+const USER_TOKEN = /^(?:<@!?\d+>|\d{17,20})$/;
+
+/** Whether the invoker gave the user option `name` themselves: as `name:value`, or as a mention/ID in the first slot. */
+export function typedUser(raw: string[], name: string): boolean {
+    const named = `${name.toLowerCase()}:`;
+    return raw.some((t) => t.toLowerCase().startsWith(named)) || USER_TOKEN.test(raw[0] ?? "");
+}
+
+/** The tokens with the user option `name` given by name, so every typed token fills the options after it. */
+export function replyUserArgs(raw: string[], name: string, userId: string): string[] {
+    return [`${name}:${userId}`, ...raw];
+}
+
 // ─── CLI-style flags (--name / --name=value) ───────────────────────────────────
 
 const FLAG_PATTERN = /^--([A-Za-z][\w-]*)(?:=(.*))?$/;

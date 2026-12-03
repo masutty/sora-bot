@@ -118,6 +118,12 @@ export interface CommandDefinitionBase {
     prefixNamedOnly?: string[];
 
     /**
+     * Prefix form only: a user option, first by position, that a reply fills with the author of the
+     * replied message when the invoker typed no user there (`reply` + `!warn 1x spam`).
+     */
+    prefixReplyUser?: string;
+
+    /**
      * Autocomplete handler - called while the user types in an option with
      * `.setAutocomplete(true)` (e.g. an option whose choices come from an external API, so they
      * can't be fixed via `.addChoices()` at registration time). Without a handler, that option

@@ -2,13 +2,21 @@ import { type ActionRowBuilder, type ButtonBuilder, ButtonStyle, ChannelType, Co
 import { addDivider, addItems, type Item, paginationRow, type RenderKit, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { thresholdAction } from "../services/ladder";
+import { templateLine } from "../services/templates";
 import { settings } from "../settings";
 import type { SettingsState } from "./settings.view";
 
 /** Thresholds per page - each takes a Section. */
 export const THRESHOLDS_PER_PAGE = 5;
 
-export const thresholdPageCount = (count: number) => Math.max(1, Math.ceil(count / THRESHOLDS_PER_PAGE));
+/** Templates per page - each takes a Section. */
+export const TEMPLATES_PER_PAGE = 5;
+
+/** Pages of the list screen being shown: Thresholds or templates. */
+export function settingsPageCount(s: Pick<SettingsState, "screen" | "ladder" | "templates">): number {
+    const [count, perPage] = s.screen === "templates" ? [s.templates.length, TEMPLATES_PER_PAGE] : [s.ladder.length, THRESHOLDS_PER_PAGE];
+    return Math.max(1, Math.ceil(count / perPage));
+}
 
 const box = () => new ContainerBuilder().setAccentColor(settings.accentColor);
 const wrap = (container: ContainerBuilder, ...rest: ActionRowBuilder<ButtonBuilder>[]): ViewRender => ({
@@ -67,7 +75,38 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     addItems(container, [expiry, auto], compact);
     container.addActionRowComponents(kit.row(change("ladder", "Edit Thresholds")));
     addItems(container, [undo], compact);
+    addDivider(container);
+    const templates = s.templates.length;
+    addItems(container, [{ text: `**Warn templates:** ${templates}`, button: change("templates", "Edit") }], compact);
     return wrap(container);
+}
+
+function templates(s: SettingsState, kit: RenderKit): ViewRender {
+    const from = s.page * TEMPLATES_PER_PAGE;
+    const shown = s.templates.slice(from, from + TEMPLATES_PER_PAGE);
+    const container = box().addTextDisplayComponents((td) =>
+        td.setContent(shown.length === 0 ? "**Warn templates**\nNo templates." : "**Warn templates**"),
+    );
+    if (shown.length > 0) {
+        addDivider(container);
+        addItems(
+            container,
+            shown.map((t, i) => ({
+                text: templateLine(t),
+                button: kit.button(`tpl:${i}`, (b) => b.setLabel("Edit")),
+            })),
+            { dividers: false },
+        );
+        addDivider(container);
+    }
+    container.addActionRowComponents(
+        kit.row(
+            kit.button("addTemplate", (b) => b.setLabel("Add").setStyle(ButtonStyle.Success)),
+            kit.button("back", (b) => b.setLabel("Back")),
+        ),
+    );
+    const pages = settingsPageCount(s);
+    return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages)) : wrap(container);
 }
 
 /** The role or Case Channel picker: the existing select (empty clears) and Back. */
@@ -119,12 +158,13 @@ function ladder(s: SettingsState, kit: RenderKit): ViewRender {
             kit.button("back", (b) => b.setLabel("Back")),
         ),
     );
-    const pages = thresholdPageCount(s.ladder.length);
+    const pages = settingsPageCount(s);
     return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages)) : wrap(container);
 }
 
 export function renderSettings(s: SettingsState, kit: RenderKit): ViewRender {
     if (s.screen === "ladder") return ladder(s, kit);
+    if (s.screen === "templates") return templates(s, kit);
     if (s.screen === "role" || s.screen === "channel") return pick(s, kit);
     return main(s, kit);
 }

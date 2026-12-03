@@ -47,6 +47,8 @@ export function makeHarness(
                 threshold_level: row.threshold_level ?? null,
                 dm_delivered: row.dm_delivered ?? null,
                 dm_error: row.dm_error ?? null,
+                log_channel_id: null,
+                log_message_id: null,
             };
             cases.push(full);
             return { ...full };
@@ -77,6 +79,10 @@ export function makeHarness(
             if (!row) return null;
             row.reason = reason;
             return { ...row };
+        },
+        async setLogMessage(id, ref) {
+            const row = cases.find((c) => c.id === id);
+            if (row) Object.assign(row, { log_channel_id: ref.channelId, log_message_id: ref.messageId });
         },
         async setDmDelivered(id, delivered) {
             const row = cases.find((c) => c.id === id);
@@ -343,7 +349,7 @@ describe("warn and Auto-Punishment", () => {
         const res = await h.service.warn({ ...target, weight: 3 });
         expect(res.auto?.kind).toBe("mute");
         expect(res.auto?.moderator_id).toBeNull();
-        expect(res.auto?.reason).toBe("Reached 2 active warns");
+        expect(res.auto?.reason).toBe("Reached `2` active warns");
         expect(res.auto?.triggered_by).toBe(res.case.id);
         expect(res.auto?.threshold_level).toBe(2);
         expect(h.cases.filter((c) => c.kind === "mute")).toHaveLength(1);

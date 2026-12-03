@@ -1,16 +1,23 @@
-import { SlashCommandBuilder, type SlashCommandOptionsOnlyBuilder } from "discord.js";
+import {
+    ApplicationCommandOptionType,
+    SlashCommandBuilder,
+    type SlashCommandOptionsOnlyBuilder,
+    type SlashCommandSubcommandBuilder,
+} from "discord.js";
 import { requireSnowflake } from "@/core/command/command-args";
 import { type CommandDefinition, defineCommand, type GuildCommandContext } from "@/define";
 import { CommandCategory } from "@/types";
 import { formatTime } from "@/utils/format";
 import * as casesRepo from "../repository/cases.repository";
 import * as settingsRepo from "../repository/settings.repository";
+import * as templatesRepo from "../repository/templates.repository";
 import type { CaseService } from "../services/case.service";
 import { normalizeCaseId } from "../services/case-id";
 import { assertBotCanClear, type ClearChannel, clearCommandMessages, clearRecentMessages } from "../services/clear";
 import { splitDuration, splitWeight } from "../services/parse-args";
 import { assertCanModerate, canManageSettings, canModerate, type ModAction } from "../services/permission";
 import { caseService } from "../services/runtime";
+import { checkTemplate, findTemplate, templateLine } from "../services/templates";
 import { settings } from "../settings";
 import { type CaseRow, ModerationError } from "../types";
 import { type Confirmation, confirmation, plainReply } from "../views/case.render";
@@ -26,12 +33,13 @@ type Builder = SlashCommandOptionsOnlyBuilder;
 export interface ModCommandDeps {
     service: CaseService;
     repo: Pick<typeof casesRepo, "getCase" | "listEvents" | "listUserCases" | "countUserCases" | "activeWarns" | "staffStats"> &
-        Pick<typeof settingsRepo, "getSettings" | "updateSettings" | "getThresholds" | "replaceThresholds">;
+        Pick<typeof settingsRepo, "getSettings" | "updateSettings" | "getThresholds" | "replaceThresholds"> &
+        Pick<typeof templatesRepo, "listTemplates" | "saveTemplate" | "deleteTemplate">;
 }
 
 export const defaultDeps = (ctx: GuildCommandContext): ModCommandDeps => ({
     service: caseService(ctx.client),
-    repo: { ...casesRepo, ...settingsRepo },
+    repo: { ...casesRepo, ...settingsRepo, ...templatesRepo },
 });
 
 // ─── Argument helpers ─────────────────────────────────────────────────────────
@@ -57,11 +65,19 @@ function requireDuration(text: string): number {
     return split.seconds;
 }
 
-/** Slash has separate options; prefix has `weight:N` or a leading `Nx` in the reason text (unless `reason:` was named). */
-function weightAndReason(ctx: GuildCommandContext): { weight: number; reason: string | undefined } {
-    const text = ctx.args.getString("reason") ?? "";
+/**
+ * Slash has separate options; prefix has `weight:N` or a leading `Nx` in the reason text (unless `reason:` was named).
+ * A reason that is only a template's name or number is that template's text, read like a typed one on either mode.
+ */
+async function weightAndReason(
+    ctx: GuildCommandContext,
+    repo: ModCommandDeps["repo"],
+): Promise<{ weight: number; reason: string | undefined }> {
+    const typed = (ctx.args.getString("reason") ?? "").trim();
+    const template = typed && !/\s/.test(typed) ? findTemplate(await repo.listTemplates(ctx.guild.id), typed) : null;
+    const text = template?.text ?? typed;
     const named = ctx.args.getInteger("weight");
-    const parseText = ctx.raw.kind === "prefix" && named === null && !ctx.args.isNamed("reason");
+    const parseText = named === null && (template !== null || (ctx.raw.kind === "prefix" && !ctx.args.isNamed("reason")));
     const split = parseText ? splitWeight(text) : { weight: named ?? 1, reason: text };
     if (split.weight < 1) throw new ModerationError("Weight must be 1 or more.");
     return { weight: split.weight, reason: split.reason || undefined };
@@ -106,10 +122,10 @@ async function start(ctx: GuildCommandContext): Promise<void> {
 const ids = (rows: { id: string }[]) => rows.map((r) => `\`${r.id}\``).join(", ");
 
 export const handlers = {
-    async warn(ctx: GuildCommandContext, { service }: ModCommandDeps) {
+    async warn(ctx: GuildCommandContext, { service, repo }: ModCommandDeps) {
         const user = await userId(ctx);
         await start(ctx);
-        const { weight, reason } = weightAndReason(ctx);
+        const { weight, reason } = await weightAndReason(ctx, repo);
         const out = await service.warn({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, weight });
         const notes = [
             ...(out.auto ? [`Auto-Punishment ${AUTO_DONE[out.auto.kind] ?? out.auto.kind} them too (\`${out.auto.id}\`).`] : []),
@@ -261,6 +277,36 @@ export const handlers = {
             windows.map(async ({ label, since }) => ({ label, rows: await repo.staffStats(ctx.guild.id, staff, since) })),
         );
         await say(ctx, modstatsText(staff, stats));
+    },
+
+    /** `moderator template add|edit|remove|list`: managing needs the settings permission, listing only moderation. */
+    async template(ctx: GuildCommandContext, { repo }: ModCommandDeps) {
+        const guildId = ctx.guild.id;
+        const templates = await repo.listTemplates(guildId);
+        const sub = ctx.args.getSubcommand();
+        if (sub === "list") {
+            await say(ctx, `**Warn templates**\n${templates.length === 0 ? "None." : templates.map(templateLine).join("\n")}`);
+            return;
+        }
+        if (sub === "add") {
+            const saved = checkTemplate(templates, {
+                number: null,
+                name: ctx.args.getString("name", true),
+                text: ctx.args.getString("text", true),
+            });
+            await repo.saveTemplate(guildId, saved);
+            await say(ctx, `Saved the template \`${saved.name}\`.`);
+            return;
+        }
+        const found = findTemplate(templates, ctx.args.getString("template", true));
+        if (!found) throw new ModerationError("No template with that name or number.");
+        if (sub === "remove") {
+            await repo.deleteTemplate(guildId, found.number);
+            await say(ctx, `Deleted the template \`${found.name}\`.`);
+            return;
+        }
+        await repo.saveTemplate(guildId, checkTemplate(templates, { ...found, text: ctx.args.getString("text", true) }));
+        await say(ctx, `Updated the template \`${found.name}\`.`);
     },
 
     async settings(ctx: GuildCommandContext, { repo }: ModCommandDeps) {
@@ -434,6 +480,12 @@ async function enforce(ctx: GuildCommandContext, deps: ModCommandDeps, action: M
     assertCanModerate(ctx.member, action, await deps.repo.getSettings(ctx.guild.id));
 }
 
+/** Commands whose first option is the target member also take it from the message they reply to. */
+function startsWithUser(options: SlashCommandBuilder): boolean {
+    const first = options.options[0]?.toJSON();
+    return first?.type === ApplicationCommandOptionType.User && first.name === "user";
+}
+
 function command(spec: Spec): CommandDefinition {
     const options = new SlashCommandBuilder();
     spec.build(options);
@@ -446,6 +498,7 @@ function command(spec: Spec): CommandDefinition {
         guildOnly: true,
         modes: spec.modes,
         prefixNamedOnly: spec.namedOnly,
+        prefixReplyUser: startsWithUser(options) ? "user" : undefined,
         options,
         run: async (ctx) => {
             const deps = defaultDeps(ctx);
@@ -455,7 +508,10 @@ function command(spec: Spec): CommandDefinition {
     });
 }
 
-/** `/moderator settings` and `/moderator stats` - a command of its own so the name stays free of a verb. */
+const templateRef = (b: SlashCommandSubcommandBuilder) =>
+    b.addStringOption((o) => o.setName("template").setDescription("Name or number").setRequired(true));
+
+/** `/moderator settings`, `/moderator stats` and `/moderator template` - a command of its own so the name stays free of a verb. */
 const moderator = defineCommand({
     name: "moderator",
     description: "Moderation settings.",
@@ -470,17 +526,48 @@ const moderator = defineCommand({
                 .setName("stats")
                 .setDescription("Show moderation activity.")
                 .addUserOption((o) => o.setName("staff").setDescription("Staff member")),
+        )
+        .addSubcommandGroup((g) =>
+            g
+                .setName("template")
+                .setDescription("Warn templates.")
+                .addSubcommand((s) =>
+                    s
+                        .setName("add")
+                        .setDescription("Save a warn template.")
+                        .addStringOption((o) =>
+                            o.setName("name").setDescription("One word").setRequired(true).setMaxLength(settings.maxTemplateName),
+                        )
+                        .addStringOption((o) =>
+                            o.setName("text").setDescription("Like 1x Spamming").setRequired(true).setMaxLength(settings.maxReason),
+                        ),
+                )
+                .addSubcommand((s) =>
+                    templateRef(s.setName("edit").setDescription("Change the text of a warn template.")).addStringOption((o) =>
+                        o.setName("text").setDescription("Like 1x Spamming").setRequired(true).setMaxLength(settings.maxReason),
+                    ),
+                )
+                .addSubcommand((s) => templateRef(s.setName("remove").setDescription("Delete a warn template.")))
+                .addSubcommand((s) => s.setName("list").setDescription("List the warn templates.")),
         ),
     run: async (ctx) => {
         const deps = defaultDeps(ctx);
-        if (ctx.args.getSubcommand() === "stats") {
+        const sub = ctx.args.getSubcommand();
+        if (ctx.args.getSubcommandGroup() === "template") {
+            await enforce(ctx, deps, "moderate");
+            if (sub !== "list" && !canManageSettings(ctx.member)) throw new ModerationError(SETTINGS_REFUSED);
+            return handlers.template(ctx, deps);
+        }
+        if (sub === "stats") {
             await enforce(ctx, deps, "moderate");
             return handlers.stats(ctx, deps);
         }
-        if (!canManageSettings(ctx.member)) throw new ModerationError("You need Administrator or Manage Server to do that.");
+        if (!canManageSettings(ctx.member)) throw new ModerationError(SETTINGS_REFUSED);
         return handlers.settings(ctx, deps);
     },
 });
+
+const SETTINGS_REFUSED = "You need Administrator or Manage Server to do that.";
 
 /** Bot owner only: like `mclear`, for every bot command, and the bot's slash replies too. */
 const bclear = defineCommand({

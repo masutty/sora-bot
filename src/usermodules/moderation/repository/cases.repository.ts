@@ -99,6 +99,10 @@ export async function setDmDelivered(id: string, delivered: boolean): Promise<vo
     await query(`UPDATE mod_cases SET dm_delivered = $2 WHERE id = $1`, [id, delivered]);
 }
 
+export async function setLogMessage(id: string, ref: { channelId: string; messageId: string }): Promise<void> {
+    await query(`UPDATE mod_cases SET log_channel_id = $2, log_message_id = $3 WHERE id = $1`, [id, ref.channelId, ref.messageId]);
+}
+
 export async function insertEvent(event: {
     caseId: string;
     kind: CaseEventKind;

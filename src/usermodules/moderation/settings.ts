@@ -12,6 +12,8 @@ export const settings = {
     softbanDeleteSeconds: 86400,
     pageSize: 8,
     maxThresholds: 25,
+    maxTemplates: 50,
+    maxTemplateName: 32,
     /** The most messages one `clear` deletes. */
     maxClear: 500,
     warnColor: 0xf0b232,

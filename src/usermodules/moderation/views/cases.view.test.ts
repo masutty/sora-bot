@@ -24,6 +24,8 @@ const row = (n: number): CaseRow => ({
     threshold_level: null,
     dm_delivered: null,
     dm_error: null,
+    log_channel_id: null,
+    log_message_id: null,
 });
 
 const text = (p: ViewPayload) => JSON.stringify((p.components ?? []).map((c) => (c as { toJSON(): unknown }).toJSON()));

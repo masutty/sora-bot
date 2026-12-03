@@ -3,7 +3,7 @@ import { ButtonStyle } from "discord.js";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import { defaultSettings } from "../repository/settings.repository";
 import { EXAMPLE_LADDER } from "../services/ladder";
-import type { ModSettings, Threshold } from "../types";
+import type { ModSettings, Threshold, WarnTemplate } from "../types";
 import { type SettingsDeps, settingsView } from "./settings.view";
 
 const OWNER = "owner";
@@ -29,9 +29,10 @@ const text = (p: ViewPayload) =>
 const btn = (p: ViewPayload, key: string) => nodes(p).find((n) => typeof n.custom_id === "string" && n.custom_id.endsWith(`:${key}`));
 const has = (p: ViewPayload, key: string) => btn(p, key) !== undefined;
 
-async function open(ladder: Threshold[] = []) {
+async function open(ladder: Threshold[] = [], initialTemplates: WarnTemplate[] = []) {
     let cfg: ModSettings = defaultSettings("g1");
     let stored = ladder;
+    let templates = initialTemplates;
     const deps: SettingsDeps = {
         guildId: "g1",
         getSettings: async () => cfg,
@@ -43,11 +44,21 @@ async function open(ladder: Threshold[] = []) {
         replaceThresholds: async (_g, next) => {
             stored = next;
         },
+        listTemplates: async () => templates,
+        saveTemplate: async (_g, t) => {
+            const number = t.number ?? templates.length + 1;
+            templates = [...templates.filter((x) => x.number !== number), { number, name: t.name, text: t.text }].sort(
+                (a, b) => a.number - b.number,
+            );
+        },
+        deleteTemplate: async (_g, number) => {
+            templates = templates.filter((t) => t.number !== number);
+        },
     };
     const fake = createFakeViewTransport();
     void fake.run(settingsView(deps), undefined, OWNER);
     await fake.flush();
-    return { fake, settings: () => cfg, ladder: () => stored };
+    return { fake, settings: () => cfg, ladder: () => stored, templates: () => templates };
 }
 
 async function submit(fake: Awaited<ReturnType<typeof open>>["fake"], key: string, values: Record<string, string>) {
@@ -56,7 +67,7 @@ async function submit(fake: Awaited<ReturnType<typeof open>>["fake"], key: strin
     await fake.emit(fake.click(key, OWNER));
 }
 
-test("the main screen is one Section per setting in two groups, each with its button on the right", async () => {
+test("the main screen is one Section per setting in three groups, each with its button on the right", async () => {
     const { fake } = await open();
     const p = fake.lastPayload();
     const t = text(p);
@@ -70,8 +81,8 @@ test("the main screen is one Section per setting in two groups, each with its bu
     expect(t).toContain("-# Mutes, kicks or bans a member when their active warns reach a Threshold.");
     expect(t).toContain("**Auto-undo:** On");
     expect(t).toContain("**Appeal line:** none");
-    expect(nodes(p).filter((n) => n.type === 9)).toHaveLength(6);
-    expect(nodes(p).filter((n) => n.type === 14)).toHaveLength(2);
+    expect(nodes(p).filter((n) => n.type === 9)).toHaveLength(7);
+    expect(nodes(p).filter((n) => n.type === 14)).toHaveLength(3);
     expect(btn(p, "pickRole")).toMatchObject({ label: "Change" });
     expect(btn(p, "ladder")).toMatchObject({ label: "Edit Thresholds" });
     expect(btn(p, "auto")).toMatchObject({ label: "Turn on", style: ButtonStyle.Success });
@@ -228,4 +239,29 @@ test("Use example replaces the ladder after confirming", async () => {
     await t.fake.emit(t.fake.click("yes", OWNER));
     expect(t.ladder()).toEqual(EXAMPLE_LADDER);
     expect(has(t.fake.lastPayload(), "add")).toBe(true);
+});
+
+test("warn templates: add, edit, and an emptied text removes", async () => {
+    const { fake, templates } = await open();
+    expect(text(fake.lastPayload())).toContain("**Warn templates:** 0");
+    await fake.emit(fake.click("templates", OWNER));
+    expect(text(fake.lastPayload())).toContain("No templates.");
+
+    await submit(fake, "addTemplate", { name: "spam", text: "1x Spamming" });
+    expect(templates()).toEqual([{ number: 1, name: "spam", text: "1x Spamming" }]);
+    expect(text(fake.lastPayload())).toContain("`1` **spam:** 1x Spamming");
+
+    await submit(fake, "tpl:0", { name: "spam", text: "2x Spamming" });
+    expect(templates()[0]?.text).toBe("2x Spamming");
+
+    await submit(fake, "tpl:0", { name: "spam", text: "" });
+    expect(templates()).toEqual([]);
+});
+
+test("warn templates: a refused name changes nothing", async () => {
+    const { fake, templates } = await open([], [{ number: 1, name: "spam", text: "Spamming" }]);
+    await fake.emit(fake.click("templates", OWNER));
+    await submit(fake, "addTemplate", { name: "SPAM", text: "again" });
+    await submit(fake, "addTemplate", { name: "12", text: "a number" });
+    expect(templates()).toHaveLength(1);
 });
