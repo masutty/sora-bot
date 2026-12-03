@@ -32,7 +32,17 @@ type Builder = SlashCommandOptionsOnlyBuilder;
 /** What the commands need beyond the service, injected so their tests never hit the database. */
 export interface ModCommandDeps {
     service: CaseService;
-    repo: Pick<typeof casesRepo, "getCase" | "listEvents" | "listUserCases" | "countUserCases" | "activeWarns" | "staffStats"> &
+    repo: Pick<
+        typeof casesRepo,
+        | "getCase"
+        | "listEvents"
+        | "listUserCases"
+        | "countUserCases"
+        | "listRecentCases"
+        | "countRecentCases"
+        | "activeWarns"
+        | "staffStats"
+    > &
         Pick<typeof settingsRepo, "getSettings" | "updateSettings" | "getThresholds" | "replaceThresholds"> &
         Pick<typeof templatesRepo, "listTemplates" | "saveTemplate" | "deleteTemplate">;
 }
@@ -119,6 +129,15 @@ async function start(ctx: GuildCommandContext): Promise<void> {
 
 // ─── Handlers ─────────────────────────────────────────────────────────────────
 
+/** The server's recent Cases, or only its warns. */
+const recentView = (guildId: string, repo: ModCommandDeps["repo"], kind: "warn" | null) =>
+    casesView({
+        userId: null,
+        title: kind ? "Recent warns" : "Recent cases",
+        count: () => repo.countRecentCases(guildId, kind),
+        list: (limit, offset) => repo.listRecentCases(guildId, kind, { limit, offset }),
+    });
+
 const ids = (rows: { id: string }[]) => rows.map((r) => `\`${r.id}\``).join(", ");
 
 export const handlers = {
@@ -146,8 +165,13 @@ export const handlers = {
         });
     },
 
+    /** With a member, their active warns; without one, the server's recent warns. */
     async warns(ctx: GuildCommandContext, { repo }: ModCommandDeps) {
-        const user = await userId(ctx);
+        const user = (await ctx.args.getUser("user"))?.id ?? null;
+        if (!user) {
+            await ctx.open(recentView(ctx.guild.id, repo, "warn"), undefined, { ephemeral: ctx.mode === "slash" });
+            return;
+        }
         await start(ctx);
         const [warns, ladder] = await Promise.all([repo.activeWarns(ctx.guild.id, user, new Date()), repo.getThresholds(ctx.guild.id)]);
         await say(ctx, warnsText(user, warns, ladder));
@@ -219,18 +243,18 @@ export const handlers = {
         await undid(ctx, `**Unbanned** <@${user}>`, rows, reasonOf(ctx));
     },
 
+    /** With a member, their Cases; without one, the server's recent Cases. */
     async cases(ctx: GuildCommandContext, { repo }: ModCommandDeps) {
-        const user = await userId(ctx);
+        const user = (await ctx.args.getUser("user"))?.id ?? null;
         const guildId = ctx.guild.id;
-        await ctx.open(
-            casesView({
-                userId: user,
-                count: () => repo.countUserCases(guildId, user),
-                list: (limit, offset) => repo.listUserCases(guildId, user, { limit, offset }),
-            }),
-            undefined,
-            { ephemeral: ctx.mode === "slash" },
-        );
+        const view = user
+            ? casesView({
+                  userId: user,
+                  count: () => repo.countUserCases(guildId, user),
+                  list: (limit, offset) => repo.listUserCases(guildId, user, { limit, offset }),
+              })
+            : recentView(guildId, repo, null);
+        await ctx.open(view, undefined, { ephemeral: ctx.mode === "slash" });
     },
 
     async case(ctx: GuildCommandContext, { repo, service }: ModCommandDeps) {
@@ -386,7 +410,12 @@ interface Spec {
     namedOnly?: string[];
 }
 
-const casesSpec: Spec = { name: "cases", description: "List the cases of a member.", action: "moderate", build: (b) => user(b) };
+const casesSpec: Spec = {
+    name: "cases",
+    description: "List the cases of a member, or the recent ones.",
+    action: "moderate",
+    build: (b) => user(b, "user", "Member, empty for recent cases", false),
+};
 
 const SPECS: Spec[] = [
     {
@@ -403,7 +432,12 @@ const SPECS: Spec[] = [
         },
     },
     { name: "unwarn", description: "Revoke a warn.", action: "moderate", build: (b) => reason(caseOption(b)) },
-    { name: "warns", description: "Show the active warns of a member.", action: "moderate", build: (b) => user(b) },
+    {
+        name: "warns",
+        description: "Show the active warns of a member, or the recent ones.",
+        action: "moderate",
+        build: (b) => user(b, "user", "Member, empty for recent warns", false),
+    },
     {
         name: "mute",
         description: "Time a member out.",

@@ -22,6 +22,6 @@ test("the due index is partial on open cases", () => {
 
 test("every CREATE statement is idempotent", () => {
     const creates = MODERATION_SCHEMA.match(/CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\b[^;]*/gi) ?? [];
-    expect(creates.length).toBe(10);
+    expect(creates.length).toBe(11);
     for (const stmt of creates) expect(stmt).toMatch(/IF NOT EXISTS/i);
 });

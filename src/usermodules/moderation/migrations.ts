@@ -25,6 +25,7 @@ ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS log_message_id VARCHAR(20);
 
 CREATE INDEX IF NOT EXISTS mod_cases_user_idx ON mod_cases (guild_id, user_id);
 CREATE INDEX IF NOT EXISTS mod_cases_due_idx ON mod_cases (expires_at) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS mod_cases_recent_idx ON mod_cases (guild_id, created_at);
 CREATE INDEX IF NOT EXISTS mod_cases_moderator_idx ON mod_cases (guild_id, moderator_id, created_at);
 
 CREATE TABLE IF NOT EXISTS mod_case_events (

@@ -20,11 +20,12 @@ export function caseRef(row: CaseRow): string {
     return `[${id}](https://discord.com/channels/${row.guild_id}/${row.log_channel_id}/${row.log_message_id})`;
 }
 
-/** One Case in a numbered list: ID, kind and status, then the short reason and when. */
-export function caseLine(row: CaseRow, n: number): string {
+/** One Case in a numbered list: ID, kind, the member when asked, and status, then the short reason and when. */
+export function caseLine(row: CaseRow, n: number, withMember = false): string {
     const weight = row.kind === "warn" && row.weight > 1 ? ` ${row.weight}x` : "";
+    const member = withMember ? ` <@${row.user_id}>` : "";
     const reason = cut(row.reason.replace(/\s+/g, " "), 120);
-    return `${n}. ${caseRef(row)} **${capital(row.kind)}**${weight} (${status(row)})\n> ${reason}\n> <t:${unix(row.created_at)}:R>`;
+    return `${n}. ${caseRef(row)} **${capital(row.kind)}**${weight}${member} (${status(row)})\n> ${reason}\n> <t:${unix(row.created_at)}:R>`;
 }
 
 const by = (id: string | null) => (id ? `<@${id}>` : "Auto");
