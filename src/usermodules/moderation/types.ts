@@ -47,7 +47,7 @@ export interface ModSettings {
     auto_enabled: boolean;
     auto_undo: boolean;
     appeal_line: string | null;
-    moderator_role_id: string | null;
+    moderator_role_ids: string[];
 }
 
 export interface Threshold {

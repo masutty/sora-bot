@@ -22,6 +22,41 @@ import { addUserSubcommands, runUserSubcommand, USER_SUBCOMMANDS } from "./bot-u
 
 const logger = new Logger("admin.commands.bot");
 
+const P = PermissionFlagsBits;
+
+/**
+ * What `bot invite` asks for: only what the cogs use, never Administrator, so a bug or a leaked token
+ * can't do more than this. A cog that needs a new permission adds it here.
+ */
+export const INVITE_PERMISSIONS = [
+    // Posting: menus, forwards, logs, transcripts.
+    P.ViewChannel,
+    P.SendMessages,
+    P.EmbedLinks,
+    P.AttachFiles,
+    P.ReadMessageHistory,
+    P.AddReactions,
+    P.UseExternalEmojis,
+    // Pinging roles that are not mentionable (forwards, badge posts, tickets); allowedMentions still limits who.
+    P.MentionEveryone,
+    // Sticky reposts, clear, auto-delete.
+    P.ManageMessages,
+    // Macro and ticket channels, their names and overwrites.
+    P.ManageChannels,
+    // Status, quota, shop, badge and temporary roles.
+    P.ManageRoles,
+    // Macro channel webhooks.
+    P.ManageWebhooks,
+    // Moderation.
+    P.ModerateMembers,
+    P.KickMembers,
+    P.BanMembers,
+    // A ticket channel can only grant its author what the bot has itself.
+    P.UseExternalStickers,
+    P.SendVoiceMessages,
+    P.UseApplicationCommands,
+];
+
 // Pure-read subcommands (as opposed to reload/log-set/sync/shutdown, which change state) -
 // these get a neutral embed instead of a green success checkmark, since nothing was "done".
 const READONLY_SUBCOMMANDS = new Set(["commands", "servers", "ping", "memory", "db", "event-loop", "uptime", "invite", "trace"]);
@@ -250,13 +285,10 @@ async function runSubcommand(sub: string, { name, level, target }: SubcommandArg
         case "uptime":
             return `Uptime: ${formatUptime(process.uptime())}`;
 
-        // Administrator because the bot already runs with that trust level in this Discord server
-        // (guards.ts already treats Administrator as the "admin" gate everywhere else) - avoids
-        // keeping a fine-grained permission list in sync every time a new cog wants a new scope.
         case "invite":
             return client.generateInvite({
                 scopes: [OAuth2Scopes.Bot, OAuth2Scopes.ApplicationsCommands],
-                permissions: PermissionFlagsBits.Administrator,
+                permissions: INVITE_PERMISSIONS,
             });
 
         case "commands": {

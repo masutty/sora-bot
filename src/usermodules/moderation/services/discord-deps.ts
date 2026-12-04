@@ -94,6 +94,8 @@ export function createDiscordDeps(client: Client): CaseDiscord {
             if (problem || !role) return problem;
             if (actor.id !== guild.ownerId && role.position >= actor.roles.highest.position)
                 return "Your highest role is not above that role.";
+            // A role can't hand out a permission its giver doesn't have (Administrator has them all).
+            if (actor.id !== guild.ownerId && !actor.permissions.has(role.permissions)) return "That role has permissions you don't have.";
             if ((await memberOf(guild, userId))?.roles.cache.has(roleId)) return "That member already has the role.";
             return null;
         },

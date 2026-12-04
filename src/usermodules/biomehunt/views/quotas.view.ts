@@ -11,7 +11,7 @@ import { forceQuotaEval, hitCount, loadQuotaDayReport } from "../services/quota.
 import type { QuotaRoleMode, QuotaRoleRow } from "../types";
 import { type QuotaStatsInput, quotaStatsView } from "./quota-report.view";
 import { QUOTAS_PER_PAGE, quotaPages, renderQuotas } from "./quotas.screens";
-import { canBotAssignRole } from "./role-check";
+import { canBotAssignRole, roleDangerIn } from "./role-check";
 
 const DAILY_WINDOW_HOURS = 24;
 const DEFAULT_WEEK_HOURS = 168;
@@ -36,6 +36,8 @@ export interface QuotasDeps {
     countHitToday(roleId: string): Promise<number>;
     /** False when the role is managed or not below the bot's highest role. */
     canAssignRole(roleId: string): boolean;
+    /** The warning for a role carrying staff permissions, or null; never blocks. */
+    roleDanger?(roleId: string): string | null;
     /** The role's name and color (null when it has none), for the form title and the editor accent. */
     roleInfo(roleId: string): { name: string; color: number | null };
     /** Everything "Who hit it" needs for the quota day reports. */
@@ -98,6 +100,7 @@ export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
             return role ? hitCount(today.members, role.quota_target_seconds) : 0;
         },
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
+        roleDanger: (roleId) => roleDangerIn(guild, roleId),
         roleInfo: (roleId) => {
             const role = guild.roles.cache.get(roleId);
             return { name: role?.name ?? `Role ${roleId}`, color: role?.color ? role.color : null };
@@ -238,6 +241,8 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                 }
                 c.state.roleId = roleId;
                 c.state.screen = "addPreset";
+                const danger = deps.roleDanger?.(roleId);
+                if (danger) await c.notify(danger);
             },
             preset: async (c) => {
                 const { roleId } = c.state;

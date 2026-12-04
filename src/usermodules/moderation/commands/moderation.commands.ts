@@ -284,6 +284,7 @@ export const handlers = {
             caseId: id,
             reason: ctx.args.getString("text", true),
             by: ctx.user.id,
+            admin: canManageSettings(ctx.member),
         });
         await say(ctx, `Updated the reason of \`${row.id}\`.`);
     },
@@ -448,7 +449,7 @@ const SPECS: Spec[] = [
     {
         name: "temprole",
         description: "Give a role for a while.",
-        action: "moderate",
+        action: "roles",
         build: (b) => {
             b.addSubcommand((sub) =>
                 sub
@@ -492,7 +493,7 @@ const SPECS: Spec[] = [
     {
         name: "clear",
         description: "Delete recent messages in this channel.",
-        action: "moderate",
+        action: "messages",
         build: (b) =>
             b.addIntegerOption((o) =>
                 o.setName("amount").setDescription("How many messages").setRequired(true).setMinValue(1).setMaxValue(settings.maxClear),
@@ -501,7 +502,7 @@ const SPECS: Spec[] = [
     {
         name: "mclear",
         description: "Delete recent moderation commands and my replies.",
-        action: "moderate",
+        action: "messages",
         modes: "prefix",
         build: () => {},
     },
@@ -511,7 +512,11 @@ const COMMAND_NAMES: ReadonlySet<string> = new Set([...SPECS.map((s) => s.name),
 
 /** The moderation permission of the member, read when the command runs (Discord's own command permissions are not used). */
 async function enforce(ctx: GuildCommandContext, deps: ModCommandDeps, action: ModAction): Promise<void> {
-    assertCanModerate(ctx.member, action, await deps.repo.getSettings(ctx.guild.id));
+    // Deleting messages is judged in the channel itself, like Discord does.
+    const channelId = ctx.raw.kind === "prefix" ? ctx.raw.message.channelId : ctx.raw.interaction.channelId;
+    const member =
+        action === "messages" && channelId ? { permissions: ctx.member.permissionsIn(channelId), roles: ctx.member.roles } : ctx.member;
+    assertCanModerate(member, action, await deps.repo.getSettings(ctx.guild.id));
 }
 
 /** Commands whose first option is the target member also take it from the message they reply to. */

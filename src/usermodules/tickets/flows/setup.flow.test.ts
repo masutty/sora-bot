@@ -159,7 +159,7 @@ describe("tickets setup flow", () => {
         await fake.emit(fake.click("skip", OWNER));
         const preview = flatten(fake.lastPayload());
         expect(preview).toContain("I can't set **Attach Files**");
-        expect(preview).toContain("I can't ping <@&staff1> without **Mention Everyone**.");
+        expect(preview).toContain("I can't ping <@&staff1> without **Mention @everyone**.");
         expect(preview).not.toContain("to open tickets");
     });
 

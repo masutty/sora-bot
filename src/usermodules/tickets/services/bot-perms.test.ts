@@ -39,7 +39,7 @@ test("overwrite bits the bot cannot set are listed as skipped", () => {
 test("a flag that is turned on adds its bit to the prediction", () => {
     const withMention = set(mergeAuthorPerms({ mentionEveryone: true }));
     expect(ticketProblems(ALL & ~P.MentionEveryone, withMention, "Tickets")).toEqual([
-        "I can't set **Mention Everyone** in **Tickets**, so tickets skip it.",
+        "I can't set **Mention @everyone** in **Tickets**, so tickets skip it.",
     ]);
 });
 
@@ -54,7 +54,7 @@ test("mention warning only for non-mentionable roles without MentionEveryone", (
         { id: "1", mentionable: false },
         { id: "2", mentionable: true },
     ];
-    expect(mentionWarning(roles, 0n)).toBe("I can't ping <@&1> without **Mention Everyone**.");
+    expect(mentionWarning(roles, 0n)).toBe("I can't ping <@&1> without **Mention @everyone**.");
     expect(mentionWarning(roles, P.MentionEveryone)).toBeNull();
     expect(mentionWarning([roles[1]], 0n)).toBeNull();
 });

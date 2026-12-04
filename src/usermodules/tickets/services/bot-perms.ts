@@ -1,14 +1,10 @@
 import { PermissionFlagsBits } from "discord.js";
+import { permissionName } from "@/utils/permission-names";
 import { type OverwriteSpec, ungrantableBits } from "./overwrites";
 
 const P = PermissionFlagsBits;
 
-const NAMES = new Map<bigint, string>(Object.entries(P).map(([key, bit]) => [bit, key.replace(/([a-z0-9])([A-Z])/g, "$1 $2")]));
-
-/** Readable name of one permission bit, e.g. "Manage Channels". */
-export function permissionName(bit: bigint): string {
-    return NAMES.get(bit) ?? `permission ${bit}`;
-}
+export { permissionName };
 
 function missingNames(have: bigint, required: readonly bigint[]): string[] {
     if (have & P.Administrator) return [];

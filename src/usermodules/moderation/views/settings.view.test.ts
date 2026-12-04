@@ -72,8 +72,8 @@ test("the main screen is one Section per setting in three groups, each with its 
     const p = fake.lastPayload();
     const t = text(p);
     expect(t).toContain("**Moderator settings**");
-    expect(t).toContain("**Moderator role:** none");
-    expect(t).toContain("-# Members with this role can use every moderation command, and so can admins.");
+    expect(t).toContain("**Moderator roles:** none");
+    expect(t).toContain("-# Members with one of these roles can use every moderation command, and so can admins.");
     expect(t).toContain("**Case Channel:** none");
     expect(t).toContain("**Warn expiry:** 30 days");
     expect(t).toContain("**Auto-Punishment:** Off, no Thresholds");
@@ -109,18 +109,18 @@ test("the Case Channel picker saves and can be cleared, and returns to the main 
     expect(t.settings().case_channel_id).toBeNull();
 });
 
-test("the moderator role picker saves and can be cleared", async () => {
+test("the moderator role picker saves several roles and can be cleared", async () => {
     const t = await open();
     await t.fake.emit(t.fake.click("pickRole", OWNER));
-    await t.fake.emit(t.fake.click("role", OWNER, ["r7"]));
-    expect(t.settings().moderator_role_id).toBe("r7");
-    expect(text(t.fake.lastPayload())).toContain("**Moderator role:** <@&r7>");
+    await t.fake.emit(t.fake.click("role", OWNER, ["r7", "r8"]));
+    expect(t.settings().moderator_role_ids).toEqual(["r7", "r8"]);
+    expect(text(t.fake.lastPayload())).toContain("**Moderator roles:** <@&r7>, <@&r8>");
     await t.fake.emit(t.fake.click("pickRole", OWNER));
     await t.fake.emit(t.fake.click("back", OWNER));
-    expect(t.settings().moderator_role_id).toBe("r7");
+    expect(t.settings().moderator_role_ids).toEqual(["r7", "r8"]);
     await t.fake.emit(t.fake.click("pickRole", OWNER));
     await t.fake.emit(t.fake.click("role", OWNER, []));
-    expect(t.settings().moderator_role_id).toBeNull();
+    expect(t.settings().moderator_role_ids).toEqual([]);
 });
 
 test("the toggles ask first and persist only on confirm", async () => {

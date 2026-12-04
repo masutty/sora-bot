@@ -36,9 +36,9 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     const days = cfg.warn_expiry_days;
     const roleChannelAppeal: Item[] = [
         {
-            text: `**Moderator role:** ${cfg.moderator_role_id ? `<@&${cfg.moderator_role_id}>` : "none"}`,
+            text: `**Moderator roles:** ${cfg.moderator_role_ids.map((id) => `<@&${id}>`).join(", ") || "none"}`,
             button: change("pickRole"),
-            note: "-# Members with this role can use every moderation command, and so can admins.",
+            note: "-# Members with one of these roles can use every moderation command, and so can admins.",
         },
         {
             text: `**Case Channel:** ${cfg.case_channel_id ? `<#${cfg.case_channel_id}>` : "none"}`,
@@ -65,7 +65,7 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     const undo: Item = {
         text: `**Auto-undo:** ${onOff(cfg.auto_undo)}`,
         button: toggle("undo", cfg.auto_undo),
-        note: "-# When a warn is revoked, the punishment it caused is lifted too.",
+        note: "-# When a warn is revoked, the mute it caused is lifted too, but a ban stays.",
     };
     const container = box().addTextDisplayComponents((td) => td.setContent("**Moderator settings**"));
     addDivider(container);
@@ -115,8 +115,8 @@ function pick(s: SettingsState, kit: RenderKit): ViewRender {
     const isRole = s.screen === "role";
     const select = isRole
         ? kit.roleSelect("role", (r) => {
-              r.setMinValues(0).setMaxValues(1).setPlaceholder("None");
-              return cfg.moderator_role_id ? r.setDefaultRoles(cfg.moderator_role_id) : r;
+              r.setMinValues(0).setMaxValues(settings.maxModeratorRoles).setPlaceholder("None");
+              return cfg.moderator_role_ids.length > 0 ? r.setDefaultRoles(...cfg.moderator_role_ids) : r;
           })
         : kit.channelSelect("channel", (c) => {
               c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
@@ -127,7 +127,7 @@ function pick(s: SettingsState, kit: RenderKit): ViewRender {
           });
     return wrap(
         box()
-            .addTextDisplayComponents((td) => td.setContent(isRole ? "**Moderator role**" : "**Case Channel**"))
+            .addTextDisplayComponents((td) => td.setContent(isRole ? "**Moderator roles**" : "**Case Channel**"))
             .addActionRowComponents(kit.row(select))
             .addActionRowComponents(kit.row(kit.button("back", (b) => b.setLabel("Back")))),
     );

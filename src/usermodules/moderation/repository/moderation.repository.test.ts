@@ -126,7 +126,7 @@ test("getSettings returns the defaults when the guild has no row", async () => {
         auto_enabled: false,
         auto_undo: true,
         appeal_line: null,
-        moderator_role_id: null,
+        moderator_role_ids: [],
     });
 });
 

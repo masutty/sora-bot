@@ -189,7 +189,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                 c.state.screen = "channel";
             },
             role: async (c) => {
-                await patch(c, { moderator_role_id: c.values[0] ?? null });
+                await patch(c, { moderator_role_ids: [...c.values] });
                 c.state.screen = "main";
             },
             channel: async (c) => {

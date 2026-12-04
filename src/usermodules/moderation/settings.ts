@@ -13,6 +13,7 @@ export const settings = {
     pageSize: 8,
     maxThresholds: 25,
     maxTemplates: 50,
+    maxModeratorRoles: 10,
     maxTemplateName: 32,
     /** The most messages one `clear` deletes. */
     maxClear: 500,

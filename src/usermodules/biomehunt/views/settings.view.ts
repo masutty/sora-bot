@@ -25,7 +25,7 @@ import { getGuildUserCounts } from "../repository/users.repository";
 import { forceCounterUpdate } from "../services/guild-config.service";
 import { sendLogTest } from "../services/guild-log.service";
 import type { ActivityStatus, FlagName, GuildRolesConfig } from "../types";
-import { canBotAssignRole } from "./role-check";
+import { canBotAssignRole, roleDangerIn } from "./role-check";
 import { formatHours, renderSettings, STATUSES } from "./settings.screens";
 
 /** Defaults an empty form field falls back to - same values `resetGuildConfig` writes. */
@@ -54,6 +54,8 @@ export interface SettingsDeps {
     resetGuildConfig(guildId: string): Promise<void>;
     /** False when the role is managed or not below the bot's highest role. */
     canAssignRole(roleId: string): boolean;
+    /** The warning for a role carrying staff permissions, or null; never blocks. */
+    roleDanger?(roleId: string): string | null;
     reload(): Promise<SettingsInput>;
     /** Member count per status, for the live counter preview. */
     counts(guildId: string): Promise<StatusCounts>;
@@ -127,6 +129,7 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
         forceCounterUpdate: (guildId) => forceCounterUpdate(client, guildId),
         resetGuildConfig,
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
+        roleDanger: (roleId) => roleDangerIn(guild, roleId),
         reload: () => loadSettingsInput(guild.id),
         counts: getGuildUserCounts,
     };
@@ -233,6 +236,8 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                         }
                         await deps.setGuildRoleForStatus(c.state.guildId, status, roleId);
                         c.state.roles = { ...c.state.roles, [status]: roleId };
+                        const danger = roleId ? deps.roleDanger?.(roleId) : null;
+                        if (danger) await c.notify(danger);
                     },
                 ]),
             ),

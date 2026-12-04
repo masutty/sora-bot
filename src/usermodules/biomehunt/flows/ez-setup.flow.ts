@@ -1,4 +1,4 @@
-import { ButtonStyle, ChannelType, ContainerBuilder, MessageFlags, SeparatorSpacingSize, TextDisplayBuilder } from "discord.js";
+import { ButtonStyle, ChannelType, ContainerBuilder, type Guild, MessageFlags, SeparatorSpacingSize, TextDisplayBuilder } from "discord.js";
 import {
     type CommandContext,
     defineView,
@@ -31,6 +31,7 @@ import {
 import { createQuota, removeQuotaRole } from "../services/quota.service";
 import type { Badge, QuotaRoleMode, QuotaRoleRow } from "../types";
 import { type ForwardListDeps, forwardListView } from "../views/forward-list.view";
+import { roleDangerIn } from "../views/role-check";
 
 /**
  * Everything the wizard needs that would otherwise be a DB call, injected so its tests never hit
@@ -57,11 +58,14 @@ export interface EzSetupDeps {
     isGuildReady: typeof isGuildReady;
     /** Wired to `forwardListView` - the wizard's last step. */
     forwards: ForwardListDeps;
+    /** The warning for a role carrying staff permissions, or null; never blocks. */
+    roleDanger?(roleId: string): string | null;
 }
 
 /** The real repository/service wiring - the only real DB calls this module makes. */
-export function defaultEzSetupDeps(): EzSetupDeps {
+export function defaultEzSetupDeps(guild?: Guild): EzSetupDeps {
     return {
+        roleDanger: guild ? (roleId) => roleDangerIn(guild, roleId) : undefined,
         getEnabledCategories,
         addCategory,
         getGuildRoles,
@@ -88,6 +92,13 @@ export function defaultEzSetupDeps(): EzSetupDeps {
             },
         },
     };
+}
+
+/** Tells the admin when the role just picked carries staff permissions; the pick still stands. */
+async function warnDanger(c: { values: string[]; notify(text: string): Promise<void> }, deps: EzSetupDeps): Promise<void> {
+    const roleId = c.values[0];
+    const danger = roleId ? deps.roleDanger?.(roleId) : null;
+    if (danger) await c.notify(danger);
 }
 
 /** Handed to every step (and to `onFinish`) as its `input` - see `flow`'s `FlowOptions.context`. */
@@ -267,16 +278,19 @@ function rolesStep(deps: EzSetupDeps): FlowStep<EzSetupContext> {
                 navRow(kit, { canBack: true }),
             ]),
         on: {
-            active: (c) => {
+            active: async (c) => {
                 c.state.active = c.values[0];
+                await warnDanger(c, deps);
                 return maybeSaveRoles(c, deps);
             },
-            idle: (c) => {
+            idle: async (c) => {
                 c.state.idle = c.values[0];
+                await warnDanger(c, deps);
                 return maybeSaveRoles(c, deps);
             },
-            inactive: (c) => {
+            inactive: async (c) => {
                 c.state.inactive = c.values[0];
+                await warnDanger(c, deps);
                 return maybeSaveRoles(c, deps);
             },
             ...navHandlers<RolesState>(),
@@ -687,9 +701,10 @@ function quotaRoleAddView(deps: EzSetupDeps): ViewDefinition<QuotaAddState, Step
             ]);
         },
         on: {
-            role: (c) => {
+            role: async (c) => {
                 c.state.roleId = c.values[0];
                 c.state.phase = "mode";
+                await warnDanger(c, deps);
             },
             modeF: (c) => {
                 c.state.mode = "F";
@@ -814,8 +829,9 @@ function badgeRolesStep(deps: EzSetupDeps): FlowStep<EzSetupContext> {
             ...Object.fromEntries(
                 badges.map((b) => [
                     b,
-                    (c: { state: BadgeRolesState; values: string[] }) => {
+                    async (c: { state: BadgeRolesState; values: string[]; notify(text: string): Promise<void> }) => {
                         c.state.picked[b] = c.values[0];
+                        await warnDanger(c, deps);
                     },
                 ]),
             ),
@@ -894,5 +910,5 @@ export function ezSetupFlow(
 }
 
 export async function runEzSetupFlow(ctx: CommandContext, guildId: string): Promise<void> {
-    await ctx.open(ezSetupFlow(defaultEzSetupDeps(), guildId), undefined);
+    await ctx.open(ezSetupFlow(defaultEzSetupDeps(ctx.guild ?? undefined), guildId), undefined);
 }

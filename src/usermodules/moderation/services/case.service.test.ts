@@ -401,10 +401,22 @@ describe("warn and Auto-Punishment", () => {
         expect(out.undone).toHaveLength(0);
     });
 
-    test("nobody revokes a warn of their own", async () => {
+    test("unwarn checks the hierarchy against the warned member", async () => {
         const h = makeHarness();
         const warn = await h.service.warn(target);
-        await expect(h.service.unwarn({ guildId: G, caseId: warn.case.id, by: USER })).rejects.toThrow("yourself");
+        h.deps.discord.canAct = async () => "Your highest role is not above theirs.";
+        await expect(h.service.unwarn({ guildId: G, caseId: warn.case.id, by: "other" })).rejects.toThrow("not above");
+        expect(h.cases.find((c) => c.id === warn.case.id)?.ended_at).toBeNull();
+    });
+
+    test("auto-undo never lifts a ban from a Threshold", async () => {
+        const h = makeHarness({ ladder, settings: { auto_enabled: true, auto_undo: true } });
+        const res = await h.service.warn({ ...target, weight: 5 });
+        expect(res.auto?.kind).toBe("ban");
+        const out = await h.service.unwarn({ guildId: G, caseId: res.case.id, by: "other" });
+        expect(out.undone).toHaveLength(0);
+        expect(h.calls).not.toContain("unban");
+        expect(h.cases.find((c) => c.id === res.auto?.id)?.ended_at).toBeNull();
     });
 
     test("a bot owner may warn and unwarn themselves, with no hierarchy check", async () => {
@@ -509,10 +521,19 @@ describe("unmute, unban, editReason", () => {
     test("reason edit creates an event with the old and new text and posts to the Case Channel", async () => {
         const h = makeHarness({ settings: { case_channel_id: "cc" } });
         const warn = await h.service.warn({ ...target, reason: "old" });
-        const updated = await h.service.editReason({ guildId: G, caseId: warn.case.id, reason: "new", by: "other" });
+        const updated = await h.service.editReason({ guildId: G, caseId: warn.case.id, reason: "new", by: "other", admin: true });
         expect(updated.reason).toBe("new");
         expect(h.events.at(-1)).toMatchObject({ kind: "reason_changed", byId: "other", data: { from: "old", to: "new" } });
         expect(h.calls.filter((c) => c === "post:cc")).toHaveLength(2);
+    });
+
+    test("only the case's moderator or an admin edits its reason", async () => {
+        const h = makeHarness();
+        const warn = await h.service.warn({ ...target, reason: "old" });
+        const edit = (by: string, admin: boolean) => h.service.editReason({ guildId: G, caseId: warn.case.id, reason: by, by, admin });
+        await expect(edit("other", false)).rejects.toThrow("Only the moderator");
+        expect((await edit(MOD, false)).reason).toBe(MOD);
+        expect((await edit("other", true)).reason).toBe("other");
     });
 });
 

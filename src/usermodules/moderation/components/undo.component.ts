@@ -14,11 +14,11 @@ const MODAL_WAIT_MS = 5 * 60 * 1000;
 export interface UndoComponentDeps {
     service(client: Parameters<typeof caseService>[0]): Pick<CaseService, "unwarn" | "unmute" | "unban" | "untemprole">;
     getCase(guildId: string, id: string): Promise<CaseRow | null>;
-    getSettings(guildId: string): Promise<Pick<ModSettings, "moderator_role_id">>;
+    getSettings(guildId: string): Promise<Pick<ModSettings, "moderator_role_ids">>;
     now(): Date;
 }
 
-const ACTION: Partial<Record<CaseKind, ModAction>> = { warn: "moderate", mute: "moderate", temprole: "moderate", ban: "ban" };
+const ACTION: Partial<Record<CaseKind, ModAction>> = { warn: "moderate", mute: "moderate", temprole: "roles", ban: "ban" };
 
 const refuse = (i: MessageComponentInteraction, content: string) => i.reply({ content, flags: MessageFlags.Ephemeral });
 

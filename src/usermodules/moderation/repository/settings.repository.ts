@@ -4,7 +4,7 @@ import type { ModSettings, Threshold, ThresholdAction } from "../types";
 
 type SettingsPatch = Partial<Omit<ModSettings, "guild_id">>;
 
-const PATCH_COLUMNS = ["case_channel_id", "warn_expiry_days", "auto_enabled", "auto_undo", "appeal_line", "moderator_role_id"] as const;
+const PATCH_COLUMNS = ["case_channel_id", "warn_expiry_days", "auto_enabled", "auto_undo", "appeal_line", "moderator_role_ids"] as const;
 
 export function defaultSettings(guildId: string): ModSettings {
     return {
@@ -14,7 +14,7 @@ export function defaultSettings(guildId: string): ModSettings {
         auto_enabled: false,
         auto_undo: true,
         appeal_line: null,
-        moderator_role_id: null,
+        moderator_role_ids: [],
     };
 }
 

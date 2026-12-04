@@ -1,3 +1,6 @@
+import { PermissionFlagsBits } from "discord.js";
+import { listAnd, permissionName } from "./permission-names";
+
 /** The part of a guild member the hierarchy check reads. */
 export interface RankedMember {
     id: string;
@@ -45,4 +48,31 @@ export function roleProblem(
         return `⚠️ The bot can't give <@&${role.id}> - move the bot's role above it.`;
     if (!botCanManageRoles) return `⚠️ The bot needs Manage Roles to give <@&${role.id}>.`;
     return null;
+}
+
+/** Permissions that turn a member into staff, worst first. */
+const DANGEROUS = [
+    PermissionFlagsBits.Administrator,
+    PermissionFlagsBits.ManageGuild,
+    PermissionFlagsBits.ManageRoles,
+    PermissionFlagsBits.ManageChannels,
+    PermissionFlagsBits.ManageWebhooks,
+    PermissionFlagsBits.BanMembers,
+    PermissionFlagsBits.KickMembers,
+    PermissionFlagsBits.ModerateMembers,
+    PermissionFlagsBits.ManageMessages,
+    PermissionFlagsBits.MentionEveryone,
+];
+
+/**
+ * The warning line for a role the bot hands to members by itself (shop, quotas, status, badges) when
+ * the role carries staff permissions, or null. It never blocks: some servers mean it.
+ */
+export function roleDanger(role: { id: string; permissions: { has(bit: bigint, checkAdmin?: boolean): boolean } } | null): string | null {
+    if (!role) return null;
+    const bits = role.permissions.has(PermissionFlagsBits.Administrator, false)
+        ? [PermissionFlagsBits.Administrator]
+        : DANGEROUS.filter((bit) => role.permissions.has(bit, false));
+    if (bits.length === 0) return null;
+    return `⚠️ <@&${role.id}> has ${listAnd(bits.map(permissionName))}.`;
 }
