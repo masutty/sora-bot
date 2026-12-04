@@ -8,6 +8,7 @@ import _setprefix from "./commands/setprefix.command";
 
 export default defineCog({
     name: "core",
+    title: "General",
     description: "Built-in bot commands",
     authors: [{ name: "masutty", id: 188851299255713792n }],
     // commands: [pingCommand, helpCommand, echoCommand, setprefixCommand],

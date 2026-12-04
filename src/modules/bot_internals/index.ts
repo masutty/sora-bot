@@ -5,6 +5,7 @@ import { liveFeedComponent } from "./live-feed/live-feed.component";
 
 export default defineCog({
     name: "bot_internals",
+    title: "Bot",
     description: "Bot internals",
     authors: [{ name: "masutty", id: 188851299255713792n }],
     commands: [_botAdminStuff],

@@ -8,6 +8,7 @@ import { requireSnowflake } from "@/core/command/command-args";
 import { type CommandDefinition, defineCommand, type GuildCommandContext } from "@/define";
 import { CommandCategory } from "@/types";
 import { formatTime } from "@/utils/format";
+import { permissionName } from "@/utils/permission-names";
 import * as casesRepo from "../repository/cases.repository";
 import * as settingsRepo from "../repository/settings.repository";
 import * as templatesRepo from "../repository/templates.repository";
@@ -15,7 +16,7 @@ import type { CaseService } from "../services/case.service";
 import { normalizeCaseId } from "../services/case-id";
 import { assertBotCanClear, type ClearChannel, clearCommandMessages, clearRecentMessages } from "../services/clear";
 import { splitDuration, splitWeight } from "../services/parse-args";
-import { assertCanModerate, canManageSettings, canModerate, type ModAction } from "../services/permission";
+import { assertCanModerate, canManageSettings, canModerate, type ModAction, NATIVE_PERMISSION } from "../services/permission";
 import { caseService } from "../services/runtime";
 import { checkTemplate, findTemplate, templateLine } from "../services/templates";
 import { settings } from "../settings";
@@ -519,6 +520,14 @@ async function enforce(ctx: GuildCommandContext, deps: ModCommandDeps, action: M
     assertCanModerate(member, action, await deps.repo.getSettings(ctx.guild.id));
 }
 
+/** Help and search only list a moderation command to members who pass `enforce`, and say who that is. */
+function moderationAccess(action: ModAction): Pick<CommandDefinition, "visibleTo" | "access"> {
+    return {
+        visibleTo: async (member) => canModerate(member, action, await settingsRepo.getSettings(member.guild.id)),
+        access: `Needs a moderator role, or ${permissionName(NATIVE_PERMISSION[action])} when the server has none.`,
+    };
+}
+
 /** Commands whose first option is the target member also take it from the message they reply to. */
 function startsWithUser(options: SlashCommandBuilder): boolean {
     const first = options.options[0]?.toJSON();
@@ -534,7 +543,9 @@ function command(spec: Spec): CommandDefinition {
         description: spec.description,
         category: CommandCategory.MODERATION,
         showOnHelp: true,
+        aliasOf: spec.handler,
         guildOnly: true,
+        ...moderationAccess(spec.action),
         modes: spec.modes,
         prefixNamedOnly: spec.namedOnly,
         prefixReplyUser: startsWithUser(options) ? "user" : undefined,
@@ -557,6 +568,7 @@ const moderator = defineCommand({
     category: CommandCategory.MODERATION,
     showOnHelp: true,
     guildOnly: true,
+    ...moderationAccess("moderate"),
     onMissingSubcommand: "run",
     options: new SlashCommandBuilder()
         .addSubcommand((s) => s.setName("settings").setDescription("Open the moderation settings."))

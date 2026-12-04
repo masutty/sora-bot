@@ -57,11 +57,12 @@ function usageFor(cmd: CommandDefinition, leaf: Leaf, viewer: SearchViewer): str
     return `${mode === "slash" ? "/" : viewer.prefix}${[cmd.name, ...leaf.path].join(" ")}`;
 }
 
-/** Hidden, guild-only in a DM, or refused by the guards (owner only, admin only, allowed users, permissions) - not listed. */
-async function canSee(cmd: CommandDefinition, viewer: SearchViewer): Promise<boolean> {
+/** Hidden, guild-only in a DM, refused by the guards (owner only, admin only, allowed users, permissions) or by `visibleTo` - not listed. */
+export async function canSee(cmd: CommandDefinition, viewer: SearchViewer): Promise<boolean> {
     if (cmd.showOnHelp === false) return false;
     if (cmd.guildOnly && !viewer.inGuild) return false;
-    return (await checkGuards({ user: viewer.user, member: viewer.member }, cmd)) === null;
+    if ((await checkGuards({ user: viewer.user, member: viewer.member }, cmd)) !== null) return false;
+    return !cmd.visibleTo || (viewer.member !== null && (await cmd.visibleTo(viewer.member)));
 }
 
 /** Every query word must appear in the name or the description; name hits weigh more. */

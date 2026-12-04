@@ -2,6 +2,7 @@ import type {
     AutocompleteInteraction,
     ChatInputCommandInteraction,
     ClientEvents,
+    GuildMember,
     Message,
     PermissionResolvable,
     SlashCommandBuilder,
@@ -56,6 +57,21 @@ export interface CommandDefinitionBase {
 
     /** Whether this command appears in !help */
     showOnHelp?: boolean;
+
+    /** Another name for that command: the help lists it next to that command instead of on its own. */
+    aliasOf?: string;
+
+    /** Set by the cog loader to its cog's `title`: the help groups commands by it. */
+    module?: string;
+
+    /**
+     * Help and search: false hides the command from this member. For a rule the guards can't
+     * express, like a role picked in the server's settings. The command still checks it when run.
+     */
+    visibleTo?: (member: GuildMember) => boolean | Promise<boolean>;
+
+    /** Help: who can use the command, when the guards don't say it, e.g. "Needs a moderator role." */
+    access?: string;
 
     // ── Restrictions ──────────────────────────────────────────────────────────
     botOwnerOnly?: boolean;
@@ -155,6 +171,8 @@ export interface CogAuthor {
  */
 export interface Cog {
     name: string;
+    /** How the help names this cog's commands as a group. Defaults to `name`. */
+    title?: string;
     description: string;
     authors: CogAuthor[];
     commands?: CommandDefinition[];

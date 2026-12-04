@@ -1,52 +1,125 @@
-import { ContainerBuilder, MessageFlags, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
-import type { BotClient } from "@/core/bot-client";
-import { buildHelpContainer, defineCommand, paginate, UserFacingError } from "@/define";
+import { ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
+import { isAllowed } from "@/core/command/command-dispatch";
+import type { RenderKit } from "@/core/view/view";
+import { buildHelpContainer, defineCommand, defineView, UserFacingError } from "@/define";
 import { CommandCategory, type CommandDefinition } from "@/types";
 import { Logger } from "@/utils/logging";
 import { config } from "../../../config";
+import { canSee, type SearchViewer } from "./search.command";
 
 const logger = new Logger("core.commands.help");
 
-const PER_PAGE = 5;
 const ACCENT = 0x5865f2;
+/** Discord allows 40 components a message; past this many modules the Open buttons won't fit. */
+const MAX_OPEN_BUTTONS = 9;
 
-function addDivider(container: ContainerBuilder): void {
-    container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+export interface HelpEntry {
+    name: string;
+    description: string;
+    aliases: string[];
 }
 
-// ─── Shared builders ──────────────────────────────────────────────────────────
+export interface HelpModule {
+    title: string;
+    commands: HelpEntry[];
+}
 
-function buildListContainer(page: number, all: CommandDefinition[], pages: number, prefix: string): ContainerBuilder {
-    const slice = all.slice(page * PER_PAGE, (page + 1) * PER_PAGE);
+/**
+ * The commands the viewer can run in the mode they called help from, grouped by module in
+ * title order. A command with `aliasOf` is listed as an alias of that command, not on its own.
+ */
+export async function helpModules(commands: CommandDefinition[], viewer: SearchViewer): Promise<HelpModule[]> {
+    const modules = new Map<string, HelpEntry[]>();
+    const byName = new Map<string, HelpEntry>();
+    const aliases: CommandDefinition[] = [];
+    for (const cmd of commands) {
+        if (cmd.contextMenu || !isAllowed(cmd, viewer.mode, null) || !(await canSee(cmd, viewer))) continue;
+        if (cmd.aliasOf) {
+            aliases.push(cmd);
+            continue;
+        }
+        const entry = { name: cmd.name, description: cmd.description, aliases: [] };
+        byName.set(cmd.name, entry);
+        const title = cmd.module ?? "Other";
+        modules.set(title, [...(modules.get(title) ?? []), entry]);
+    }
+    for (const alias of aliases) byName.get(alias.aliasOf ?? "")?.aliases.push(alias.name);
+    return [...modules].map(([title, list]) => ({ title, commands: list })).sort((a, b) => a.title.localeCompare(b.title));
+}
+
+const divider = (container: ContainerBuilder) =>
+    container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
+
+const code = (text: string) => `\`${text}\``;
+
+function homeScreen(modules: HelpModule[], invoke: string, kit: RenderKit): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(ACCENT);
-
     container.addTextDisplayComponents((td) =>
-        td.setContent(`**📋 Commands**\n-# Use \`/help <command>\` or \`${prefix}help <command>\` for details.`),
+        td.setContent(`**Commands**\nUse ${code(`${invoke}help <command>`)} to see how a command works.`),
     );
-
-    slice.forEach((cmd) => {
-        addDivider(container);
-        container.addTextDisplayComponents((td) => td.setContent(`**/${cmd.name}**\n${cmd.description}`));
+    const buttons = modules.length <= MAX_OPEN_BUTTONS;
+    modules.forEach((module, i) => {
+        divider(container);
+        const names = module.commands
+            .flatMap((c) => [c.name, ...c.aliases])
+            .map(code)
+            .join(" ");
+        const text = `**${module.title}**\n${names}`;
+        if (!buttons) {
+            container.addTextDisplayComponents((td) => td.setContent(text));
+            return;
+        }
+        container.addSectionComponents((section) =>
+            section
+                .addTextDisplayComponents((td) => td.setContent(text))
+                .setButtonAccessory(kit.button(`open:${i}`, (b) => b.setLabel("Open").setStyle(ButtonStyle.Secondary))),
+        );
     });
-
-    addDivider(container);
-    container.addTextDisplayComponents((td) => td.setContent(`-# Page ${page + 1} of ${pages} · ${all.length} commands`));
-
     return container;
 }
 
-function renderPage(page: number, all: CommandDefinition[], pages: number, prefix: string) {
-    return {
-        flags: MessageFlags.IsComponentsV2 as const,
-        components: [buildListContainer(page, all, pages, prefix)],
-    };
+function moduleScreen(module: HelpModule, invoke: string): ContainerBuilder {
+    const container = new ContainerBuilder().setAccentColor(ACCENT);
+    container.addTextDisplayComponents((td) => td.setContent(`**${module.title}**`));
+    divider(container);
+    const lines = module.commands.map((c) => {
+        const also = c.aliases.length ? ` Also ${c.aliases.map((a) => code(invoke + a)).join(", ")}.` : "";
+        return `${code(invoke + c.name)} - ${c.description}${also}`;
+    });
+    container.addTextDisplayComponents((td) => td.setContent(lines.join("\n")));
+    return container;
 }
 
-function getVisibleCommands(client: BotClient): CommandDefinition[] {
-    return client.commands
-        .getAll()
-        .filter((c) => c.showOnHelp !== false)
-        .sort((a, b) => a.name.localeCompare(b.name));
+/** The command list: every module on one page, Open shows one module with its descriptions. */
+export function helpView(modules: HelpModule[], invoke: string) {
+    return defineView<{ open: number | null }, void, void>({
+        name: "core.help",
+        initial: () => ({ open: null }),
+        render: ({ open }, kit) => {
+            const module = open === null ? undefined : modules[open];
+            if (!module) return { flags: MessageFlags.IsComponentsV2, components: [homeScreen(modules, invoke, kit)] };
+            return {
+                flags: MessageFlags.IsComponentsV2,
+                components: [
+                    moduleScreen(module, invoke),
+                    kit.row(kit.button("back", (b) => b.setLabel("Back").setStyle(ButtonStyle.Secondary))),
+                ],
+            };
+        },
+        on: {
+            back: (c) => {
+                c.state.open = null;
+            },
+            ...Object.fromEntries(
+                modules.map((_, i) => [
+                    `open:${i}`,
+                    (c: { state: { open: number | null } }) => {
+                        c.state.open = i;
+                    },
+                ]),
+            ),
+        },
+    });
 }
 
 // ─── Command ──────────────────────────────────────────────────────────────────
@@ -73,29 +146,24 @@ export default defineCommand({
                 if (!cmd?.showOnHelp) logger.warn(`User ${ctx.user.id} tried to view hidden command: ${cmdName}`);
                 throw new UserFacingError(`Command \`${cmdName}\` not found.`);
             }
-            const container = buildHelpContainer(ctx.invokePrefix, cmd, path, useFlagStyle, ctx.mode);
+            const aliases = ctx.client.commands
+                .getAll()
+                .filter((c) => c.aliasOf === cmd.name)
+                .map((c) => c.name);
+            const container = buildHelpContainer(ctx.invokePrefix, cmd, path, useFlagStyle, ctx.mode, aliases);
             if (!container) throw new UserFacingError(`Subcommand \`${cmdName}\` not found.`);
             await ctx.reply({ flags: MessageFlags.IsComponentsV2, components: [container] });
             return;
         }
 
         // List view
-        const all = getVisibleCommands(ctx.client);
-        const pages = Math.ceil(all.length / PER_PAGE);
-
-        // A single page needs no navigation - just reply, same as test.command.ts's openTestPages.
-        if (pages <= 1) {
-            await ctx.reply(renderPage(0, all, pages, ctx.invokePrefix));
-            return;
-        }
-
-        await ctx.open(
-            paginate({
-                name: "core.help",
-                pages,
-                renderPage: (page) => renderPage(page, all, pages, ctx.invokePrefix),
-            }),
-            undefined,
-        );
+        const modules = await helpModules(ctx.client.commands.getAll(), {
+            user: ctx.user,
+            member: ctx.member,
+            inGuild: ctx.guild !== null,
+            mode: ctx.mode,
+            prefix: ctx.invokePrefix,
+        });
+        await ctx.open(helpView(modules, ctx.mode === "slash" ? "/" : ctx.invokePrefix), undefined);
     },
 });

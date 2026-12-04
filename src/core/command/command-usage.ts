@@ -1,5 +1,6 @@
-import { ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
+import { ContainerBuilder, MessageFlags, PermissionsBitField, SeparatorSpacingSize } from "discord.js";
 import type { CommandDefinition } from "../../types";
+import { listAnd, permissionNames } from "../../utils/permission-names";
 import type { CommandMode } from "./command-context";
 import { optionsForMode, type RawOption, SUB_COMMAND, SUB_COMMAND_GROUP } from "./command-dispatch";
 
@@ -36,18 +37,31 @@ function formatSubcommandLine(
     useFlagStyle: boolean,
     alias = false,
 ): string {
-    const also = alias ? ` · \`${invokeName}${sub.name}\`` : "";
-    return `\`${invokeName}${cmdName} ${[...path, sub.name].join(" ")}${formatArgList(sub.options, useFlagStyle)}\`${also} - ${sub.description}`;
+    const also = alias ? ` Also \`${invokeName}${sub.name}\`.` : "";
+    return `\`${invokeName}${cmdName} ${[...path, sub.name].join(" ")}${formatArgList(sub.options, useFlagStyle)}\` - ${sub.description}${also}`;
 }
 
-function addRestrictions(container: ContainerBuilder, cmd: CommandDefinition): void {
-    const flags: string[] = [];
-    if (cmd.botOwnerOnly) flags.push("Developers only");
-    if (cmd.adminOnly) flags.push("Administrators only");
-    if (cmd.allowedUsers?.length) flags.push("Specific users");
-    if (!flags.length) return;
+/** Who can use the command, in one sentence, or null when anyone can. */
+export function accessLine(cmd: CommandDefinition): string | null {
+    if (cmd.botOwnerOnly) return "Only my developers can use this.";
+    if (cmd.access) return cmd.access;
+    if (cmd.allowedUsers?.length) return "Only some members can use this.";
+    if (cmd.adminOnly) return "Needs Administrator.";
+    let bits = (cmd.permissions ?? []).reduce<bigint>((all, p) => all | PermissionsBitField.resolve(p), 0n);
+    const fromOptions = cmd.options?.toJSON().default_member_permissions;
+    if (fromOptions) bits |= BigInt(fromOptions);
+    return bits ? `Needs ${listAnd(permissionNames(bits))}.` : null;
+}
+
+/** The closing block of every help view: other names of the command, then who can use it. */
+function addAccess(container: ContainerBuilder, cmd: CommandDefinition, invokeName: string, aliases: string[]): void {
+    const lines = [
+        aliases.length ? `Also works as ${aliases.map((a) => `\`${invokeName}${a}\``).join(", ")}.` : null,
+        accessLine(cmd),
+    ].filter((l): l is string => l !== null);
+    if (!lines.length) return;
     addDivider(container);
-    container.addTextDisplayComponents((td) => td.setContent(`-# 🔒 Restrictions: ${flags.join(" · ")}`));
+    container.addTextDisplayComponents((td) => td.setContent(lines.join("\n")));
 }
 
 /**
@@ -56,7 +70,13 @@ function addRestrictions(container: ContainerBuilder, cmd: CommandDefinition): v
  * are listed by name only (drill in with `/help <command> <group>`), loose
  * subcommands are listed in full since there's nothing further to drill into.
  */
-function buildSummaryContainer(invokeName: string, cmd: CommandDefinition, topLevel: RawOption[], useFlagStyle: boolean): ContainerBuilder {
+function buildSummaryContainer(
+    invokeName: string,
+    cmd: CommandDefinition,
+    topLevel: RawOption[],
+    useFlagStyle: boolean,
+    aliases: string[],
+): ContainerBuilder {
     const groups = topLevel.filter((o) => o.type === SUB_COMMAND_GROUP);
     const subcommands = topLevel.filter((o) => o.type === SUB_COMMAND);
     const plainArgs = topLevel.filter((o) => ARG_TYPES.includes(o.type));
@@ -81,7 +101,7 @@ function buildSummaryContainer(invokeName: string, cmd: CommandDefinition, topLe
         container.addTextDisplayComponents((td) => td.setContent(["**Arguments**", ...lines].join("\n")));
     }
 
-    addRestrictions(container, cmd);
+    addAccess(container, cmd, invokeName, aliases);
     return container;
 }
 
@@ -98,7 +118,7 @@ function buildGroupContainer(invokeName: string, cmd: CommandDefinition, group: 
         container.addTextDisplayComponents((td) => td.setContent(["**Subcommands**", ...lines].join("\n")));
     }
 
-    addRestrictions(container, cmd);
+    addAccess(container, cmd, invokeName, []);
     return container;
 }
 
@@ -126,7 +146,7 @@ function buildLeafContainer(
         container.addTextDisplayComponents((td) => td.setContent(["**Arguments**", ...lines].join("\n")));
     }
 
-    addRestrictions(container, cmd);
+    addAccess(container, cmd, invokeName, []);
     return container;
 }
 
@@ -142,11 +162,13 @@ export function buildHelpContainer(
     path: string[],
     useFlagStyle: boolean,
     mode: CommandMode,
+    /** Other commands that are this one under another name (`aliasOf`). */
+    aliases: string[] = [],
 ): ContainerBuilder | null {
     const json = cmd.options?.toJSON() as { options?: RawOption[] } | undefined;
     const topLevel = optionsForMode(cmd, json?.options ?? [], mode);
 
-    if (path.length === 0) return buildSummaryContainer(invokeName, cmd, topLevel, useFlagStyle);
+    if (path.length === 0) return buildSummaryContainer(invokeName, cmd, topLevel, useFlagStyle, aliases);
 
     const [first, second] = path;
     const group = topLevel.find((o) => o.type === SUB_COMMAND_GROUP && o.name === first);
