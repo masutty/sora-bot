@@ -250,6 +250,7 @@ async function registerCog(client: BotClient, cog: Cog): Promise<void> {
     }
 
     for (const cmd of cog.commands ?? []) {
+        cmd.module = cog.title ?? cog.name;
         client.commands.set(cmd.name, cmd);
     }
 

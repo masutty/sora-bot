@@ -1,4 +1,3 @@
-import type { GuildMember } from "discord.js";
 import { MessageFlags, PermissionFlagsBits } from "discord.js";
 import { config } from "@/config";
 import { defineComponent } from "@/define";
@@ -52,8 +51,7 @@ export function biomeVoteComponent(deps: BiomeVoteComponentDeps = defaultBiomeVo
             }
             const choice = choiceRaw === "real" ? VoteChoice.REAL : VoteChoice.FAKE;
 
-            const member = interaction.member as GuildMember | null;
-            const isAdmin = member?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
+            const isAdmin = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
 
             if (isAdmin || deps.ownerIds().includes(interaction.user.id)) {
                 const result = await deps.adminDecide(client, voteId, interaction.user.id, choice);

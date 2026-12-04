@@ -5,6 +5,7 @@ import { pollWorker } from "./workers/poll.worker";
 
 export default defineCog({
     name: "badge-tracker",
+    title: "Badge tracker",
     description: "Posts when tracked Roblox badges get new awards.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 

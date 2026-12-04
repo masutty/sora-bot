@@ -78,6 +78,6 @@ describe("aliasCommands", () => {
 
 test("the parent's help names the alias next to its subcommand", () => {
     const payload = JSON.stringify(buildHelpContainer("/", def(), [], false, "slash")?.toJSON());
-    expect(payload).toContain("`/bh balance [user]` · `/balance` - View your Seeds.");
+    expect(payload).toContain("`/bh balance [user]` - View your Seeds. Also `/balance`.");
     expect(payload).toContain("`/bh setup` - Set up.");
 });

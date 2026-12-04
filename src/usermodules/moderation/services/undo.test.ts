@@ -24,6 +24,8 @@ const row = (kind: CaseKind): CaseRow => ({
     threshold_level: null,
     dm_delivered: null,
     dm_error: null,
+    log_channel_id: null,
+    log_message_id: null,
 });
 
 test("only warn, mute, ban and temprole get a danger button, on the Created post", () => {

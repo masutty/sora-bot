@@ -20,9 +20,12 @@ CREATE TABLE IF NOT EXISTS mod_cases (
 );
 
 ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS dm_error TEXT;
+ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS log_channel_id VARCHAR(20);
+ALTER TABLE mod_cases ADD COLUMN IF NOT EXISTS log_message_id VARCHAR(20);
 
 CREATE INDEX IF NOT EXISTS mod_cases_user_idx ON mod_cases (guild_id, user_id);
 CREATE INDEX IF NOT EXISTS mod_cases_due_idx ON mod_cases (expires_at) WHERE ended_at IS NULL;
+CREATE INDEX IF NOT EXISTS mod_cases_recent_idx ON mod_cases (guild_id, created_at);
 CREATE INDEX IF NOT EXISTS mod_cases_moderator_idx ON mod_cases (guild_id, moderator_id, created_at);
 
 CREATE TABLE IF NOT EXISTS mod_case_events (
@@ -46,6 +49,9 @@ CREATE TABLE IF NOT EXISTS mod_settings (
 );
 
 ALTER TABLE mod_settings ADD COLUMN IF NOT EXISTS moderator_role_id VARCHAR(20);
+ALTER TABLE mod_settings ADD COLUMN IF NOT EXISTS moderator_role_ids TEXT[] NOT NULL DEFAULT '{}';
+-- The single role became a list: move it once, then the old column stays empty.
+UPDATE mod_settings SET moderator_role_ids = ARRAY[moderator_role_id], moderator_role_id = NULL WHERE moderator_role_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS mod_thresholds (
     guild_id   VARCHAR(20) NOT NULL,
@@ -54,4 +60,14 @@ CREATE TABLE IF NOT EXISTS mod_thresholds (
     duration_s INT,
     PRIMARY KEY (guild_id, warns)
 );
+
+CREATE TABLE IF NOT EXISTS mod_warn_templates (
+    guild_id VARCHAR(20) NOT NULL,
+    number   INT NOT NULL,
+    name     VARCHAR(32) NOT NULL,
+    text     TEXT NOT NULL,
+    PRIMARY KEY (guild_id, number)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS mod_warn_templates_name_idx ON mod_warn_templates (guild_id, LOWER(name));
 `;

@@ -11,7 +11,7 @@ import { botBanReply } from "../moderation/bot-ban";
 import { type CommandContext, type CommandMode, createPrefixContext, createSlashContext, type ReplyPayload } from "./command-context";
 import { buildSlashJson, effectiveMode, hasSubcommands, isAllowed, selectHandler, subcommandKey } from "./command-dispatch";
 import { buildUsagePayload } from "./command-usage";
-import { deriveSchema, deriveSubcommandSchema, PrefixArgs } from "./prefix-args";
+import { deriveSchema, deriveSubcommandSchema, PrefixArgs, replyUserArgs, typedUser } from "./prefix-args";
 import { describeCommandError, errorReply } from "./user-facing-error";
 
 const logger = new Logger("core.commandhandlers");
@@ -47,6 +47,14 @@ function parseArgs(input: string): string[] {
 
     if (current.length) args.push(current);
     return args;
+}
+
+/** Fills the command's `prefixReplyUser` option with the replied message's author, unless a user was typed. */
+async function withReplyUser(command: CommandDefinition, message: Message, raw: string[]): Promise<string[]> {
+    const name = command.prefixReplyUser;
+    if (!name || !message.reference?.messageId || typedUser(raw, name)) return raw;
+    const replied = await message.fetchReference().catch(() => null);
+    return replied ? replyUserArgs(raw, name, replied.author.id) : raw;
 }
 
 // ─── Shared dispatch ──────────────────────────────────────────────────────────
@@ -202,7 +210,7 @@ export function registerCommandHandlers(client: BotClient): void {
         const prefix = await getGuildPrefix(message.guild.id);
         if (!message.content.startsWith(prefix)) return;
 
-        const [commandName, ...rawArgs] = parseArgs(message.content.slice(prefix.length).trim());
+        const [commandName, ...typedArgs] = parseArgs(message.content.slice(prefix.length).trim());
         if (!commandName) return;
 
         const command = client.commands.get(commandName.toLowerCase());
@@ -211,6 +219,7 @@ export function registerCommandHandlers(client: BotClient): void {
         if (effectiveMode(command, null) === "slash") return;
         if (selectHandler(command, "prefix").kind === "none") return; // Command doesn't support prefix
 
+        const rawArgs = await withReplyUser(command, message, typedArgs);
         const namedOnly = new Set(command.prefixNamedOnly);
         const schema = command.options ? deriveSchema(command.options, namedOnly) : [];
         const subcommandMap = command.options ? deriveSubcommandSchema(command.options, namedOnly) : undefined;

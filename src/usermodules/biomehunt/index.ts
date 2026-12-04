@@ -38,6 +38,7 @@ const logger = new Logger("biomehunt");
 
 export default defineCog({
     name: "biomehunt",
+    title: "Biome hunting",
     description: "Tracks macro-driven activity, enforces quotas, and automates roles.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 

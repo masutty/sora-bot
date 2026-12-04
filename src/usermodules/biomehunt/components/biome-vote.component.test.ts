@@ -14,7 +14,7 @@ function fakeInteraction(opts: { isAdmin?: boolean; userId?: string; order?: str
     const interaction = {
         isButton: () => true,
         user: { id: opts.userId ?? "u1" },
-        member: { permissions: { has: () => opts.isAdmin ?? false } },
+        memberPermissions: { has: () => opts.isAdmin ?? false },
         deferUpdate: async () => {
             order.push("deferUpdate");
             deferUpdates.push(1);

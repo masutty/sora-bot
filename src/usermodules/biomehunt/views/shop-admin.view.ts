@@ -49,6 +49,8 @@ export interface ShopAdminDeps {
     economyOn(guildId: string): Promise<boolean>;
     /** The warning line for a role the bot can't give, or null when it can. */
     checkRole(guildId: string, roleId: string): Promise<string | null>;
+    /** The warning for a role carrying staff permissions, or null; never blocks. */
+    roleDanger?(roleId: string): string | null;
 }
 
 export type ShopAdminScreen = "items" | "editor" | "purchases" | "settings";
@@ -163,7 +165,12 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
         else s.page = Math.min(s.page, shopItemPages(s) - 1);
         if (s.screen === "editor" && !selected(s)) s.screen = "items";
         const item = selected(s);
-        s.roleIssue = !item || !isRoleKind(item.kind) ? null : item.role_id ? await deps.checkRole(guildId, item.role_id) : NO_ROLE;
+        s.roleIssue =
+            !item || !isRoleKind(item.kind)
+                ? null
+                : item.role_id
+                  ? ((await deps.checkRole(guildId, item.role_id)) ?? deps.roleDanger?.(item.role_id) ?? null)
+                  : NO_ROLE;
     }
 
     /** Runs a form parser; tells the admin what is wrong and returns null when it throws. */

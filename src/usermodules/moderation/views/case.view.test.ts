@@ -24,6 +24,8 @@ const warn = (extra: Partial<CaseRow> = {}): CaseRow => ({
     threshold_level: null,
     dm_delivered: null,
     dm_error: null,
+    log_channel_id: null,
+    log_message_id: null,
     ...extra,
 });
 

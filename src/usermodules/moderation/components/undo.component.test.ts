@@ -30,7 +30,7 @@ async function click(
     const deps: UndoComponentDeps = {
         now: () => NOW,
         getCase: async () => row,
-        getSettings: async () => ({ moderator_role_id: opts.roleId ?? null }),
+        getSettings: async () => ({ moderator_role_ids: opts.roleId ? [opts.roleId] : [] }),
         service: () =>
             ({ unwarn: record("unwarn"), unmute: record("unmute"), unban: record("unban"), untemprole: record("untemprole") }) as never,
     };
@@ -46,7 +46,7 @@ async function click(
         const error = opts.failWith;
         deps.service = () => ({ unwarn: async () => Promise.reject(error) }) as never;
     }
-    const perms = opts.perms ?? PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.BanMembers;
+    const perms = opts.perms ?? PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.BanMembers | PermissionFlagsBits.ManageRoles;
     const interaction = {
         id: "i1",
         guildId: "g",

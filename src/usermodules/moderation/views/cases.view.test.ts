@@ -24,6 +24,8 @@ const row = (n: number): CaseRow => ({
     threshold_level: null,
     dm_delivered: null,
     dm_error: null,
+    log_channel_id: null,
+    log_message_id: null,
 });
 
 const text = (p: ViewPayload) => JSON.stringify((p.components ?? []).map((c) => (c as { toJSON(): unknown }).toJSON()));
@@ -68,4 +70,13 @@ test("paginates by the page size", async () => {
     expect(asked).toEqual([0, 8]);
     expect(text(fake.lastPayload())).toContain("CASE002");
     expect(text(fake.lastPayload())).not.toContain("CASE010");
+});
+
+test("without a member it lists the server, with the member on each line", async () => {
+    const fake = createFakeViewTransport();
+    void fake.run(casesView({ userId: null, title: "Recent warns", count: async () => 1, list: async () => [row(1)] }), undefined, OWNER);
+    await fake.flush();
+    const t = text(fake.lastPayload());
+    expect(t).toContain("**Recent warns**");
+    expect(t).toContain(`**Warn** <@${row(1).user_id}> (active)`);
 });

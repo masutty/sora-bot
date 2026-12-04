@@ -35,6 +35,7 @@ export interface CaseRepo {
     reopenCase(id: string): Promise<void>;
     updateReason(id: string, reason: string): Promise<CaseRow | null>;
     setDmDelivered(id: string, delivered: boolean): Promise<void>;
+    setLogMessage(id: string, ref: PostRef): Promise<void>;
     insertEvent(event: {
         caseId: string;
         kind: CaseEventKind;
@@ -112,7 +113,8 @@ export interface CaseService {
     untemprole(input: { guildId: string; userId: string; roleId: string; by: string; reason?: string }): Promise<CaseRow[]>;
     unmute(input: { guildId: string; userId: string; by: string; reason?: string }): Promise<CaseRow[]>;
     unban(input: { guildId: string; userId: string; by: string; reason?: string }): Promise<CaseRow[]>;
-    editReason(input: { guildId: string; caseId: string; reason: string; by: string }): Promise<CaseRow>;
+    /** `admin`: the editor manages the server, so may edit any case; anyone else only their own. */
+    editReason(input: { guildId: string; caseId: string; reason: string; by: string; admin: boolean }): Promise<CaseRow>;
     /** Ends a due case (worker); `null` when it was already ended. */
     expire(row: CaseRow): Promise<CaseRow | null>;
 }
@@ -183,6 +185,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
         try {
             const ref = await discord.postCaseChannel(cfg.case_channel_id, caseChannelPayload(event));
             if (event.event === "created") {
+                if (ref) await repo.setLogMessage(event.case.id, ref);
                 if (ref && UNDO_LABELS[event.case.kind]) undoPosts.remember(event.case.id, ref);
             } else if (event.event !== "reason_changed") await undoPosts.release(event.case.id);
         } catch (err) {
@@ -215,6 +218,8 @@ export function createCaseService(deps: CaseDeps): CaseService {
             threshold_level: null,
             dm_delivered: null,
             dm_error: null,
+            log_channel_id: null,
+            log_message_id: null,
             ...fields,
             id: deps.newId(),
             created_at: now,
@@ -350,7 +355,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             guildId: warn.guild_id,
             userId: warn.user_id,
             moderatorId: null,
-            reason: `Reached ${fired.warns} active warns`,
+            reason: `Reached \`${fired.warns}\` active warns`,
             triggeredBy: warn.id,
             thresholdLevel: fired.warns,
         };
@@ -366,7 +371,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             // The warn already stands; a refused or failed Auto-Punishment must not undo it.
             logger.error(asError(err), { caseId: warn.id });
             const why = err instanceof ModerationError ? err.message : "Discord refused it.";
-            return { auto: null, autoSkipped: `Auto-Punishment didn't ${fired.action} them at ${fired.warns} warns: ${why}` };
+            return { auto: null, autoSkipped: `Auto-Punishment didn't ${fired.action} them at \`${fired.warns}\` warns: ${why}` };
         }
     }
 
@@ -451,7 +456,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             const note = reasonText(reason);
             const warn = await repo.getCase(guildId, caseId);
             if (!warn || warn.kind !== "warn") throw new ModerationError(`No warn \`${caseId}\`.`);
-            if (warn.user_id === by && !selfTest(warn.user_id, by)) throw new ModerationError("You can't do that to yourself.");
+            if (!selfTest(warn.user_id, by)) await refuse(guildId, by, warn.user_id);
             if (warn.ended_at) throw new ModerationError(`Warn \`${caseId}\` already ended.`);
             const cfg = await repo.getSettings(guildId);
             const [ended] = await endAll(cfg, [warn], by, note);
@@ -460,15 +465,10 @@ export function createCaseService(deps: CaseDeps): CaseService {
             const undone: CaseRow[] = [];
             if (cfg.auto_undo) {
                 const weight = sumWeight(await repo.activeWarns(guildId, warn.user_id, deps.now()));
-                const open = [
-                    ...(await repo.activeOfKind(guildId, warn.user_id, "mute")),
-                    ...(await repo.activeOfKind(guildId, warn.user_id, "ban")),
-                ];
-                for (const punishment of open) {
+                // Only a mute is lifted: a ban from a Threshold stands for good, even when its warns go.
+                for (const punishment of await repo.activeOfKind(guildId, warn.user_id, "mute")) {
                     if (punishment.triggered_by === null || !undoneBy(punishment, weight)) continue;
-                    if (punishment.kind === "mute") {
-                        await ignoring([RESTJSONErrorCodes.UnknownMember], () => discord.timeout(guildId, warn.user_id, null));
-                    } else await ignoring([RESTJSONErrorCodes.UnknownBan], () => discord.unban(guildId, warn.user_id));
+                    await ignoring([RESTJSONErrorCodes.UnknownMember], () => discord.timeout(guildId, warn.user_id, null));
                     undone.push(...(await endAll(cfg, [punishment], by, `Warn \`${caseId}\` revoked`, "auto_undone")));
                 }
             }
@@ -514,11 +514,14 @@ export function createCaseService(deps: CaseDeps): CaseService {
             return endAll(await repo.getSettings(guildId), open, by, note);
         },
 
-        async editReason({ guildId, caseId, reason, by }) {
+        async editReason({ guildId, caseId, reason, by, admin }) {
             reasonText(reason);
             const row = await repo.getCase(guildId, caseId);
-            const updated = row ? await repo.updateReason(caseId, reason) : null;
-            if (!row || !updated) throw new ModerationError(`No case \`${caseId}\`.`);
+            if (!row) throw new ModerationError(`No case \`${caseId}\`.`);
+            if (row.moderator_id !== by && !admin)
+                throw new ModerationError("Only the moderator of this case or an admin can change its reason.");
+            const updated = await repo.updateReason(caseId, reason);
+            if (!updated) throw new ModerationError(`No case \`${caseId}\`.`);
             await repo.insertEvent({ caseId, kind: "reason_changed", byId: by, data: { from: row.reason, to: reason } });
             await post(await repo.getSettings(guildId), { event: "reason_changed", case: updated, by });
             return updated;

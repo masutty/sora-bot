@@ -11,6 +11,7 @@ import {
     setShopOpen,
     updateItem,
 } from "../repository/shop.repository";
+import { roleDangerIn } from "../views/role-check";
 import type { ShopAdminDeps } from "../views/shop-admin.view";
 import { defaultShopDeps } from "./shop-deps.service";
 
@@ -36,5 +37,6 @@ export function defaultShopAdminDeps(client: BotClient, guild: Guild): ShopAdmin
         countPendingForItem,
         economyOn: (guildId) => shop.economyOn(guildId),
         checkRole: (guildId, roleId) => shop.checkRole(guildId, roleId),
+        roleDanger: (roleId) => roleDangerIn(guild, roleId),
     };
 }

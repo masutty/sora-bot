@@ -2,16 +2,18 @@ import { ButtonStyle } from "discord.js";
 import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
 import { EmbedFormatter, formatTime } from "@/utils/format";
 import { EXAMPLE_LADDER, thresholdLabel } from "../services/ladder";
+import { checkTemplate } from "../services/templates";
 import { parseThreshold, withThreshold } from "../services/threshold-input";
 import { settings } from "../settings";
-import { ModerationError, type ModSettings, type Threshold } from "../types";
-import { renderSettings, THRESHOLDS_PER_PAGE, thresholdPageCount } from "./settings.screens";
+import { ModerationError, type ModSettings, type Threshold, type WarnTemplate } from "../types";
+import { renderSettings, settingsPageCount, TEMPLATES_PER_PAGE, THRESHOLDS_PER_PAGE } from "./settings.screens";
 
 export interface SettingsState {
-    screen: "main" | "ladder" | "role" | "channel";
+    screen: "main" | "ladder" | "templates" | "role" | "channel";
     settings: ModSettings;
     ladder: Threshold[];
-    /** Page of the Thresholds screen (0-based). */
+    templates: WarnTemplate[];
+    /** Page of the Thresholds or templates screen (0-based). */
     page: number;
 }
 
@@ -22,6 +24,9 @@ export interface SettingsDeps {
     updateSettings(guildId: string, patch: Partial<Omit<ModSettings, "guild_id">>): Promise<ModSettings>;
     getThresholds(guildId: string): Promise<Threshold[]>;
     replaceThresholds(guildId: string, ladder: Threshold[]): Promise<void>;
+    listTemplates(guildId: string): Promise<WarnTemplate[]>;
+    saveTemplate(guildId: string, template: { number: number | null; name: string; text: string }): Promise<void>;
+    deleteTemplate(guildId: string, number: number): Promise<void>;
 }
 
 type Ctx = HandlerContext<SettingsState, void>;
@@ -39,8 +44,41 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
     const saveLadder = async (c: Ctx, ladder: Threshold[]) => {
         await deps.replaceThresholds(guildId, ladder);
         c.state.ladder = ladder;
-        c.state.page = Math.min(c.state.page, thresholdPageCount(ladder.length) - 1);
+        c.state.page = Math.min(c.state.page, settingsPageCount(c.state) - 1);
     };
+
+    /** Add (`existing` null) or edit a template; an edit with the text emptied removes it. */
+    async function templateModal(c: Ctx, existing: WarnTemplate | null) {
+        const values = await c.modal({
+            title: existing ? "Edit template" : "Add template",
+            fields: [
+                { key: "name", label: "Name", required: true, maxLength: settings.maxTemplateName, value: existing?.name },
+                {
+                    key: "text",
+                    label: existing ? "Text (empty removes)" : "Text",
+                    placeholder: "1x Spamming",
+                    style: "paragraph",
+                    required: !existing,
+                    maxLength: settings.maxReason,
+                    value: existing?.text,
+                },
+            ],
+        });
+        if (!values) return;
+        try {
+            if (existing && (values.text ?? "").trim() === "") await deps.deleteTemplate(guildId, existing.number);
+            else {
+                const input = { number: existing?.number ?? null, name: values.name ?? "", text: values.text ?? "" };
+                await deps.saveTemplate(guildId, checkTemplate(c.state.templates, input));
+            }
+        } catch (err) {
+            if (!(err instanceof ModerationError)) throw err;
+            await c.notify(err.message);
+            return;
+        }
+        c.state.templates = await deps.listTemplates(guildId);
+        c.state.page = Math.min(c.state.page, settingsPageCount(c.state) - 1);
+    }
 
     /** Turn an On/Off setting on or off after a confirm on the same message. */
     const toggle = (field: "auto_enabled" | "auto_undo", label: string) => async (c: Ctx) => {
@@ -120,6 +158,11 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
         return existing ? thresholdModal(c, existing) : undefined;
     };
 
+    const editTemplate = (slot: number) => (c: Ctx) => {
+        const existing = c.state.templates[c.state.page * TEMPLATES_PER_PAGE + slot];
+        return existing ? templateModal(c, existing) : undefined;
+    };
+
     return defineView<SettingsState, void, void>({
         name: "moderation.settings",
         access: "invoker",
@@ -127,12 +170,18 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
             screen: "main",
             settings: await deps.getSettings(guildId),
             ladder: await deps.getThresholds(guildId),
+            templates: await deps.listTemplates(guildId),
             page: 0,
         }),
         render: renderSettings,
         on: {
-            ...paginationHandlers<SettingsState>({ pages: (s) => thresholdPageCount(s.ladder.length) }),
+            ...paginationHandlers<SettingsState>({ pages: settingsPageCount }),
             ...Object.fromEntries(Array.from({ length: THRESHOLDS_PER_PAGE }, (_, i) => [`edit:${i}`, edit(i)])),
+            ...Object.fromEntries(Array.from({ length: TEMPLATES_PER_PAGE }, (_, i) => [`tpl:${i}`, editTemplate(i)])),
+            templates: (c) => {
+                Object.assign(c.state, { screen: "templates", page: 0 });
+            },
+            addTemplate: (c) => templateModal(c, null),
             pickRole: (c) => {
                 c.state.screen = "role";
             },
@@ -140,7 +189,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                 c.state.screen = "channel";
             },
             role: async (c) => {
-                await patch(c, { moderator_role_id: c.values[0] ?? null });
+                await patch(c, { moderator_role_ids: [...c.values] });
                 c.state.screen = "main";
             },
             channel: async (c) => {

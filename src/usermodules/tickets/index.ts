@@ -10,6 +10,7 @@ const logger = new Logger("tickets");
 
 export default defineCog({
     name: "tickets",
+    title: "Tickets",
     description: "Support tickets with panels, staff claiming and transcripts.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 

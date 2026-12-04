@@ -53,6 +53,23 @@ export async function countUserCases(guildId: string, userId: string): Promise<n
     return Number(result.rows[0]?.count ?? 0);
 }
 
+/** The server's Cases, newest first; `kind` keeps one kind only. */
+export async function listRecentCases(guildId: string, kind: CaseKind | null, page: { limit: number; offset: number }): Promise<CaseRow[]> {
+    const result = await query<CaseRow>(
+        `SELECT * FROM mod_cases WHERE guild_id = $1 AND ($2::text IS NULL OR kind = $2) ORDER BY created_at DESC, id LIMIT $3 OFFSET $4`,
+        [guildId, kind, page.limit, page.offset],
+    );
+    return result.rows;
+}
+
+export async function countRecentCases(guildId: string, kind: CaseKind | null): Promise<number> {
+    const result = await query<{ count: string }>(
+        `SELECT COUNT(*) AS count FROM mod_cases WHERE guild_id = $1 AND ($2::text IS NULL OR kind = $2)`,
+        [guildId, kind],
+    );
+    return Number(result.rows[0]?.count ?? 0);
+}
+
 /** Warns that still count: not ended and not past their expiry. */
 export async function activeWarns(guildId: string, userId: string, now: Date): Promise<CaseRow[]> {
     const result = await query<CaseRow>(
@@ -97,6 +114,10 @@ export async function updateReason(id: string, reason: string): Promise<CaseRow 
 
 export async function setDmDelivered(id: string, delivered: boolean): Promise<void> {
     await query(`UPDATE mod_cases SET dm_delivered = $2 WHERE id = $1`, [id, delivered]);
+}
+
+export async function setLogMessage(id: string, ref: { channelId: string; messageId: string }): Promise<void> {
+    await query(`UPDATE mod_cases SET log_channel_id = $2, log_message_id = $3 WHERE id = $1`, [id, ref.channelId, ref.messageId]);
 }
 
 export async function insertEvent(event: {

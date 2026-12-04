@@ -2,13 +2,21 @@ import { type ActionRowBuilder, type ButtonBuilder, ButtonStyle, ChannelType, Co
 import { addDivider, addItems, type Item, paginationRow, type RenderKit, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { thresholdAction } from "../services/ladder";
+import { templateLine } from "../services/templates";
 import { settings } from "../settings";
 import type { SettingsState } from "./settings.view";
 
 /** Thresholds per page - each takes a Section. */
 export const THRESHOLDS_PER_PAGE = 5;
 
-export const thresholdPageCount = (count: number) => Math.max(1, Math.ceil(count / THRESHOLDS_PER_PAGE));
+/** Templates per page - each takes a Section. */
+export const TEMPLATES_PER_PAGE = 5;
+
+/** Pages of the list screen being shown: Thresholds or templates. */
+export function settingsPageCount(s: Pick<SettingsState, "screen" | "ladder" | "templates">): number {
+    const [count, perPage] = s.screen === "templates" ? [s.templates.length, TEMPLATES_PER_PAGE] : [s.ladder.length, THRESHOLDS_PER_PAGE];
+    return Math.max(1, Math.ceil(count / perPage));
+}
 
 const box = () => new ContainerBuilder().setAccentColor(settings.accentColor);
 const wrap = (container: ContainerBuilder, ...rest: ActionRowBuilder<ButtonBuilder>[]): ViewRender => ({
@@ -28,9 +36,9 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     const days = cfg.warn_expiry_days;
     const roleChannelAppeal: Item[] = [
         {
-            text: `**Moderator role:** ${cfg.moderator_role_id ? `<@&${cfg.moderator_role_id}>` : "none"}`,
+            text: `**Moderator roles:** ${cfg.moderator_role_ids.map((id) => `<@&${id}>`).join(", ") || "none"}`,
             button: change("pickRole"),
-            note: "-# Members with this role can use every moderation command, and so can admins.",
+            note: "-# Members with one of these roles can use every moderation command, and so can admins.",
         },
         {
             text: `**Case Channel:** ${cfg.case_channel_id ? `<#${cfg.case_channel_id}>` : "none"}`,
@@ -57,7 +65,7 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     const undo: Item = {
         text: `**Auto-undo:** ${onOff(cfg.auto_undo)}`,
         button: toggle("undo", cfg.auto_undo),
-        note: "-# When a warn is revoked, the punishment it caused is lifted too.",
+        note: "-# When a warn is revoked, the mute it caused is lifted too, but a ban stays.",
     };
     const container = box().addTextDisplayComponents((td) => td.setContent("**Moderator settings**"));
     addDivider(container);
@@ -67,7 +75,38 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     addItems(container, [expiry, auto], compact);
     container.addActionRowComponents(kit.row(change("ladder", "Edit Thresholds")));
     addItems(container, [undo], compact);
+    addDivider(container);
+    const templates = s.templates.length;
+    addItems(container, [{ text: `**Warn templates:** ${templates}`, button: change("templates", "Edit") }], compact);
     return wrap(container);
+}
+
+function templates(s: SettingsState, kit: RenderKit): ViewRender {
+    const from = s.page * TEMPLATES_PER_PAGE;
+    const shown = s.templates.slice(from, from + TEMPLATES_PER_PAGE);
+    const container = box().addTextDisplayComponents((td) =>
+        td.setContent(shown.length === 0 ? "**Warn templates**\nNo templates." : "**Warn templates**"),
+    );
+    if (shown.length > 0) {
+        addDivider(container);
+        addItems(
+            container,
+            shown.map((t, i) => ({
+                text: templateLine(t),
+                button: kit.button(`tpl:${i}`, (b) => b.setLabel("Edit")),
+            })),
+            { dividers: false },
+        );
+        addDivider(container);
+    }
+    container.addActionRowComponents(
+        kit.row(
+            kit.button("addTemplate", (b) => b.setLabel("Add").setStyle(ButtonStyle.Success)),
+            kit.button("back", (b) => b.setLabel("Back")),
+        ),
+    );
+    const pages = settingsPageCount(s);
+    return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages)) : wrap(container);
 }
 
 /** The role or Case Channel picker: the existing select (empty clears) and Back. */
@@ -76,8 +115,8 @@ function pick(s: SettingsState, kit: RenderKit): ViewRender {
     const isRole = s.screen === "role";
     const select = isRole
         ? kit.roleSelect("role", (r) => {
-              r.setMinValues(0).setMaxValues(1).setPlaceholder("None");
-              return cfg.moderator_role_id ? r.setDefaultRoles(cfg.moderator_role_id) : r;
+              r.setMinValues(0).setMaxValues(settings.maxModeratorRoles).setPlaceholder("None");
+              return cfg.moderator_role_ids.length > 0 ? r.setDefaultRoles(...cfg.moderator_role_ids) : r;
           })
         : kit.channelSelect("channel", (c) => {
               c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
@@ -88,7 +127,7 @@ function pick(s: SettingsState, kit: RenderKit): ViewRender {
           });
     return wrap(
         box()
-            .addTextDisplayComponents((td) => td.setContent(isRole ? "**Moderator role**" : "**Case Channel**"))
+            .addTextDisplayComponents((td) => td.setContent(isRole ? "**Moderator roles**" : "**Case Channel**"))
             .addActionRowComponents(kit.row(select))
             .addActionRowComponents(kit.row(kit.button("back", (b) => b.setLabel("Back")))),
     );
@@ -119,12 +158,13 @@ function ladder(s: SettingsState, kit: RenderKit): ViewRender {
             kit.button("back", (b) => b.setLabel("Back")),
         ),
     );
-    const pages = thresholdPageCount(s.ladder.length);
+    const pages = settingsPageCount(s);
     return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages)) : wrap(container);
 }
 
 export function renderSettings(s: SettingsState, kit: RenderKit): ViewRender {
     if (s.screen === "ladder") return ladder(s, kit);
+    if (s.screen === "templates") return templates(s, kit);
     if (s.screen === "role" || s.screen === "channel") return pick(s, kit);
     return main(s, kit);
 }

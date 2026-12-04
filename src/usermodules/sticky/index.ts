@@ -13,6 +13,7 @@ const logger = new Logger("sticky");
 
 export default defineCog({
     name: "sticky",
+    title: "Sticky messages",
     description: "Keeps a message at the bottom of a channel.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
 

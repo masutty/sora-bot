@@ -6,8 +6,8 @@ import { caseLine } from "./case.render";
 export function warnsText(userId: string, warns: CaseRow[], ladder: Threshold[]): string {
     const total = warns.reduce((sum, w) => sum + w.weight, 0);
     const reached = ladder.filter((t) => t.warns <= total).at(-1);
-    const lines = [`**Active warns of <@${userId}>**`, `-# Weight ${total}`];
+    const lines = [`**Active warns of <@${userId}>**`, `-# \`${total}\` ${total === 1 ? "warn" : "warns"}`];
     if (reached) lines.push(`Threshold: ${thresholdLabel(reached)}`);
-    lines.push("", ...(warns.length === 0 ? ["None."] : warns.map(caseLine)));
+    lines.push("", ...(warns.length === 0 ? ["None."] : warns.map((row, i) => caseLine(row, i + 1))));
     return lines.join("\n");
 }

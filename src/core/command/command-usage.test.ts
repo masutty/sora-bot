@@ -49,3 +49,20 @@ test("usage for a group with nothing available in the mode falls back to the sum
     const payload = buildUsagePayload(grouped, "!", "cfg", "prefix", false);
     expect(JSON.stringify(payload)).toContain("!g show");
 });
+
+test("the detail ends with the other names and who can use it", async () => {
+    const { PermissionFlagsBits } = await import("discord.js");
+    const def = { name: "cases", description: "List cases.", permissions: [PermissionFlagsBits.ModerateMembers] } as CommandDefinition;
+    expect(text(buildHelpContainer("s!", def, [], false, "prefix", ["modlogs"]))).toContain(
+        "Also works as `s!modlogs`.\\nNeeds Timeout Members.",
+    );
+    expect(text(buildHelpContainer("s!", { ...def, access: "Needs a moderator role." }, [], false, "prefix"))).toContain(
+        "Needs a moderator role.",
+    );
+    expect(text(buildHelpContainer("s!", { ...def, botOwnerOnly: true }, [], false, "prefix"))).toContain(
+        "Only my developers can use this.",
+    );
+    expect(text(buildHelpContainer("s!", { name: "ping", description: "Pong." } as CommandDefinition, [], false, "prefix"))).not.toContain(
+        "Needs",
+    );
+});
