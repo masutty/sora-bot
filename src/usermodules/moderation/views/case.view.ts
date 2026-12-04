@@ -7,6 +7,8 @@ import { caseDetailReply } from "./case.render";
 export interface CaseViewState {
     row: CaseRow;
     events: CaseEventRow[];
+    /** The case that triggered this one (an Auto-Punishment's warn), for its link. */
+    trigger?: CaseRow | null;
 }
 
 export interface CaseViewDeps {
@@ -27,8 +29,8 @@ export function caseView(deps: CaseViewDeps): ViewDefinition<CaseViewState, void
         name: "moderation.case",
         initial: async () => deps.reload(),
         access: "invoker",
-        render: ({ row, events }, kit) => {
-            const payload = caseDetailReply(row, events);
+        render: ({ row, events, trigger }, kit) => {
+            const payload = caseDetailReply(row, events, trigger ?? null);
             if (row.kind !== "warn" || row.ended_at) return payload;
             const unwarn = kit.button("unwarn", (b) => b.setLabel("Revoke").setStyle(ButtonStyle.Danger));
             return { ...payload, components: [...payload.components, kit.row(unwarn)] };

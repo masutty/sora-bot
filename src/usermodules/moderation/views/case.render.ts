@@ -52,20 +52,21 @@ function statusLine(row: CaseRow): string {
 }
 
 /** `case <id>`: who did what to whom, the reason, the details, then the event history (oldest first). */
-export function caseDetailReply(row: CaseRow, events: CaseEventRow[]): FormattedReply {
+/** `case <id>`: the IDs link to their Case Channel posts (this reply is read outside that channel). */
+export function caseDetailReply(row: CaseRow, events: CaseEventRow[], trigger: CaseRow | null = null): FormattedReply {
     const history = ["**History**"];
     for (const event of events) {
         history.push(`- ${EVENT_NAMES[event.kind]} by ${by(event.by_id)}`, `> <t:${unix(event.at)}:R>`);
         if (typeof event.data.note === "string") history.push(`> **Reason:** ${cut(event.data.note, 100)}`);
     }
 
-    const header = `**${capital(row.kind)}** \`${row.id}\`
+    const header = `**${capital(row.kind)}** ${caseRef(row)}
 -# ${statusLine(row)}
 ${actionLine(row)}`;
     const container = sectionedContainer(accent(row), [
         header,
         reasonSection(row),
-        detailBullets(row, fullStamp(row.created_at)),
+        detailBullets(row, fullStamp(row.created_at), [], trigger ? caseRef(trigger) : undefined),
         history.join("\n"),
     ]);
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS };
@@ -74,8 +75,8 @@ ${actionLine(row)}`;
 export interface Confirmation {
     /** The first line without the check mark and the case: `**Muted** <@id> for 30m`. */
     summary: string;
-    /** `null` when no case was touched. */
-    caseId: string | null;
+    /** The cases touched, linked to their Case Channel posts (none: no case was touched). */
+    cases: CaseRow[];
     reason: string;
     /** The member could not be DMed about the case. */
     dmFailed?: boolean;
@@ -84,8 +85,8 @@ export interface Confirmation {
 }
 
 /** The staff-facing confirmation of an action - the one place to change its style. */
-export function confirmation({ summary, caseId, reason, dmFailed = false, notes = [] }: Confirmation): FormattedReply {
-    const lines = [`✅ ${summary}${caseId ? ` (\`${caseId}\`)` : ""}`, `> **Reason:** ${cut(reason, 300)}`];
+export function confirmation({ summary, cases, reason, dmFailed = false, notes = [] }: Confirmation): FormattedReply {
+    const lines = [`✅ ${summary}${cases.length ? ` (${cases.map(caseRef).join(", ")})` : ""}`, `> **Reason:** ${cut(reason, 300)}`];
     if (dmFailed) lines.push("-# I couldn't DM this user, so they weren't told about this case.");
     for (const note of notes) lines.push(`-# ${cut(note, 300)}`);
     return { ...EmbedFormatter.success(lines.join("\n"), { emoji: false }), allowedMentions: NO_PINGS };

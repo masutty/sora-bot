@@ -129,14 +129,14 @@ export function reasonSection(row: CaseRow): string {
 >>> ${row.reason}`;
 }
 
-/** The detail bullets; `middle` goes between the expiry and the optional ones. */
-export function detailBullets(row: CaseRow, created: string, middle: string[] = []): string {
+/** The detail bullets; `middle` goes between the expiry and the optional ones; `trigger` replaces the plain ID of the triggering case. */
+export function detailBullets(row: CaseRow, created: string, middle: string[] = [], trigger?: string): string {
     const details = [`- **Created:** ${created}`];
     if (row.expires_at) details.push(`- **Expires:** ${fullStamp(row.expires_at)}`);
     details.push(...middle);
     if (row.weight > 1) details.push(`- **Weight:** ${row.weight}x`);
     if (row.role_id) details.push(`- **Role:** <@&${row.role_id}>`);
-    if (row.triggered_by) details.push(`- **Triggered by:** \`${row.triggered_by}\``);
+    if (row.triggered_by) details.push(`- **Triggered by:** ${trigger ?? `\`${row.triggered_by}\``}`);
     const dm = dmValue(row);
     if (dm) details.push(`- **DM:** ${dm}`);
     return details.join("\n");

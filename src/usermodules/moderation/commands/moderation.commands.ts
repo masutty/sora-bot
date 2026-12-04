@@ -21,7 +21,7 @@ import { caseService } from "../services/runtime";
 import { checkTemplate, findTemplate, templateLine } from "../services/templates";
 import { settings } from "../settings";
 import { type CaseRow, ModerationError } from "../types";
-import { type Confirmation, confirmation, plainReply } from "../views/case.render";
+import { type Confirmation, caseRef, confirmation, plainReply } from "../views/case.render";
 import { caseView } from "../views/case.view";
 import { casesView } from "../views/cases.view";
 import { modstatsText } from "../views/modstats.render";
@@ -118,11 +118,11 @@ async function done(ctx: GuildCommandContext, c: Confirmation): Promise<void> {
 
 /** The confirmation of a case just made: its own reason and DM state. */
 const made = (ctx: GuildCommandContext, summary: string, row: CaseRow, notes?: string[]) =>
-    done(ctx, { summary, caseId: row.id, reason: row.reason, dmFailed: row.dm_delivered === false, notes });
+    done(ctx, { summary, cases: [row], reason: row.reason, dmFailed: row.dm_delivered === false, notes });
 
 /** The confirmation of revoked cases: the revoked ones are shown, with the reason of the revoking. */
 const undid = (ctx: GuildCommandContext, summary: string, rows: CaseRow[], reason: string | undefined) =>
-    done(ctx, { summary, caseId: rows.map((r) => r.id).join("`, `") || null, reason: reason ?? settings.defaultReason });
+    done(ctx, { summary, cases: rows, reason: reason ?? settings.defaultReason });
 
 async function start(ctx: GuildCommandContext): Promise<void> {
     await ctx.defer({ ephemeral: ctx.mode === "slash" });
@@ -139,7 +139,7 @@ const recentView = (guildId: string, repo: ModCommandDeps["repo"], kind: "warn" 
         list: (limit, offset) => repo.listRecentCases(guildId, kind, { limit, offset }),
     });
 
-const ids = (rows: { id: string }[]) => rows.map((r) => `\`${r.id}\``).join(", ");
+const ids = (rows: CaseRow[]) => rows.map(caseRef).join(", ");
 
 export const handlers = {
     async warn(ctx: GuildCommandContext, { service, repo }: ModCommandDeps) {
@@ -148,7 +148,7 @@ export const handlers = {
         const { weight, reason } = await weightAndReason(ctx, repo);
         const out = await service.warn({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, weight });
         const notes = [
-            ...(out.auto ? [`Auto-Punishment ${AUTO_DONE[out.auto.kind] ?? out.auto.kind} them too (\`${out.auto.id}\`).`] : []),
+            ...(out.auto ? [`Auto-Punishment ${AUTO_DONE[out.auto.kind] ?? out.auto.kind} them too (${caseRef(out.auto)}).`] : []),
             ...(out.autoSkipped ? [out.autoSkipped] : []),
         ];
         await made(ctx, `**Warned** <@${user}>`, out.case, notes);
@@ -160,7 +160,7 @@ export const handlers = {
         const notes = out.undone.length > 0 ? [`Also revoked: ${ids(out.undone)}`] : [];
         await done(ctx, {
             summary: `**Unwarned** <@${out.case.user_id}>`,
-            caseId: out.case.id,
+            cases: [out.case],
             reason: out.case.end_note ?? settings.defaultReason,
             notes,
         });
@@ -270,7 +270,11 @@ export const handlers = {
                 row,
                 service,
                 canRevoke: async (id) => canModerate(await ctx.guild.members.fetch(id), "moderate", await repo.getSettings(guildId)),
-                reload: async () => ({ row: (await repo.getCase(guildId, id)) ?? row, events: await repo.listEvents(id) }),
+                reload: async () => {
+                    const now = (await repo.getCase(guildId, id)) ?? row;
+                    const trigger = now.triggered_by ? await repo.getCase(guildId, now.triggered_by) : null;
+                    return { row: now, events: await repo.listEvents(id), trigger };
+                },
             }),
             undefined,
             { ephemeral: ctx.mode === "slash" },
@@ -287,7 +291,7 @@ export const handlers = {
             by: ctx.user.id,
             admin: canManageSettings(ctx.member),
         });
-        await say(ctx, `Updated the reason of \`${row.id}\`.`);
+        await say(ctx, `Updated the reason of ${caseRef(row)}.`);
     },
 
     async stats(ctx: GuildCommandContext, { repo }: ModCommandDeps) {
