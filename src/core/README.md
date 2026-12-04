@@ -442,6 +442,24 @@ return flow<EzSetupContext>({
 await ctx.open(forwardListView(deps, "close"), { guildId });
 ```
 
+### `runRoleBatch` - roles for many members
+
+Never loop over members calling `roles.add`/`roles.remove` yourself. `runRoleBatch(client, guildId, changes, { reason, onProgress })`
+applies the changes one at a time, 1.2s apart, and queues batches of the same server behind each other, so two modules never
+stack calls. A failed change (member left, role above the bot) is recorded and the batch goes on; the result says
+`done` and `failed`. Show `batchEta(n)` ("about 2 minutes") before starting, and use `onProgress(finished, total)`
+(at most every 3s, and once at the end) to edit a progress message. `roleBatchBacklog(guildId)` is how many changes
+already wait in that server: add it to `batchEta`. If the server is gone, the rest of the batch fails at once. In memory
+only: a restart drops what was left.
+
+```ts
+await confirmMessage(`That takes ${batchEta(holders.length)}.`);
+const result = await runRoleBatch(ctx.client, guildId, holders.map((userId) => ({ userId, roleId, action: "remove" })), {
+    reason: "Vanity role removed",
+    onProgress: (finished, total) => edit(`${finished} / ${total} members`),
+});
+```
+
 ## 5. Workers
 
 A worker is a periodic background loop — the framework owns the loop itself; a module only
