@@ -205,6 +205,12 @@ describe("kick and ban", () => {
         expect(h.calls.filter((c) => c.startsWith("ban") || c === "unban")).toEqual(["ban:86400", "unban"]);
     });
 
+    test("a new case comes back with its Case Channel post, so the reply can link it", async () => {
+        const h = makeHarness({ settings: { case_channel_id: "cc" } });
+        const row = await h.service.kick(target);
+        expect(row).toMatchObject({ log_channel_id: "cc", log_message_id: "m1" });
+    });
+
     test("a failing action leaves no Case and no Case Channel post, and says why", async () => {
         const h = makeHarness({ settings: { case_channel_id: "cc" } });
         h.deps.discord.kick = async () => {
@@ -353,6 +359,13 @@ describe("warn and Auto-Punishment", () => {
         expect(res.auto?.triggered_by).toBe(res.case.id);
         expect(res.auto?.threshold_level).toBe(2);
         expect(h.cases.filter((c) => c.kind === "mute")).toHaveLength(1);
+    });
+
+    test("the warn and its Auto-Punishment both come back with their Case Channel posts", async () => {
+        const h = makeHarness({ ladder, settings: { auto_enabled: true, case_channel_id: "cc" } });
+        const res = await h.service.warn({ ...target, weight: 3 });
+        expect(res.case).toMatchObject({ log_channel_id: "cc", log_message_id: "m1" });
+        expect(res.auto).toMatchObject({ log_channel_id: "cc", log_message_id: "m2" });
     });
 
     test("a later warn at the same level does not re-fire", async () => {

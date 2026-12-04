@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { NO_PINGS } from "@/utils/format";
 import { settings } from "../settings";
 import type { CaseEventRow, CaseRow } from "../types";
-import { caseDetailReply, caseLine } from "./case.render";
+import { caseDetailReply, caseLine, confirmation } from "./case.render";
 
 const row = (over: Partial<CaseRow> = {}): CaseRow => ({
     id: "MUQTQDB",
@@ -87,4 +87,22 @@ test("the accent follows the kind, and an ended case is grey", () => {
     expect(json(caseDetailReply(row({ kind: "ban" }), [])).accent_color).toBe(settings.punishColor);
     expect(json(caseDetailReply(row({ kind: "temprole" }), [])).accent_color).toBe(settings.accentColor);
     expect(json(caseDetailReply(row({ ended_at: new Date(), end_reason: "expired" }), [])).accent_color).toBe(settings.endedColor);
+});
+
+test("the confirmation links each Case ID to its Case Channel post", () => {
+    const reply = confirmation({
+        summary: "**Unwarned** <@u1>",
+        cases: [row({ log_channel_id: "c1", log_message_id: "m1" }), row({ id: "OLDCASE" })],
+        reason: "r",
+    });
+    const text = JSON.stringify(reply);
+    expect(text).toContain("**Unwarned** <@u1> ([`MUQTQDB`](https://discord.com/channels/g1/c1/m1), `OLDCASE`)");
+});
+
+test("the detail links its own ID and the case that triggered it", () => {
+    const auto = row({ id: "AUTOBAN", kind: "ban", triggered_by: "MUQTQDB", log_channel_id: "c1", log_message_id: "m2" });
+    const trigger = row({ log_channel_id: "c1", log_message_id: "m1" });
+    const all = texts(caseDetailReply(auto, [], trigger)).join("\n");
+    expect(all).toContain("[`AUTOBAN`](https://discord.com/channels/g1/c1/m2)");
+    expect(all).toContain("- **Triggered by:** [`MUQTQDB`](https://discord.com/channels/g1/c1/m1)");
 });

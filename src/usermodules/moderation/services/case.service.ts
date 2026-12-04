@@ -185,7 +185,11 @@ export function createCaseService(deps: CaseDeps): CaseService {
         try {
             const ref = await discord.postCaseChannel(cfg.case_channel_id, caseChannelPayload(event));
             if (event.event === "created") {
-                if (ref) await repo.setLogMessage(event.case.id, ref);
+                if (ref) {
+                    await repo.setLogMessage(event.case.id, ref);
+                    // The caller's row too, so its reply can link the post.
+                    Object.assign(event.case, { log_channel_id: ref.channelId, log_message_id: ref.messageId });
+                }
                 if (ref && UNDO_LABELS[event.case.kind]) undoPosts.remember(event.case.id, ref);
             } else if (event.event !== "reason_changed") await undoPosts.release(event.case.id);
         } catch (err) {
