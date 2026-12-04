@@ -177,6 +177,11 @@ function newInstanceId(): string {
     return instanceCounter.toString(36) + Math.random().toString(36).slice(2, 4).padEnd(2, "0");
 }
 
+/** Discord's "Unknown Message": someone deleted the view's message. */
+export function isMessageGone(err: unknown): boolean {
+    return (err as { code?: unknown } | null)?.code === 10008;
+}
+
 function logError(err: unknown, meta: object): void {
     logger.error(err instanceof Error ? err : String(err), meta);
 }
@@ -438,7 +443,9 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
         try {
             if (root && shown) await transport.render(null, await expiredPayload(root, shown));
         } catch (err) {
-            logError(err, { view: root?.def.name, phase: "expire" });
+            // A deleted message has nothing left to strip.
+            if (isMessageGone(err)) logger.debug(`View ${root?.def.name} expired after its message was deleted`);
+            else logError(err, { view: root?.def.name, phase: "expire" });
         } finally {
             closeTransport();
             for (const inst of all) inst.resolve(undefined);
