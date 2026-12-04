@@ -1,14 +1,6 @@
-import {
-    type Client,
-    ComponentType,
-    type Guild,
-    type GuildMember,
-    MessageFlags,
-    PermissionFlagsBits,
-    RESTJSONErrorCodes,
-} from "discord.js";
+import { type Client, ComponentType, type Guild, type GuildMember, MessageFlags, RESTJSONErrorCodes } from "discord.js";
 import { cut } from "@/utils/format";
-import { hierarchyRefusal, roleProblem } from "@/utils/member-hierarchy";
+import { giveRoleProblem, hierarchyRefusal } from "@/utils/member-hierarchy";
 import { type CaseDiscord, GUILD_NOT_CACHED } from "./case.service";
 
 /** Discord keeps at most 512 characters of an audit log reason. */
@@ -90,12 +82,8 @@ export function createDiscordDeps(client: Client): CaseDiscord {
             const actor = await memberOf(guild, moderatorId);
             if (!me || !actor) return "I'm not in that server.";
             const role = guild.roles.cache.get(roleId) ?? (await guild.roles.fetch(roleId).catch(() => null));
-            const problem = roleProblem(role, guildId, me.roles.highest.position, me.permissions.has(PermissionFlagsBits.ManageRoles));
-            if (problem || !role) return problem;
-            if (actor.id !== guild.ownerId && role.position >= actor.roles.highest.position)
-                return "Your highest role is not above that role.";
-            // A role can't hand out a permission its giver doesn't have (Administrator has them all).
-            if (actor.id !== guild.ownerId && !actor.permissions.has(role.permissions)) return "That role has permissions you don't have.";
+            const problem = giveRoleProblem({ id: guildId, ownerId: guild.ownerId }, me, actor, role);
+            if (problem) return problem;
             if ((await memberOf(guild, userId))?.roles.cache.has(roleId)) return "That member already has the role.";
             return null;
         },
