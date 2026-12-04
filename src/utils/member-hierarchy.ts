@@ -1,4 +1,4 @@
-import { PermissionFlagsBits } from "discord.js";
+import { type GuildMember, PermissionFlagsBits, type Role } from "discord.js";
 import { listAnd, permissionName } from "./permission-names";
 
 /** The part of a guild member the hierarchy check reads. */
@@ -47,6 +47,24 @@ export function roleProblem(
     if (role.managed || role.id === guildId || role.position >= botTopPosition)
         return `⚠️ The bot can't give <@&${role.id}> - move the bot's role above it.`;
     if (!botCanManageRoles) return `⚠️ The bot needs Manage Roles to give <@&${role.id}>.`;
+    return null;
+}
+
+/**
+ * Why `actor` can't have the bot give `role` to someone, or null: the bot's own limits first, then
+ * the actor's (rank above the role, and every permission the role carries). The owner skips the actor checks.
+ */
+export function giveRoleProblem(
+    guild: { id: string; ownerId: string },
+    me: Pick<GuildMember, "roles" | "permissions">,
+    actor: Pick<GuildMember, "id" | "roles" | "permissions">,
+    role: Role | null,
+): string | null {
+    const problem = roleProblem(role, guild.id, me.roles.highest.position, me.permissions.has(PermissionFlagsBits.ManageRoles));
+    if (problem || !role || actor.id === guild.ownerId) return problem;
+    if (role.position >= actor.roles.highest.position) return "Your highest role is not above that role.";
+    // A role can't hand out a permission its giver doesn't have (Administrator has them all).
+    if (!actor.permissions.has(role.permissions)) return "That role has permissions you don't have.";
     return null;
 }
 
