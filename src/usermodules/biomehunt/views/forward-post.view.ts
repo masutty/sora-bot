@@ -56,6 +56,8 @@ export interface ForwardContainerParams {
     badges?: ForwardBadges;
     /** The biome's optional in-game style line (`getBiomeMeta(biome)?.flavorText`), shown small on its own line right under the title. */
     flavorText?: string | null;
+    /** The guild's QUICK_JOIN_BUTTON flag: adds the Quick Join button when `serverLink` converts (see `quickJoinUrl`). */
+    quickJoin?: boolean;
 }
 
 /**
@@ -86,47 +88,72 @@ export interface ForwardBadges {
     network?: boolean;
     /** A Network Mirror of this server's own find - sent without a ping, since the local post already pinged. */
     home?: boolean;
+    /** The card has the Quick Join button - explained by "?", never shown as a chip. */
+    quickJoin?: boolean;
 }
+
+/** The redirect page (repo masutty/rr) that opens a `roblox://` deeplink. Discord link buttons only take http(s) URLs. */
+export const QUICK_JOIN_BASE = "https://masutty.github.io/rr/";
 
 export const FORWARD_INFO_PREFIX = "biomehunt:forward-info";
 
 /** The flags in customId order - delayed and simulated always written, the later ones only up to the last set one. */
-const FLAG_ORDER = ["delayed", "simulated", "network", "home"] as const;
+const FLAG_ORDER = ["delayed", "simulated", "network", "home", "quickJoin"] as const;
+
+/** How many flags an id with a vote id carries: the four it always had, or five once Quick Join is set. */
+const FLAGS_BEFORE_QUICK_JOIN = 4;
 
 const VOTE_ID_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
 
+const isFlagPart = (part: string) => part === "0" || part === "1";
+
 /**
- * `biomehunt:forward-info:<delayed>:<simulated>[:<network>[:<home>]]` (each 0|1), plus - when the
- * card has a vote - all four flags and the vote id as a fifth part. The reply needs nothing else,
- * no DB lookup. Ids without a vote id keep their exact old shape, so buttons on posted messages still work.
+ * `biomehunt:forward-info:<delayed>:<simulated>[:<network>[:<home>[:<quickJoin>]]]` (each 0|1),
+ * plus - when the card has a vote - the first four flags (five with Quick Join) and the vote id
+ * last. The reply needs nothing else, no DB lookup. Cards without Quick Join keep the exact old
+ * shape, so buttons on posted messages still work.
  */
 export function forwardInfoCustomId(badges: ForwardBadges, voteId?: string | null): string {
     const flags = FLAG_ORDER.map((key) => (badges[key] ? "1" : "0"));
-    if (voteId) return `${FORWARD_INFO_PREFIX}:${[...flags, voteId].join(":")}`;
+    if (voteId)
+        return `${FORWARD_INFO_PREFIX}:${[...flags.slice(0, badges.quickJoin ? FLAG_ORDER.length : FLAGS_BEFORE_QUICK_JOIN), voteId].join(":")}`;
     while (flags.length > 2 && flags[flags.length - 1] === "0") flags.pop();
     return `${FORWARD_INFO_PREFIX}:${flags.join(":")}`;
 }
 
-/** Inverse of `forwardInfoCustomId` (the parts after the prefix) - `null` if malformed. */
+/** Inverse of `forwardInfoCustomId` (the parts after the prefix) - `null` if malformed. A vote id is never "0" or "1". */
 export function parseForwardInfoParts(parts: string[]): { badges: ForwardBadges; voteId: string | null } | null {
-    const hasId = parts.length === FLAG_ORDER.length + 1;
-    const flagParts = hasId ? parts.slice(0, FLAG_ORDER.length) : parts;
-    if (flagParts.length < 2 || flagParts.length > FLAG_ORDER.length || flagParts.some((p) => p !== "0" && p !== "1")) return null;
-    const voteId = hasId ? parts[FLAG_ORDER.length] : null;
+    const last = parts[parts.length - 1];
+    const hasId = last !== undefined && !isFlagPart(last);
+    const flagParts = hasId ? parts.slice(0, -1) : parts;
+    if (hasId && flagParts.length !== FLAGS_BEFORE_QUICK_JOIN && flagParts.length !== FLAG_ORDER.length) return null;
+    if (flagParts.length < 2 || flagParts.length > FLAG_ORDER.length || !flagParts.every(isFlagPart)) return null;
+    const voteId = hasId ? last : null;
     if (voteId !== null && !VOTE_ID_PATTERN.test(voteId)) return null;
 
     const badges: ForwardBadges = { delayed: flagParts[0] === "1", simulated: flagParts[1] === "1" };
     if (flagParts[2] === "1") badges.network = true;
     if (flagParts[3] === "1") badges.home = true;
+    if (flagParts[4] === "1") badges.quickJoin = true;
     return { badges, voteId };
 }
 
-/** Each forward type the "?" explains - deliberately vague: never how long the delay is, or that other channels were pinged first. */
-const FORWARD_TYPE_INFO: Array<{ key: keyof ForwardBadges; emoji: string; name: string; description: string }> = [
+/**
+ * Each forward type the "?" explains - deliberately vague: never how long the delay is, or that
+ * other channels were pinged first. `chip: false` is explained but never shown in the badge line.
+ */
+const FORWARD_TYPE_INFO: Array<{ key: keyof ForwardBadges; emoji: string; name: string; description: string; chip?: false }> = [
     { key: "delayed", emoji: "⏳", name: "Delayed", description: "This forward was sent with a delay." },
     { key: "simulated", emoji: "🧪", name: "Simulated", description: "Not real, a bot developer is probably testing something!" },
     { key: "network", emoji: "🌐", name: "Network", description: "Shared through the Network." },
     { key: "home", emoji: "🏠", name: "Home", description: "Found in this server - no ping here, you already got the local post." },
+    {
+        key: "quickJoin",
+        emoji: "⚡",
+        name: "Quick Join",
+        description: `Goes through [a small redirect page](${QUICK_JOIN_BASE}) that opens the server straight in the Roblox app, skipping the Roblox website.`,
+        chip: false,
+    },
 ];
 
 /** The "?" button's ephemeral reply - a title, a divider, the vote id (if any), then each type as "- `emoji name`" with its explanation quoted under it. */
@@ -143,17 +170,16 @@ export function buildForwardInfoContainer(badges: ForwardBadges, voteId?: string
 }
 
 function hasBadges(badges: ForwardBadges | undefined): badges is ForwardBadges {
-    return Boolean(badges?.delayed || badges?.simulated || badges?.network || badges?.home);
+    return Boolean(badges && FORWARD_TYPE_INFO.some((t) => badges[t.key]));
 }
 
 /** The badges as one quote line of chips - "> `⏳ Delayed` `🌐 Network`" - or `null` when there are none. */
 export function forwardBadgeLine(badges: ForwardBadges | undefined): string | null {
-    if (!hasBadges(badges)) return null;
-    const chips = FORWARD_TYPE_INFO.filter((t) => badges[t.key]).map((t) => `\`${t.emoji} ${t.name}\``);
-    return `> ${chips.join(" ")}`;
+    const chips = FORWARD_TYPE_INFO.filter((t) => t.chip !== false && badges?.[t.key]).map((t) => `\`${t.emoji} ${t.name}\``);
+    return chips.length > 0 ? `> ${chips.join(" ")}` : null;
 }
 
-/** The "?" button (routed by `forward-info.component.ts`), or `null` when the card has neither a badge nor a vote id to explain. */
+/** The "?" button (routed by `forward-info.component.ts`), or `null` when the card has nothing to explain: no badge, no Quick Join, no vote id. */
 export function forwardInfoButton(badges: ForwardBadges | undefined, voteId?: string | null): ButtonBuilder | null {
     if (!hasBadges(badges) && !voteId) return null;
     return new ButtonBuilder()
@@ -216,6 +242,55 @@ export function privateServerButton(url: string): ButtonBuilder {
     return new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Join Private Server").setEmoji("📬");
 }
 
+const ROBLOX_HOSTS = new Set(["roblox.com", "www.roblox.com", "web.roblox.com"]);
+const LINK_CODE = /^[\w-]+$/;
+const PLACE_ID = /^\d+$/;
+
+/** A query parameter, whatever its case - Roblox writes privateServerLinkCode in several casings. */
+function paramOf(url: URL, name: string): string | null {
+    const wanted = name.toLowerCase();
+    for (const [key, value] of url.searchParams) if (key.toLowerCase() === wanted) return value;
+    return null;
+}
+
+/**
+ * The Quick Join URL for a server link, or `null` when it isn't a link the rr page can open. The
+ * page builds the deeplink from these parameters and checks them the same way:
+ * - `roblox.com/share?code=X` -> `?type=share&code=X`
+ * - `roblox.com/games/ID/...?privateServerLinkCode=X` -> `?type=experience&place=ID&code=X`
+ * - `roblox.com/games/ID/...` -> `?type=experience&place=ID` (a public server)
+ */
+export function quickJoinUrl(serverLink: string | null | undefined): string | null {
+    if (!serverLink) return null;
+    let url: URL;
+    try {
+        url = new URL(serverLink);
+    } catch {
+        return null;
+    }
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (!ROBLOX_HOSTS.has(url.hostname.toLowerCase())) return null;
+
+    const path = url.pathname.replace(/\/+$/, "").toLowerCase();
+    const query = new URLSearchParams();
+    if (path === "/share") {
+        const code = paramOf(url, "code");
+        const type = paramOf(url, "type");
+        if (!code || !LINK_CODE.test(code) || (type && type.toLowerCase() !== "server")) return null;
+        query.set("type", "share");
+        query.set("code", code);
+    } else {
+        const game = path.match(/^(?:\/[a-z]{2}(?:-[a-z]{2})?)?\/games\/(\d+)(?:\/|$)/);
+        if (!game || !PLACE_ID.test(game[1])) return null;
+        const code = paramOf(url, "privateServerLinkCode");
+        if (code !== null && !LINK_CODE.test(code)) return null;
+        query.set("type", "experience");
+        query.set("place", game[1]);
+        if (code) query.set("code", code);
+    }
+    return `${QUICK_JOIN_BASE}?${query}`;
+}
+
 function epochOf(date: Date): number {
     return Math.floor(date.getTime() / 1000);
 }
@@ -265,14 +340,36 @@ function detailLines(params: ForwardContainerParams): string[] {
     return lines;
 }
 
-function buildLinkRow(params: ForwardContainerParams): ActionRowBuilder<ButtonBuilder> {
-    const buttons: ButtonBuilder[] = [];
-    if (params.serverLink) buttons.push(privateServerButton(params.serverLink));
-    buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(params.jumpLink).setLabel("Jump to Message"));
-    if (params.vote) buttons.push(...localVoteButtons(params.vote));
-    const info = forwardInfoButton(params.badges, params.vote?.hideId ? null : params.vote?.voteId);
-    if (info) buttons.push(info);
-    return new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+/** The emoji-only Quick Join button for a converted server link (see `quickJoinUrl`). */
+export function quickJoinButton(url: string): ButtonBuilder {
+    return new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setEmoji("⚡");
+}
+
+/**
+ * A card's button rows: `links` then `actions` (the votes and "?") in one row, or - with Quick
+ * Join - the links on top and Quick Join leading the actions below, since a full row already holds 5.
+ * Shared by the forward and the Network Mirror.
+ */
+export function cardButtonRows(
+    links: ButtonBuilder[],
+    actions: ButtonBuilder[],
+    quickJoin: string | null,
+): ActionRowBuilder<ButtonBuilder>[] {
+    const row = (buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
+    if (!quickJoin) return [row([...links, ...actions])];
+    return [row(links), row([quickJoinButton(quickJoin), ...actions])];
+}
+
+function buildButtonRows(params: ForwardContainerParams): ActionRowBuilder<ButtonBuilder>[] {
+    const links: ButtonBuilder[] = [];
+    if (params.serverLink) links.push(privateServerButton(params.serverLink));
+    links.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(params.jumpLink).setLabel("Jump to Message"));
+
+    const quickJoin = params.quickJoin ? quickJoinUrl(params.serverLink) : null;
+    const actions: ButtonBuilder[] = params.vote ? localVoteButtons(params.vote) : [];
+    const info = forwardInfoButton({ ...params.badges, quickJoin: Boolean(quickJoin) }, params.vote?.hideId ? null : params.vote?.voteId);
+    if (info) actions.push(info);
+    return cardButtonRows(links, actions, quickJoin);
 }
 
 /**
@@ -306,7 +403,7 @@ export function buildForwardContainer(params: ForwardContainerParams): Container
     }
 
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addActionRowComponents(buildLinkRow(params));
+    container.addActionRowComponents(...buildButtonRows(params));
 
     return container;
 }

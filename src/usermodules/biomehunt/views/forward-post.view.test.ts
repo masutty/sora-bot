@@ -11,6 +11,8 @@ import {
     forwardInfoCustomId,
     forwardMentions,
     parseForwardInfoParts,
+    QUICK_JOIN_BASE,
+    quickJoinUrl,
 } from "./forward-post.view";
 
 type Json = {
@@ -294,4 +296,96 @@ test("every flavor text in DEFAULT_BIOMES is a non-empty single line", () => {
     }
     expect(DEFAULT_BIOMES.GLITCHED.flavorText).toBe("Unexpected error occurred. [Code 404]");
     expect(DEFAULT_BIOMES.EGGLAND.flavorText).toBeUndefined();
+});
+
+test("quickJoinUrl converts share, private server and game links", () => {
+    expect(quickJoinUrl("https://www.roblox.com/share?code=fc55e7f199626045aa817146870ad4a0&type=Server")).toBe(
+        `${QUICK_JOIN_BASE}?type=share&code=fc55e7f199626045aa817146870ad4a0`,
+    );
+    expect(quickJoinUrl("https://roblox.com/share?code=abc")).toBe(`${QUICK_JOIN_BASE}?type=share&code=abc`);
+    expect(quickJoinUrl("https://www.roblox.com/games/15532962292/Sols-RNG?privateServerLinkCode=123456")).toBe(
+        `${QUICK_JOIN_BASE}?type=experience&place=15532962292&code=123456`,
+    );
+    expect(quickJoinUrl("https://www.roblox.com/games/15532962292/Sols-RNG?privateserverlinkcode=99")).toBe(
+        `${QUICK_JOIN_BASE}?type=experience&place=15532962292&code=99`,
+    );
+    expect(quickJoinUrl("https://www.roblox.com/games/15532962292")).toBe(`${QUICK_JOIN_BASE}?type=experience&place=15532962292`);
+});
+
+test("quickJoinUrl rejects links the rr page can't open", () => {
+    for (const link of [
+        null,
+        "",
+        "not a link",
+        "javascript:alert(1)",
+        "https://evil.com/share?code=abc",
+        "https://roblox.com.evil.com/share?code=abc",
+        "https://www.roblox.com/share",
+        "https://www.roblox.com/share?code=<script>",
+        "https://www.roblox.com/share?code=abc&type=ExperienceDetails",
+        "https://www.roblox.com/games/abc",
+        "https://www.roblox.com/games/123?privateServerLinkCode=a%26type%3Dx",
+        "https://www.roblox.com/users/1/profile",
+    ]) {
+        expect(quickJoinUrl(link)).toBeNull();
+    }
+});
+
+const QUICK_JOIN_PARAMS = {
+    biome: "GLITCHED",
+    roleId: null,
+    serverLink: "https://www.roblox.com/share?code=abc&type=Server",
+    jumpLink: "https://discord.com/channels/1/2/3",
+};
+
+const buttonRows = (params: Parameters<typeof buildForwardContainer>[0]) =>
+    flatten(buildForwardContainer(params).toJSON() as Json)
+        .filter((c) => c.type === 1)
+        .map((row) => (row.components ?? []).map((b) => b.label ?? b.emoji?.name ?? ""));
+
+test("Quick Join is off by default and only shows with the flag", () => {
+    expect(buttonRows(QUICK_JOIN_PARAMS).flat()).not.toContain("⚡");
+    expect(buttonRows({ ...QUICK_JOIN_PARAMS, quickJoin: true })).toEqual([
+        ["Join Private Server", "Jump to Message"],
+        ["⚡", "?"],
+    ]);
+});
+
+test("Quick Join leads the votes and ? on a second row, under the links", () => {
+    const rows = buttonRows({
+        ...QUICK_JOIN_PARAMS,
+        quickJoin: true,
+        vote: { voteId: "vote0001", status: VoteStatus.OPEN, tally: { real: 1, fake: 0 } },
+    });
+    expect(rows).toEqual([
+        ["Join Private Server", "Jump to Message"],
+        ["⚡", "1", "0", "?"],
+    ]);
+});
+
+test("Quick Join is left out when the server link can't be converted", () => {
+    expect(buttonRows({ ...QUICK_JOIN_PARAMS, serverLink: "https://evil.com/x", quickJoin: true })).toEqual([
+        ["Join Private Server", "Jump to Message"],
+    ]);
+    expect(buttonRows({ ...QUICK_JOIN_PARAMS, serverLink: null, quickJoin: true })).toEqual([["Jump to Message"]]);
+});
+
+test("the ? explains Quick Join without a chip, and its id round-trips with and without a vote id", () => {
+    expect(forwardBadgeLine({ quickJoin: true })).toBeNull();
+    expect(forwardBadgeLine({ delayed: true, quickJoin: true })).toBe("> `⏳ Delayed`");
+    expect(JSON.stringify(buildForwardInfoContainer({ quickJoin: true }).toJSON())).toContain("⚡ Quick Join");
+
+    expect(forwardInfoCustomId({ quickJoin: true })).toBe(`${FORWARD_INFO_PREFIX}:0:0:0:0:1`);
+    expect(parseForwardInfoParts(["0", "0", "0", "0", "1"])).toEqual({
+        badges: { delayed: false, simulated: false, quickJoin: true },
+        voteId: null,
+    });
+    expect(forwardInfoCustomId({ network: true, quickJoin: true }, "k3m9x2ab")).toBe(`${FORWARD_INFO_PREFIX}:0:0:1:0:1:k3m9x2ab`);
+    expect(parseForwardInfoParts(["0", "0", "1", "0", "1", "k3m9x2ab"])).toEqual({
+        badges: { delayed: false, simulated: false, network: true, quickJoin: true },
+        voteId: "k3m9x2ab",
+    });
+    // Without Quick Join the id keeps its old shape: four flags before the vote id.
+    expect(forwardInfoCustomId({ network: true }, "k3m9x2ab")).toBe(`${FORWARD_INFO_PREFIX}:0:0:1:0:k3m9x2ab`);
+    expect(parseForwardInfoParts(["0", "0", "k3m9x2ab"])).toBeNull();
 });

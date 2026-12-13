@@ -109,6 +109,7 @@ function createFakeDeps(initial: NetworkPostRow = post(), opts: { bannedUsers?: 
         history: [] as InsertVoteHistoryParams[],
     };
     const deps: NetworkVoteDeps = {
+        quickJoin: async () => false,
         getNetworkPost: async (id) => (id === current.id ? current : null),
         getNetworkGuild: async (id) => guilds.get(id) ?? null,
         isNetworkBanned: async (kind, id) => kind === "user" && (opts.bannedUsers ?? []).includes(id),

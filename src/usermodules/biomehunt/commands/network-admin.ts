@@ -11,6 +11,7 @@ import { type CommandContext, confirm, paginate, requireSnowflake } from "@/defi
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
 import { getDelayedForwardConfigs } from "../repository/delayed-forwards.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { getForwardConfigs } from "../repository/forwards.repository";
 import { getActiveNetworkGuilds, getNetworkGuild, isNetworkBanned } from "../repository/network.repository";
 import { getNetworkStats, getRecentNetworkAlerts } from "../repository/network-posts.repository";
@@ -319,7 +320,15 @@ export async function runSimulateNetworkMirror(ctx: CommandContext, guild: Guild
         server_link: SIMULATED_SERVER_LINK,
     };
     await channel.send({
-        components: [buildMirrorContainer({ post, roleId: null, simulated: true, flavorText: getBiomeMeta(biome)?.flavorText })],
+        components: [
+            buildMirrorContainer({
+                post,
+                roleId: null,
+                simulated: true,
+                flavorText: getBiomeMeta(biome)?.flavorText,
+                quickJoin: await isFlagEnabled(guild.id, "QUICK_JOIN_BUTTON"),
+            }),
+        ],
         flags: MessageFlags.IsComponentsV2,
         allowedMentions: NO_PINGS,
     });

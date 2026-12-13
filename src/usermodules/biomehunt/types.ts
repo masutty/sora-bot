@@ -22,7 +22,8 @@ export type FlagName =
     | "EXPERIMENT_BIOME_ECONOMY"
     | "REPORT_FAKE_FINDS"
     | "RARE_COUNT_IN_CHANNEL_NAME"
-    | "WARN_MACRO_PROBLEMS";
+    | "WARN_MACRO_PROBLEMS"
+    | "QUICK_JOIN_BUTTON";
 
 /**
  * Thrown for expected, user-facing failures (bad input, missing config, etc).

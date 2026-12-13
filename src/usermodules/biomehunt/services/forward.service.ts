@@ -6,6 +6,7 @@ import { formatBiomeName, getBiomeFlavorText, getBiomeMeta, resolveBiomeSelector
 import { isMerchantTarget, merchantKeyOf } from "../constants/merchants.constants";
 import { eventExists, getBiomeCountForUser, getGuildBiomeFindStats } from "../repository/activity.repository";
 import { getDelayedForwardConfig, removeDelayedForwardConfig, setDelayedForwardConfig } from "../repository/delayed-forwards.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { getForwardConfig } from "../repository/forwards.repository";
 import { getGuildMerchantFindStats, getMerchantCountForUser, merchantEventExists } from "../repository/merchant-events.repository";
 import { getUserById } from "../repository/users.repository";
@@ -47,7 +48,11 @@ export interface ForwardServiceDeps {
     scheduleDelayedForward: typeof scheduleDelayedForward;
     /** Posts a problem to the server's log channel. */
     log: typeof logToGuild;
+    /** The guild's QUICK_JOIN_BUTTON flag. */
+    quickJoin: (guildId: string) => Promise<boolean>;
 }
+
+const quickJoinFlag = (guildId: string) => isFlagEnabled(guildId, "QUICK_JOIN_BUTTON");
 
 /** `guildLog` for the plain discord.js client the forward pipeline carries (it is the bot's client at runtime). */
 const logToGuild = (client: Client, guildId: string, entry: GuildLogEntry) => guildLog(client as BotClient, guildId, entry);
@@ -80,6 +85,7 @@ export function defaultForwardServiceDeps(): ForwardServiceDeps {
         voteWindowMs: () => getVoteWindowMs("local"),
         scheduleDelayedForward,
         log: logToGuild,
+        quickJoin: quickJoinFlag,
     };
 }
 
@@ -213,6 +219,7 @@ async function sendLiveForward(
         vote: liveVote(voteId, casualId, dryRun),
         badges: dryRun ? { simulated: true } : undefined,
         flavorText: getBiomeFlavorText(biome),
+        quickJoin: await deps.quickJoin(guildId),
     });
 
     let sent: Message | undefined;
@@ -284,6 +291,8 @@ export interface DelayedForwardDeps {
     refreshDelayedMessage: typeof refreshDelayedMessage;
     schedule(fn: () => Promise<void>, ms: number): void;
     log: typeof logToGuild;
+    /** The guild's QUICK_JOIN_BUTTON flag. */
+    quickJoin: (guildId: string) => Promise<boolean>;
 }
 
 export function defaultDelayedForwardDeps(): DelayedForwardDeps {
@@ -296,6 +305,7 @@ export function defaultDelayedForwardDeps(): DelayedForwardDeps {
             setTimeout(() => void fn(), ms);
         },
         log: logToGuild,
+        quickJoin: quickJoinFlag,
     };
 }
 
@@ -358,6 +368,7 @@ export async function sendDelayedForward(job: DelayedForwardJob, deps: DelayedFo
             outcome: vote ? decisiveOutcome(vote.status, vote.decided_by) : null,
             badges: { delayed: true, simulated: job.dryRun },
             flavorText: getBiomeFlavorText(job.biome),
+            quickJoin: await deps.quickJoin(job.guildId),
         });
         const sent = await channel.send({
             components: [container],
