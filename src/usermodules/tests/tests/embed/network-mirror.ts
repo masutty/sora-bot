@@ -1,4 +1,4 @@
-import { MessageFlags } from "discord.js";
+import { ButtonStyle, MessageFlags } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { defineView, type ViewPayload } from "@/define";
 import { formatBiomeName, getBiomeMeta } from "@/usermodules/biomehunt/constants/biomes.constants";
@@ -60,6 +60,8 @@ const SCENARIOS: Record<string, Scenario> = {
 interface PreviewState {
     biome: string;
     scenario: string;
+    /** The QUICK_JOIN_BUTTON flag of the server the Mirror lands in. */
+    quickJoin: boolean;
 }
 
 function buildPreview(state: PreviewState, originName: string): ViewPayload["components"] {
@@ -80,6 +82,7 @@ function buildPreview(state: PreviewState, originName: string): ViewPayload["com
             simulated: scenario.simulated,
             home: scenario.home,
             flavorText: getBiomeMeta(state.biome)?.flavorText,
+            quickJoin: state.quickJoin,
         }),
     ];
 }
@@ -90,7 +93,7 @@ export default {
         const originName = client.guilds.cache.first()?.name ?? "Sol Hunters";
         return defineView<PreviewState, void, void>({
             name: "tests.network-mirror",
-            initial: () => ({ biome: "GLITCHED", scenario: "open" }),
+            initial: () => ({ biome: "GLITCHED", scenario: "open", quickJoin: true }),
             render: (state, kit): ViewPayload => {
                 const biomeSelect = kit.stringSelect("biome", (s) =>
                     s
@@ -109,9 +112,19 @@ export default {
                         })),
                     ),
                 );
+                const quickJoinToggle = kit.button("quickJoin", (b) =>
+                    b
+                        .setLabel(state.quickJoin ? "Quick Join: on" : "Quick Join: off")
+                        .setStyle(state.quickJoin ? ButtonStyle.Success : ButtonStyle.Secondary),
+                );
                 return {
                     flags: MessageFlags.IsComponentsV2,
-                    components: [...(buildPreview(state, originName) ?? []), kit.row(biomeSelect), kit.row(scenarioSelect)],
+                    components: [
+                        ...(buildPreview(state, originName) ?? []),
+                        kit.row(biomeSelect),
+                        kit.row(scenarioSelect),
+                        kit.row(quickJoinToggle),
+                    ],
                     allowedMentions: NO_PINGS,
                 };
             },
@@ -121,6 +134,9 @@ export default {
                 },
                 scenario: (c) => {
                     c.state.scenario = c.values[0];
+                },
+                quickJoin: (c) => {
+                    c.state.quickJoin = !c.state.quickJoin;
                 },
             },
         });

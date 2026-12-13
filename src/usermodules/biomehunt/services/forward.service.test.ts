@@ -43,6 +43,7 @@ function createFakeDeps(
             scheduled.push(job);
         },
         log: async () => {},
+        quickJoin: async () => false,
     };
     return { deps, openVoteCalls, casualCalls, scheduled };
 }
@@ -264,6 +265,7 @@ function fakeDeps(opts: { eventExists?: boolean; voteStatus?: VoteStatus | null;
             scheduledMs.push(ms);
         },
         log: async () => {},
+        quickJoin: async () => false,
     };
     return { deps, scheduledMs, linked, refreshed };
 }

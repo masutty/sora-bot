@@ -82,6 +82,7 @@ function createFakeDeps(opts: FakeOptions = {}) {
         mirrors: [] as NetworkMirrorRow[],
     };
     const deps: NetworkPublishDeps = {
+        quickJoin: async () => false,
         getNetworkGuild: async (id) => guilds.get(id) ?? null,
         isNetworkBanned: async (kind, id) => bans.has(`${kind}:${id}`),
         isNetworkExcluded: async (_g, userId) => (opts.excluded ?? []).includes(userId),

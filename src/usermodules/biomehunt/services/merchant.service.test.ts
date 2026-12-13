@@ -87,6 +87,7 @@ test("a merchant forward gets a casual vote, and a click redraws it as that merc
         voteWindowMs: async () => 1,
         scheduleDelayedForward: () => {},
         log: async () => {},
+        quickJoin: async () => false,
     };
     const channel = {
         isDMBased: () => false,
@@ -134,6 +135,7 @@ test("a delayed merchant forward asks the merchant finds whether it still exists
         refreshDelayedMessage: async () => {},
         schedule: () => {},
         log: async () => {},
+        quickJoin: async () => false,
     };
     await sendDelayedForward({ eventId: 5, voteId: null, biome: "merchant:RIN", guildId: "g" } as never, deps);
     expect(asked).toEqual([[5, "merchant:RIN"]]);

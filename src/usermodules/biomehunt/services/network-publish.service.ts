@@ -7,6 +7,7 @@ import { Logger } from "@/utils/logging";
 import { newTraceRef } from "@/utils/trace";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
 import { getDelayedForwardConfig } from "../repository/delayed-forwards.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import {
     getMemberNetworkGuilds,
     getNetworkGuild,
@@ -110,6 +111,8 @@ export interface NetworkPublishDeps {
     /** The Network vote's current duration (`getVoteWindowMs("network")`). */
     voteWindowMs: () => Promise<number>;
     now: () => Date;
+    /** A Member Server's QUICK_JOIN_BUTTON flag. */
+    quickJoin: (guildId: string) => Promise<boolean>;
 }
 
 export function defaultNetworkPublishDeps(client: Client): NetworkPublishDeps {
@@ -137,6 +140,7 @@ export function defaultNetworkPublishDeps(client: Client): NetworkPublishDeps {
         shuffle: shuffleInPlace,
         voteWindowMs: () => getVoteWindowMs("network"),
         now: () => new Date(),
+        quickJoin: (guildId) => isFlagEnabled(guildId, "QUICK_JOIN_BUTTON"),
     };
 }
 
@@ -380,13 +384,14 @@ async function sendOneMirror(
     const home = guild.guild_id === post.origin_guild_id;
     const roleId = post.simulated || home ? null : (pingRoles.get(guild.guild_id) ?? null);
     const flavorText = getBiomeMeta(post.biome)?.flavorText;
+    const quickJoin = await deps.quickJoin(guild.guild_id);
     const sent = await deps.sendMirror(
         guild.network_channel_id as string,
         {
             components: [
                 post.simulated
-                    ? buildMirrorContainer({ post, roleId: null, simulated: true, home, flavorText })
-                    : buildMirrorContainer({ post, roleId, vote: { status: "open" }, home, flavorText }),
+                    ? buildMirrorContainer({ post, roleId: null, simulated: true, home, flavorText, quickJoin })
+                    : buildMirrorContainer({ post, roleId, vote: { status: "open" }, home, flavorText, quickJoin }),
             ],
             flags: MessageFlags.IsComponentsV2,
             allowedMentions: { parse: [], roles: roleId ? [roleId] : [] },

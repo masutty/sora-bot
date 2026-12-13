@@ -54,6 +54,11 @@ export const FLAG_DEFINITIONS: Record<FlagName, FlagDefinition> = {
             "Tells a member in their macro channel when their macro is incompatible or failing: it keeps posting, but no biome or merchant can be read.",
         default: false,
     },
+    QUICK_JOIN_BUTTON: {
+        description:
+            "Adds a Quick Join button to forwards, which opens the server straight in the Roblox app instead of the Roblox website.",
+        default: false,
+    },
 };
 
 export const ALL_FLAGS: FlagName[] = Object.keys(FLAG_DEFINITIONS) as FlagName[];

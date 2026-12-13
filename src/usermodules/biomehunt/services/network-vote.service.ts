@@ -3,6 +3,7 @@ import { MessageFlags } from "discord.js";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { getNetworkGuild, isNetworkBanned } from "../repository/network.repository";
 import {
     closeNetworkVoteRow,
@@ -63,6 +64,8 @@ export interface NetworkVoteDeps {
     insertNetworkAlert: typeof insertNetworkAlert;
     deleteNetworkAlertsForPost: typeof deleteNetworkAlertsForPost;
     now: () => Date;
+    /** A Member Server's QUICK_JOIN_BUTTON flag. */
+    quickJoin: (guildId: string) => Promise<boolean>;
 }
 
 export function defaultNetworkVoteDeps(client: Client): NetworkVoteDeps {
@@ -82,6 +85,7 @@ export function defaultNetworkVoteDeps(client: Client): NetworkVoteDeps {
         insertNetworkAlert,
         deleteNetworkAlertsForPost,
         now: () => new Date(),
+        quickJoin: (guildId) => isFlagEnabled(guildId, "QUICK_JOIN_BUTTON"),
     };
 }
 
@@ -200,7 +204,7 @@ export async function closeNetworkVote(
  * Each Mirror rebuilt with the ping role it was sent with, so the mention stays visible - an edit
  * never pings again.
  */
-function mirrorPayload(post: NetworkPostRow, mirror: NetworkMirrorRow, vote: MirrorVoteInfo): MessageEditOptions {
+function mirrorPayload(post: NetworkPostRow, mirror: NetworkMirrorRow, vote: MirrorVoteInfo, quickJoin: boolean): MessageEditOptions {
     return {
         components: [
             buildMirrorContainer({
@@ -209,6 +213,7 @@ function mirrorPayload(post: NetworkPostRow, mirror: NetworkMirrorRow, vote: Mir
                 home: mirror.guild_id === post.origin_guild_id,
                 vote,
                 flavorText: getBiomeMeta(post.biome)?.flavorText,
+                quickJoin,
             }),
         ],
         flags: MessageFlags.IsComponentsV2,
@@ -245,7 +250,7 @@ export async function refreshOpenMirrors(postId: string, deps: NetworkVoteDeps):
     if (!post || post.vote_status !== "open") return;
     const { scoreboard } = resolveNetworkVote(await deps.getNetworkBallots(postId));
     for (const mirror of await deps.getNetworkMirrors(postId)) {
-        await deps.editMirror(mirror, mirrorPayload(post, mirror, { status: "open", scoreboard }));
+        await deps.editMirror(mirror, mirrorPayload(post, mirror, { status: "open", scoreboard }, await deps.quickJoin(mirror.guild_id)));
     }
 }
 
@@ -255,7 +260,8 @@ async function publishResult(closed: NetworkPostRow, status: NetworkVoteResult, 
     // Read after the close committed - a ballot racing it is either counted here or was rejected.
     const final = resolveNetworkVote(await deps.getNetworkBallots(closed.id));
     const vote = { status, scoreboard: final.scoreboard, decidedBy: closed.vote_decided_by };
-    for (const mirror of await deps.getNetworkMirrors(closed.id)) await deps.editMirror(mirror, mirrorPayload(closed, mirror, vote));
+    for (const mirror of await deps.getNetworkMirrors(closed.id))
+        await deps.editMirror(mirror, mirrorPayload(closed, mirror, vote, await deps.quickJoin(mirror.guild_id)));
 
     if (status === "fake") await reportFakeVerdict(closed, final.scoreboard, deps);
 }

@@ -9,6 +9,7 @@ import {
     insertCasualBallot,
     insertCasualVote,
 } from "../repository/casual-votes.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { type CasualVoteRow, type VoteChoice, VoteStatus } from "../types";
 import { buildForwardContainer } from "../views/forward-post.view";
 
@@ -29,7 +30,7 @@ export function defaultCasualVoteDeps(): CasualVoteDeps {
 export const openCasualVote = (params: InsertCasualVoteParams): Promise<CasualVoteRow> => insertCasualVote(params);
 
 /** The card of a regular forward with its live count - the same shape the live forward was sent with. */
-export function casualVoteCard(vote: CasualVoteRow, tally: { real: number; fake: number }, sentAt?: Date) {
+export function casualVoteCard(vote: CasualVoteRow, tally: { real: number; fake: number }, sentAt?: Date, quickJoin = false) {
     return buildForwardContainer({
         biome: vote.biome,
         flavorText: getBiomeFlavorText(vote.biome),
@@ -41,6 +42,7 @@ export function casualVoteCard(vote: CasualVoteRow, tally: { real: number; fake:
         serverFindCount: vote.server_find_count,
         sentAt,
         vote: { voteId: vote.id, status: VoteStatus.OPEN, tally, prefix: CASUAL_VOTE_PREFIX, hideId: true },
+        quickJoin,
     });
 }
 
@@ -80,9 +82,10 @@ async function refreshCasualMessage(client: BotClient, vote: CasualVoteRow, tall
     if (!channel || channel.isDMBased() || !channel.isTextBased()) return;
     const message = await channel.messages.fetch(vote.message_id).catch(() => null);
     if (!message) return;
+    const quickJoin = await isFlagEnabled(vote.guild_id, "QUICK_JOIN_BUTTON");
     await message
         .edit({
-            components: [casualVoteCard(vote, tally, message.createdAt)],
+            components: [casualVoteCard(vote, tally, message.createdAt, quickJoin)],
             flags: MessageFlags.IsComponentsV2,
             allowedMentions: NO_PINGS,
         })

@@ -1,5 +1,4 @@
 import {
-    ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
     ContainerBuilder,
@@ -11,11 +10,13 @@ import {
 import { getBiomeColor, getBiomeIconUrl, spoofBiomeName } from "../constants/biomes.constants";
 import type { NetworkPostRow, NetworkVoteStatus } from "../types";
 import {
+    cardButtonRows,
     type ForwardBadges,
     flavorLine,
     forwardBadgeLine,
     forwardInfoButton,
     privateServerButton,
+    quickJoinUrl,
     type VoteDecision,
     voteButtons,
 } from "./forward-post.view";
@@ -52,6 +53,8 @@ export interface MirrorParams {
     home?: boolean;
     /** The biome's optional flavor text (`getBiomeMeta(biome)?.flavorText`), on its own small line under the title. */
     flavorText?: string | null;
+    /** This Member Server's QUICK_JOIN_BUTTON flag - adds the Quick Join button (see `cardButtonRows`). */
+    quickJoin?: boolean;
 }
 
 /** The private scoreboard text used in alerts about a Fake verdict. */
@@ -126,7 +129,8 @@ export function buildMirrorContainer(p: MirrorParams): ContainerBuilder {
             : new SectionBuilder().addTextDisplayComponents(display),
     );
 
-    const badges: ForwardBadges = { network: true, simulated: p.simulated, home: p.home };
+    const quickJoin = p.quickJoin ? quickJoinUrl(p.post.server_link) : null;
+    const badges: ForwardBadges = { network: true, simulated: p.simulated, home: p.home, quickJoin: Boolean(quickJoin) };
     const vote = p.vote && !p.simulated ? p.vote : undefined;
     const details = [`- From ${serverNameLink(p.post.origin_name, p.post.invite_url, ORIGIN_NAME_MAX)}`];
     if (vote && vote.status !== "open") {
@@ -139,11 +143,10 @@ export function buildMirrorContainer(p: MirrorParams): ContainerBuilder {
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
     container.addTextDisplayComponents((td) => td.setContent(details.join("\n")));
 
-    const buttons: ButtonBuilder[] = linkButtons(p.post);
-    if (vote) buttons.push(...voteButtonPair(p.post.id, vote));
+    const actions: ButtonBuilder[] = vote ? voteButtonPair(p.post.id, vote) : [];
     const info = forwardInfoButton(badges, vote ? p.post.id : null);
-    if (info) buttons.push(info);
+    if (info) actions.push(info);
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addActionRowComponents(new ActionRowBuilder<ButtonBuilder>().addComponents(buttons));
+    container.addActionRowComponents(...cardButtonRows(linkButtons(p.post), actions, quickJoin));
     return container;
 }

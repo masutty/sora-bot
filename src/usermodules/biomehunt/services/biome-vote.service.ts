@@ -5,6 +5,7 @@ import { Logger } from "@/utils/logging";
 import { newTraceRef } from "@/utils/trace";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
 import { getBotSetting, setBotSetting } from "../repository/bot-settings.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { getRewardsByEventIds } from "../repository/rewards.repository";
 import { getUserById } from "../repository/users.repository";
 import { insertVoteHistory } from "../repository/vote-history.repository";
@@ -279,6 +280,7 @@ async function refreshVoteMessage(client: BotClient, vote: BiomeVoteRow, render:
         lastSeenInServerAt: vote.last_seen_in_server_at,
         sentAt: message.createdAt,
         vote: render,
+        quickJoin: await isFlagEnabled(vote.guild_id, "QUICK_JOIN_BUTTON"),
     });
     // An edit never re-pings, but be explicit: the finder/deciding admin are only ever named, never pinged.
     await message.edit({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS }).catch(() => {});
@@ -309,6 +311,7 @@ export async function refreshDelayedMessage(client: Client, vote: BiomeVoteRow):
         sentAt: message.createdAt,
         outcome,
         badges: { delayed: true },
+        quickJoin: await isFlagEnabled(vote.guild_id, "QUICK_JOIN_BUTTON"),
     });
     await message.edit({ components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS }).catch(() => {});
 }
