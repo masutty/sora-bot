@@ -67,6 +67,11 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
         button: toggle("undo", cfg.auto_undo),
         note: "-# When a warn is revoked, the mute it caused is lifted too, but a ban stays.",
     };
+    const confirmBans: Item = {
+        text: `**Confirmation before bans:** ${onOff(cfg.confirmation_before_bans)}`,
+        button: toggle("confirmBans", cfg.confirmation_before_bans),
+        note: "-# Asks the moderator to confirm every ban. Actions on staff always ask.",
+    };
     const container = box().addTextDisplayComponents((td) => td.setContent("**Moderator settings**"));
     addDivider(container);
     const compact = { dividers: false, notesBeside: true };
@@ -74,7 +79,7 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     addDivider(container);
     addItems(container, [expiry, auto], compact);
     container.addActionRowComponents(kit.row(change("ladder", "Edit Thresholds")));
-    addItems(container, [undo], compact);
+    addItems(container, [undo, confirmBans], compact);
     addDivider(container);
     const templates = s.templates.length;
     addItems(container, [{ text: `**Warn templates:** ${templates}`, button: change("templates", "Edit") }], compact);

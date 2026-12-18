@@ -81,7 +81,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
     }
 
     /** Turn an On/Off setting on or off after a confirm on the same message. */
-    const toggle = (field: "auto_enabled" | "auto_undo", label: string) => async (c: Ctx) => {
+    const toggle = (field: "auto_enabled" | "auto_undo" | "confirmation_before_bans", label: string) => async (c: Ctx) => {
         const enable = !c.state.settings[field];
         let saved: ModSettings | undefined;
         const done = await c.open(
@@ -198,6 +198,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
             },
             auto: toggle("auto_enabled", "Auto-Punishment"),
             undo: toggle("auto_undo", "Auto-undo"),
+            confirmBans: toggle("confirmation_before_bans", "Confirmation before bans"),
             expiry: async (c) => {
                 const { min, max } = settings.warnExpiryDaysRange;
                 const values = await c.modal({

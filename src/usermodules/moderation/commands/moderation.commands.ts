@@ -1,11 +1,12 @@
 import {
     ApplicationCommandOptionType,
+    ButtonStyle,
     SlashCommandBuilder,
     type SlashCommandOptionsOnlyBuilder,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { requireSnowflake } from "@/core/command/command-args";
-import { type CommandDefinition, defineCommand, type GuildCommandContext } from "@/define";
+import { type CommandDefinition, confirm, defineCommand, type GuildCommandContext } from "@/define";
 import { CommandCategory } from "@/types";
 import { formatTime } from "@/utils/format";
 import { permissionName } from "@/utils/permission-names";
@@ -117,12 +118,58 @@ async function done(ctx: GuildCommandContext, c: Confirmation): Promise<void> {
 }
 
 /** The confirmation of a case just made: its own reason and DM state. */
-const made = (ctx: GuildCommandContext, summary: string, row: CaseRow, notes?: string[]) =>
-    done(ctx, { summary, cases: [row], reason: row.reason, dmFailed: row.dm_delivered === false, notes });
+const madeOf = (summary: string, row: CaseRow, notes?: string[]): Confirmation => ({
+    summary,
+    cases: [row],
+    reason: row.reason,
+    dmFailed: row.dm_delivered === false,
+    notes,
+});
+
+/** The confirmation of an action on a member: asked first when the target is staff, or for a ban when the server asks. */
+interface Guard {
+    userId: string;
+    /** The question's verb: "Ban" asks "Ban @user?". */
+    verb: string;
+    action?: "mute" | "kick" | "ban";
+    roleId?: string;
+    ban?: boolean;
+}
+
+/**
+ * Runs an action on a member. A refusal comes first, so the question is only asked for an action
+ * that would go through; then the moderator confirms when the target is staff or the server asks before bans.
+ */
+async function guarded(ctx: GuildCommandContext, service: CaseService, guard: Guard, run: () => Promise<Confirmation>): Promise<void> {
+    const { confirm: ask, staff } = await service.preflight({ guildId: ctx.guild.id, moderatorId: ctx.user.id, ...guard });
+    if (!ask) {
+        await done(ctx, await run());
+        return;
+    }
+    await ctx.open(
+        confirm({
+            name: "moderation.confirm",
+            title: `${guard.verb} <@${guard.userId}>?`,
+            body: staff ? "They are staff." : "",
+            color: settings.punishColor,
+            confirmLabel: guard.verb,
+            confirmStyle: ButtonStyle.Danger,
+            cancelStyle: ButtonStyle.Secondary,
+            onConfirm: async () => confirmation(await run()),
+        }),
+        undefined,
+        { ephemeral: ctx.mode === "slash" },
+    );
+}
 
 /** The confirmation of revoked cases: the revoked ones are shown, with the reason of the revoking. */
-const undid = (ctx: GuildCommandContext, summary: string, rows: CaseRow[], reason: string | undefined) =>
-    done(ctx, { summary, cases: rows, reason: reason ?? settings.defaultReason });
+const undoneOf = (summary: string, rows: CaseRow[], reason: string | undefined): Confirmation => ({
+    summary,
+    cases: rows,
+    reason: reason ?? settings.defaultReason,
+});
+const undid = async (ctx: GuildCommandContext, summary: string, rows: CaseRow[], reason: string | undefined) =>
+    done(ctx, undoneOf(summary, rows, reason));
 
 async function start(ctx: GuildCommandContext): Promise<void> {
     await ctx.defer({ ephemeral: ctx.mode === "slash" });
@@ -146,24 +193,32 @@ export const handlers = {
         const user = await userId(ctx);
         await start(ctx);
         const { weight, reason } = await weightAndReason(ctx, repo);
-        const out = await service.warn({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, weight });
-        const notes = [
-            ...(out.auto ? [`Auto-Punishment ${AUTO_DONE[out.auto.kind] ?? out.auto.kind} them too (${caseRef(out.auto)}).`] : []),
-            ...(out.autoSkipped ? [out.autoSkipped] : []),
-        ];
-        await made(ctx, `**Warned** <@${user}>`, out.case, notes);
+        await guarded(ctx, service, { userId: user, verb: "Warn" }, async () => {
+            const out = await service.warn({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, weight });
+            const notes = [
+                ...(out.auto ? [`Auto-Punishment ${AUTO_DONE[out.auto.kind] ?? out.auto.kind} them too (${caseRef(out.auto)}).`] : []),
+                ...(out.autoSkipped ? [out.autoSkipped] : []),
+            ];
+            return madeOf(`**Warned** <@${user}>`, out.case, notes);
+        });
     },
 
-    async unwarn(ctx: GuildCommandContext, { service }: ModCommandDeps) {
+    async unwarn(ctx: GuildCommandContext, { service, repo }: ModCommandDeps) {
+        const id = caseId(ctx);
         await start(ctx);
-        const out = await service.unwarn({ guildId: ctx.guild.id, caseId: caseId(ctx), by: ctx.user.id, reason: reasonOf(ctx) });
-        const notes = out.undone.length > 0 ? [`Also revoked: ${ids(out.undone)}`] : [];
-        await done(ctx, {
-            summary: `**Unwarned** <@${out.case.user_id}>`,
-            cases: [out.case],
-            reason: out.case.end_note ?? settings.defaultReason,
-            notes,
-        });
+        const warn = await repo.getCase(ctx.guild.id, id);
+        const run = async (): Promise<Confirmation> => {
+            const out = await service.unwarn({ guildId: ctx.guild.id, caseId: id, by: ctx.user.id, reason: reasonOf(ctx) });
+            return {
+                summary: `**Unwarned** <@${out.case.user_id}>`,
+                cases: [out.case],
+                reason: out.case.end_note ?? settings.defaultReason,
+                notes: out.undone.length > 0 ? [`Also revoked: ${ids(out.undone)}`] : [],
+            };
+        };
+        // An unknown case is left to the service to refuse.
+        if (!warn || warn.kind !== "warn") return done(ctx, await run());
+        await guarded(ctx, service, { userId: warn.user_id, verb: "Unwarn" }, run);
     },
 
     /** With a member, their active warns; without one, the server's recent warns. */
@@ -182,15 +237,25 @@ export const handlers = {
         const user = await userId(ctx);
         const durationS = requireDuration(ctx.args.getString("duration", true));
         await start(ctx);
-        const row = await service.mute({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason: reasonOf(ctx), durationS });
-        await made(ctx, `**Muted** <@${user}> for ${formatTime(durationS)}`, row);
+        await guarded(ctx, service, { userId: user, verb: "Mute", action: "mute" }, async () => {
+            const row = await service.mute({
+                guildId: ctx.guild.id,
+                userId: user,
+                moderatorId: ctx.user.id,
+                reason: reasonOf(ctx),
+                durationS,
+            });
+            return madeOf(`**Muted** <@${user}> for ${formatTime(durationS)}`, row);
+        });
     },
 
     async unmute(ctx: GuildCommandContext, { service }: ModCommandDeps) {
         const user = await userId(ctx);
         await start(ctx);
-        const rows = await service.unmute({ guildId: ctx.guild.id, userId: user, by: ctx.user.id, reason: reasonOf(ctx) });
-        await undid(ctx, `**Unmuted** <@${user}>`, rows, reasonOf(ctx));
+        await guarded(ctx, service, { userId: user, verb: "Unmute", action: "mute" }, async () => {
+            const rows = await service.unmute({ guildId: ctx.guild.id, userId: user, by: ctx.user.id, reason: reasonOf(ctx) });
+            return undoneOf(`**Unmuted** <@${user}>`, rows, reasonOf(ctx));
+        });
     },
 
     async temprole(ctx: GuildCommandContext, { service }: ModCommandDeps) {
@@ -199,42 +264,58 @@ export const handlers = {
         if (!role) throw new ModerationError("Missing required argument: `role`");
         if (ctx.args.getSubcommand() === "remove") {
             await start(ctx);
-            const rows = await service.untemprole({
-                guildId: ctx.guild.id,
-                userId: user,
-                roleId: role.id,
-                by: ctx.user.id,
-                reason: reasonOf(ctx),
+            await guarded(ctx, service, { userId: user, verb: "Remove the role from" }, async () => {
+                const rows = await service.untemprole({
+                    guildId: ctx.guild.id,
+                    userId: user,
+                    roleId: role.id,
+                    by: ctx.user.id,
+                    reason: reasonOf(ctx),
+                });
+                return undoneOf(`**Removed** <@&${role.id}> from <@${user}>`, rows, reasonOf(ctx));
             });
-            await undid(ctx, `**Removed** <@&${role.id}> from <@${user}>`, rows, reasonOf(ctx));
             return;
         }
         const durationS = requireDuration(ctx.args.getString("duration", true));
         await start(ctx);
-        const row = await service.temprole({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, durationS, roleId: role.id });
-        await made(ctx, `**Added** <@&${role.id}> to <@${user}> for ${formatTime(durationS)}`, row);
+        await guarded(ctx, service, { userId: user, verb: "Give the role to", roleId: role.id }, async () => {
+            const row = await service.temprole({
+                guildId: ctx.guild.id,
+                userId: user,
+                moderatorId: ctx.user.id,
+                durationS,
+                roleId: role.id,
+            });
+            return madeOf(`**Added** <@&${role.id}> to <@${user}> for ${formatTime(durationS)}`, row);
+        });
     },
 
     async kick(ctx: GuildCommandContext, { service }: ModCommandDeps) {
         const user = await userId(ctx);
         await start(ctx);
-        const row = await service.kick({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason: reasonOf(ctx) });
-        await made(ctx, `**Kicked** <@${user}>`, row);
+        await guarded(ctx, service, { userId: user, verb: "Kick", action: "kick" }, async () => {
+            const row = await service.kick({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason: reasonOf(ctx) });
+            return madeOf(`**Kicked** <@${user}>`, row);
+        });
     },
 
     async ban(ctx: GuildCommandContext, { service }: ModCommandDeps) {
         const user = await userId(ctx);
         await start(ctx);
         const { durationS, reason } = durationAndReason(ctx);
-        const row = await service.ban({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, durationS });
-        await made(ctx, `**Banned** <@${user}> ${durationS === null ? "permanently" : `for ${formatTime(durationS)}`}`, row);
+        await guarded(ctx, service, { userId: user, verb: "Ban", action: "ban", ban: true }, async () => {
+            const row = await service.ban({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason, durationS });
+            return madeOf(`**Banned** <@${user}> ${durationS === null ? "permanently" : `for ${formatTime(durationS)}`}`, row);
+        });
     },
 
     async softban(ctx: GuildCommandContext, { service }: ModCommandDeps) {
         const user = await userId(ctx);
         await start(ctx);
-        const row = await service.softban({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason: reasonOf(ctx) });
-        await made(ctx, `**Softbanned** <@${user}>`, row);
+        await guarded(ctx, service, { userId: user, verb: "Softban", action: "ban", ban: true }, async () => {
+            const row = await service.softban({ guildId: ctx.guild.id, userId: user, moderatorId: ctx.user.id, reason: reasonOf(ctx) });
+            return madeOf(`**Softbanned** <@${user}>`, row);
+        });
     },
 
     async unban(ctx: GuildCommandContext, { service }: ModCommandDeps) {

@@ -15,6 +15,7 @@ export function makeHarness(
         dmOk?: boolean;
         refusal?: string | null;
         roleRefusal?: string | null;
+        staff?: boolean;
     } = {},
 ) {
     const cases: CaseRow[] = [];
@@ -140,6 +141,9 @@ export function makeHarness(
             async canAct(_g, _m, _t, action) {
                 calls.push(action ? `canAct:${action}` : "canAct");
                 return opts.refusal ?? null;
+            },
+            async isStaff() {
+                return opts.staff ?? false;
             },
             async canGiveRole() {
                 return opts.roleRefusal ?? null;
@@ -634,5 +638,38 @@ describe("undo buttons", () => {
         const h = makeHarness({ settings: { case_channel_id: "cc" } });
         await h.service.kick(target);
         expect(h.calls.some((c) => c.startsWith("strip:"))).toBe(false);
+    });
+});
+
+describe("preflight", () => {
+    test("refuses what would not go through, before any question", async () => {
+        const h = makeHarness({ refusal: "Your highest role is not above theirs.", staff: true });
+        await expect(h.service.preflight({ ...target, action: "ban", ban: true })).rejects.toThrow("not above theirs");
+    });
+
+    test("asks about staff for any action, and about a plain member only for a ban with the setting on", async () => {
+        const staff = makeHarness({ staff: true });
+        expect(await staff.service.preflight({ ...target, action: "kick" })).toEqual({ staff: true, confirm: true });
+
+        const off = makeHarness();
+        expect(await off.service.preflight({ ...target, action: "ban", ban: true })).toEqual({ staff: false, confirm: false });
+
+        const on = makeHarness({ settings: { confirmation_before_bans: true } });
+        expect(await on.service.preflight({ ...target, action: "ban", ban: true })).toEqual({ staff: false, confirm: true });
+        expect(await on.service.preflight({ ...target, action: "kick" })).toEqual({ staff: false, confirm: false });
+    });
+
+    test("a staff member is still actionable by a moderator once the hierarchy allows it", async () => {
+        const h = makeHarness({ staff: true });
+        const row = await h.service.ban(target);
+        expect(row.kind).toBe("ban");
+    });
+
+    test("the bot never acts alone on staff: an Auto-Punishment is skipped", async () => {
+        const ladder: Threshold[] = [{ warns: 1, action: "ban", durationS: null }];
+        const h = makeHarness({ ladder, staff: true, settings: { auto_enabled: true } });
+        const out = await h.service.warn(target);
+        expect(out.auto).toBeNull();
+        expect(out.autoSkipped).toMatch(/staff/);
     });
 });

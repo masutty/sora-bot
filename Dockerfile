@@ -22,13 +22,16 @@ RUN bun run build
 
 # ---- which commit this image is - `!bot status` shows it ----
 # The context is bind-mounted, not copied: a build without .git (some deploy tools strip it) still
-# works - it falls back to the GIT_SHA build arg, or an unknown commit. .git never reaches the image.
+# works - it falls back to the GIT_SHA and GIT_TAG build args, or an unknown commit. .git never reaches the image.
 FROM base AS version
 ARG GIT_SHA=""
+ARG GIT_TAG=""
 RUN apk add --no-cache git
 RUN --mount=type=bind,target=/ctx \
-	git -c safe.directory='*' -C /ctx log -1 --format='%h%n%cI%n%s' > /version.txt 2>/dev/null \
-	|| echo "$GIT_SHA" > /version.txt
+	{ git -c safe.directory='*' -C /ctx log -1 --format='%h%n%cI' \
+	&& git -c safe.directory='*' -C /ctx describe --tags --long --always \
+	&& git -c safe.directory='*' -C /ctx log -1 --format='%s'; } > /version.txt 2>/dev/null \
+	|| if [ -n "$GIT_TAG" ]; then printf '%s\n\n%s-0-g%s\n' "$GIT_SHA" "$GIT_TAG" "$GIT_SHA" > /version.txt; else echo "$GIT_SHA" > /version.txt; fi
 
 # ---- production-only deps for the final image ----
 FROM base AS prod-deps

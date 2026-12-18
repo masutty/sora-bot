@@ -71,6 +71,8 @@ export interface CaseDiscord {
      * that the bot itself can do it to that member (it can be missing the permission).
      */
     canAct(guildId: string, moderatorId: string | null, targetId: string, action?: "mute" | "kick" | "ban"): Promise<string | null>;
+    /** Whether the member is an Administrator or holds one of the moderator roles. */
+    isStaff(guildId: string, userId: string, moderatorRoleIds: string[]): Promise<boolean>;
     /** `null` when the role may be given to the member, else the refusal text. */
     canGiveRole(guildId: string, moderatorId: string, userId: string, roleId: string): Promise<string | null>;
     guildName(guildId: string): string;
@@ -107,6 +109,19 @@ export interface CaseService {
     ban(input: Target & { durationS?: number | null }): Promise<CaseRow>;
     softban(input: Target): Promise<CaseRow>;
     temprole(input: Target & { durationS: number; roleId: string }): Promise<CaseRow>;
+    /**
+     * Runs the checks an action on a member goes through, without acting: throws the refusal when it
+     * would not go through. Says whether the command must ask the moderator first: the target is
+     * staff, or this is a ban and the server asks before bans.
+     */
+    preflight(input: {
+        guildId: string;
+        moderatorId: string;
+        userId: string;
+        action?: Action;
+        roleId?: string;
+        ban?: boolean;
+    }): Promise<{ confirm: boolean; staff: boolean }>;
     /** Revokes a warn; with auto-undo on, also revokes Auto-Punishments that no longer hold. */
     unwarn(input: { guildId: string; caseId: string; by: string; reason?: string }): Promise<{ case: CaseRow; undone: CaseRow[] }>;
     /** Takes a temprole away early: removes the role and revokes its active Cases. No DM. */
@@ -251,6 +266,10 @@ export function createCaseService(deps: CaseDeps): CaseService {
     async function refuse(guildId: string, moderatorId: string | null, userId: string, action?: Action): Promise<void> {
         const refusal = await discord.canAct(guildId, moderatorId, userId, action);
         if (refusal) throw new ModerationError(refusal);
+        // A moderator confirms an action on staff; the bot has nobody to ask, so it never does it alone.
+        if (moderatorId === null && (await discord.isStaff(guildId, userId, (await repo.getSettings(guildId)).moderator_role_ids))) {
+            throw new ModerationError("That member is staff, so I can't act on them on my own.");
+        }
     }
 
     /** Ends an open case, records the event and tells the Case Channel; `null` if it was already ended. */
@@ -427,6 +446,18 @@ export function createCaseService(deps: CaseDeps): CaseService {
         kick: (input) => punish("kick", input),
         ban: (input) => punish("ban", input),
         softban: (input) => punish("softban", input),
+
+        async preflight({ guildId, moderatorId, userId, action, roleId, ban }) {
+            if (selfTest(userId, moderatorId)) return { staff: false, confirm: false };
+            await refuse(guildId, moderatorId, userId, action);
+            if (roleId) {
+                const roleRefusal = await discord.canGiveRole(guildId, moderatorId, userId, roleId);
+                if (roleRefusal) throw new ModerationError(roleRefusal);
+            }
+            const cfg = await repo.getSettings(guildId);
+            const staff = await discord.isStaff(guildId, userId, cfg.moderator_role_ids);
+            return { staff, confirm: staff || (ban === true && cfg.confirmation_before_bans) };
+        },
 
         async temprole(input) {
             const { guildId, userId, moderatorId, roleId, durationS } = input;

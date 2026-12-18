@@ -81,12 +81,14 @@ test("the main screen is one Section per setting in three groups, each with its 
     expect(t).toContain("-# Mutes, kicks or bans a member when their active warns reach a Threshold.");
     expect(t).toContain("**Auto-undo:** On");
     expect(t).toContain("**Appeal line:** none");
-    expect(nodes(p).filter((n) => n.type === 9)).toHaveLength(7);
+    expect(t).toContain("**Confirmation before bans:** Off");
+    expect(nodes(p).filter((n) => n.type === 9)).toHaveLength(8);
     expect(nodes(p).filter((n) => n.type === 14)).toHaveLength(3);
     expect(btn(p, "pickRole")).toMatchObject({ label: "Change" });
     expect(btn(p, "ladder")).toMatchObject({ label: "Edit Thresholds" });
     expect(btn(p, "auto")).toMatchObject({ label: "Turn on", style: ButtonStyle.Success });
     expect(btn(p, "undo")).toMatchObject({ label: "Turn off", style: ButtonStyle.Danger });
+    expect(btn(p, "confirmBans")).toMatchObject({ label: "Turn on", style: ButtonStyle.Success });
 });
 
 test("a set Appeal line is quoted in full under its explanation", async () => {
