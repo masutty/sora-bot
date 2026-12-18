@@ -12,7 +12,7 @@ import { EmbedFormatter } from "@/utils/format";
 import { getLogLevels, LOG_LEVELS, LOG_RETENTION_DAYS, Logger, type LogLevel, setLogLevel } from "@/utils/logging";
 import { getEventLoopLag, getEventLoopLagDetail } from "@/utils/metrics";
 import { diskTraceSources, findTraceLines, normalizeTraceId } from "@/utils/trace-lookup";
-import { getBuildInfo } from "@/utils/version";
+import { getBuildInfo, versionLabel } from "@/utils/version";
 import { classifyLiveArgs, type Destination, parseFilter } from "../live-feed/filter";
 import { type FeedSurface, liveFeed } from "../live-feed/live-feed";
 import type { FeedPayload } from "../live-feed/render";
@@ -59,7 +59,7 @@ export const INVITE_PERMISSIONS = [
 
 // Pure-read subcommands (as opposed to reload/log-set/sync/shutdown, which change state) -
 // these get a neutral embed instead of a green success checkmark, since nothing was "done".
-const READONLY_SUBCOMMANDS = new Set(["commands", "servers", "ping", "memory", "db", "event-loop", "uptime", "invite", "trace"]);
+const READONLY_SUBCOMMANDS = new Set(["commands", "servers", "ping", "memory", "db", "event-loop", "uptime", "invite", "trace", "version"]);
 
 export default defineCommand({
     name: "bot",
@@ -144,6 +144,7 @@ export default defineCommand({
                     .addStringOption((o) => o.setName("id").setDescription("Error ID").setRequired(true)),
             )
             .addSubcommand((sub) => sub.setName("shutdown").setDescription("Shut down the bot gracefully."))
+            .addSubcommand((sub) => sub.setName("version").setDescription("Shows the running version."))
             .addSubcommand((sub) => sub.setName("uptime").setDescription("Shows how long the process has been running."))
             .addSubcommand((sub) =>
                 sub.setName("invite").setDescription("Generates the bot's invite link (with Administrator permission)."),
@@ -281,6 +282,9 @@ async function runSubcommand(sub: string, { name, level, target }: SubcommandArg
             await liveFeed.endActive("bot shutdown");
             setTimeout(() => process.emit("SIGTERM"), 500);
             return "Shutting down... 👋";
+
+        case "version":
+            return `\`${versionLabel(getBuildInfo())}\``;
 
         case "uptime":
             return `Uptime: ${formatUptime(process.uptime())}`;
@@ -452,12 +456,12 @@ function addSection(container: ContainerBuilder, content: string): void {
 
 const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 
-/** `1.0.0 · \`38069fd\` <t:R>` + the commit subject as subtext - "commit unknown" when the build had none. */
+/** `v1.0.0-052-38069fd <t:R>` + the commit subject as subtext - "commit unknown" when the build had none. */
 function versionLines(): string[] {
     const build = getBuildInfo();
-    if (!build.commit) return [`**Version:** ${build.version} · commit unknown`];
+    if (!build.commit) return [`**Version:** ${versionLabel(build)} · commit unknown`];
     const when = build.committedAt ? ` <t:${unix(build.committedAt)}:R>` : "";
-    return [`**Version:** ${build.version} · \`${build.commit}\`${when}`, ...(build.subject ? [`-# ${build.subject}`] : [])];
+    return [`**Version:** \`${versionLabel(build)}\`${when}`, ...(build.subject ? [`-# ${build.subject}`] : [])];
 }
 
 function buildStatusContainer(client: BotClient): ContainerBuilder {
