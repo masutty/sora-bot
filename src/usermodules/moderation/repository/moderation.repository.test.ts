@@ -125,6 +125,7 @@ test("getSettings returns the defaults when the guild has no row", async () => {
         warn_expiry_days: 30,
         auto_enabled: false,
         auto_undo: true,
+        confirmation_before_bans: false,
         appeal_line: null,
         moderator_role_ids: [],
     });

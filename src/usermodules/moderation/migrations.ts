@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS mod_settings (
 
 ALTER TABLE mod_settings ADD COLUMN IF NOT EXISTS moderator_role_id VARCHAR(20);
 ALTER TABLE mod_settings ADD COLUMN IF NOT EXISTS moderator_role_ids TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE mod_settings ADD COLUMN IF NOT EXISTS confirmation_before_bans BOOLEAN NOT NULL DEFAULT FALSE;
 -- The single role became a list: move it once, then the old column stays empty.
 UPDATE mod_settings SET moderator_role_ids = ARRAY[moderator_role_id], moderator_role_id = NULL WHERE moderator_role_id IS NOT NULL;
 

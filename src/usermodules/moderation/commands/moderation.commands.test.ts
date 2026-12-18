@@ -30,6 +30,7 @@ function prefix(name: string, tokens: string[], templates: WarnTemplate[] = []) 
         {},
         {
             get: (_t, method: string) => async (input: Record<string, unknown>) => {
+                if (method === "preflight") return { confirm: false, staff: false };
                 calls.push({ method, ...input });
                 return method === "warn"
                     ? { case: row, auto: null, autoSkipped: null }

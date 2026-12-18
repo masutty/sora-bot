@@ -46,6 +46,8 @@ export interface ModSettings {
     warn_expiry_days: number;
     auto_enabled: boolean;
     auto_undo: boolean;
+    /** Every ban asks the moderator to confirm first (an action on staff always does). */
+    confirmation_before_bans: boolean;
     appeal_line: string | null;
     moderator_role_ids: string[];
 }

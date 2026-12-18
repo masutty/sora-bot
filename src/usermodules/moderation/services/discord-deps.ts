@@ -1,4 +1,12 @@
-import { type Client, ComponentType, type Guild, type GuildMember, MessageFlags, RESTJSONErrorCodes } from "discord.js";
+import {
+    type Client,
+    ComponentType,
+    type Guild,
+    type GuildMember,
+    MessageFlags,
+    PermissionFlagsBits,
+    RESTJSONErrorCodes,
+} from "discord.js";
 import { cut } from "@/utils/format";
 import { giveRoleProblem, hierarchyRefusal } from "@/utils/member-hierarchy";
 import { type CaseDiscord, GUILD_NOT_CACHED } from "./case.service";
@@ -75,6 +83,11 @@ export function createDiscordDeps(client: Client): CaseDiscord {
             if (refusal || !target || !action) return refusal;
             const botCan = action === "mute" ? target.moderatable : action === "kick" ? target.kickable : target.bannable;
             return botCan ? null : "I can't do that to this member, so check my permissions and my role position.";
+        },
+        isStaff: async (guildId, userId, moderatorRoleIds) => {
+            const target = await memberOf(guildOf(guildId), userId);
+            if (!target) return false;
+            return target.permissions.has(PermissionFlagsBits.Administrator) || moderatorRoleIds.some((id) => target.roles.cache.has(id));
         },
         canGiveRole: async (guildId, moderatorId, userId, roleId) => {
             const guild = guildOf(guildId);
