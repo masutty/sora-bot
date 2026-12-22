@@ -19,6 +19,9 @@ function cutName(text: string): string {
     return text.slice(0, settings.maxName).replace(/[\uD800-\uDBFF]$/, "");
 }
 
+/** `{variable}`, or `{number+N}` for servers whose first rooms are permanent channels. */
+const VARIABLE = /\{\s*(?:(\w+)|number\s*\+\s*(\d{1,4}))\s*\}/g;
+
 /** The channel name a template makes. Unknown variables stay as typed; the result is never blank. */
 export function fillTemplate(template: string, vars: NameVars, blockLinks: boolean): string {
     const display = blockLinks && hasLink(vars.userDisplay) ? vars.userName : vars.userDisplay;
@@ -29,7 +32,10 @@ export function fillTemplate(template: string, vars: NameVars, blockLinks: boole
         number: String(vars.number),
     };
     // One pass, so a variable typed inside a display name is never filled.
-    const filled = template.replace(/\{(\w+)\}/g, (typed, key: string) => (Object.hasOwn(values, key) ? (values[key] as string) : typed));
+    const filled = template.replace(VARIABLE, (typed, key: string | undefined, add: string | undefined) => {
+        if (key === undefined) return String(vars.number + Number(add));
+        return Object.hasOwn(values, key) ? (values[key] as string) : typed;
+    });
     return cutName(filled.trim()) || vars.userName;
 }
 

@@ -38,3 +38,11 @@ test("lowestFree fills the first gap", () => {
     expect(lowestFree([1, 2, 4])).toBe(3);
     expect(lowestFree([])).toBe(1);
 });
+
+test("{number+N} starts counting later, and only plain additions work", () => {
+    const vars = { userName: "ana", userDisplay: "{number+1}", userId: "1", number: 3 };
+    expect(fillTemplate("Room {number+2} of {number}", vars, true)).toBe("Room 5 of 3");
+    expect(fillTemplate("Room { number + 10 }", vars, true)).toBe("Room 13");
+    expect(fillTemplate("{user_display}", vars, true)).toBe("{number+1}");
+    for (const typed of ["{number-1}", "{number+}", "{number+99999}", "{user_id+1}"]) expect(fillTemplate(typed, vars, true)).toBe(typed);
+});

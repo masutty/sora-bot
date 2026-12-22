@@ -129,7 +129,7 @@ function names(s: SettingsState, kit: RenderKit): ViewRender {
     );
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            "`{user_name}` username\n`{user_display}` name shown in this server\n`{user_id}` user ID\n`{number}` lowest number not in use",
+            "`{user_name}` username\n`{user_display}` name shown in this server\n`{user_id}` user ID\n`{number}` lowest number not in use\n`{number+2}` the same, starting at 3",
         ),
     );
     if (!byServer) {
