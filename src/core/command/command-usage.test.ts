@@ -66,3 +66,20 @@ test("the detail ends with the other names and who can use it", async () => {
         "Needs",
     );
 });
+
+test("usage shows an attachment option", () => {
+    const make = {
+        name: "make",
+        description: "Make",
+        options: new SlashCommandBuilder()
+            .setName("make")
+            .setDescription("Make")
+            .addSubcommand((s) =>
+                s
+                    .setName("gif")
+                    .setDescription("GIF")
+                    .addAttachmentOption((o) => o.setName("image").setDescription("The image").setRequired(true)),
+            ),
+    } as CommandDefinition;
+    expect(text(buildHelpContainer("/", make, [], false, "slash"))).toContain("/make gif <image>");
+});
