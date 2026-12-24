@@ -11,6 +11,7 @@ export default defineCog({
     title: "Moderation",
     description: "Warns, mutes, kicks, bans and temporary roles with a full audit trail.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    toggle: { default: false },
 
     commands: moderationCommands,
 

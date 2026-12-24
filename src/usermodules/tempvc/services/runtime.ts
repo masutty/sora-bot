@@ -1,4 +1,5 @@
 import type { BotClient } from "@/core/bot-client";
+import { isModuleEnabled } from "@/define";
 import * as blocks from "../repository/blocks.repository";
 import * as channels from "../repository/channels.repository";
 import * as generators from "../repository/generators.repository";
@@ -39,6 +40,7 @@ export function tempVcRuntime(client: BotClient): TempVcRuntime {
                 gateway,
                 notifier,
                 tracker: new ShortLivedTracker(),
+                enabled: (guildId) => isModuleEnabled(guildId, "tempvc"),
                 now: Date.now,
                 after(ms, fn) {
                     const timer = setTimeout(fn, ms);

@@ -10,7 +10,7 @@ Only for users in `OWNER_IDS`. Hidden from `/help`.
 |---|---|:---:|
 | `/bot status` | Overview panel: memory, DB pool, event loop | ✅ |
 | `/bot reload` | Hot reloads all code without restarting the process | ✅ |
-| `/bot sync` | Re-registers slash commands with Discord | ✅ |
+| `/bot sync` | Re-registers slash commands with Discord, globally and in every server | ✅ |
 | `/bot shutdown` | Shuts the bot down cleanly | ✅ |
 | `/bot mod unload name:<cog>` | Unloads a cog at runtime | ✅ |
 | `/bot log set level:<level> [target]` | Changes the console or file log level, no restart | ✅ |
@@ -26,6 +26,14 @@ Only for users in `OWNER_IDS`. Hidden from `/help`.
 
 > [!NOTE]
 > Subcommands marked **slash** show internals (servers, database target, memory). That's why they only exist as an ephemeral slash reply and are never posted to a channel via prefix.
+
+## Modules per server
+
+Administrators switch modules on and off with `/modules`. A new server starts with the cogs whose `toggle.default` is `true`; the others are opt-in.
+
+- Commands of always-on cogs are registered globally. The commands of a module are registered in each server that has it on. Owner commands of a module that is off still work by prefix.
+- On boot, only the servers whose commands changed are sent to Discord. If a server's `/` list looks wrong, run `/bot sync`.
+- Switching a module off deletes nothing. Workers keep running, so temporary punishments still end.
 
 ## Hot reload
 

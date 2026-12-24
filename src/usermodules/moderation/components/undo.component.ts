@@ -26,6 +26,7 @@ const refuse = (i: MessageComponentInteraction, content: string) => i.reply({ co
 export function undoComponent(deps: UndoComponentDeps = { service: caseService, getCase, getSettings, now: () => new Date() }) {
     return defineComponent({
         prefix: UNDO_PREFIX,
+        worksWhenOff: true,
         handle: async (interaction, parts, client) => {
             if (!interaction.isButton()) return;
             const id = parseUndoParts(parts);

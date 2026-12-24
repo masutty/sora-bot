@@ -28,6 +28,8 @@ export interface RoomDeps {
     gateway: Gateway;
     notifier: Notifier;
     tracker: ShortLivedTracker;
+    /** Whether the server has this module on. Off stops new channels only; open ones still close. */
+    enabled(guildId: string): boolean;
     now(): number;
     /** Runs `fn` after `ms`; the returned function cancels it. */
     after(ms: number, fn: () => void): () => void;
@@ -64,7 +66,7 @@ export interface RoomService {
     reconcile(guildId?: string): Promise<void>;
 }
 
-export function createRoomService({ repo, gateway, notifier, tracker, now, after }: RoomDeps): RoomService {
+export function createRoomService({ repo, gateway, notifier, tracker, enabled, now, after }: RoomDeps): RoomService {
     /** Generator joins run one at a time per server, so two of them can't pass a limit or share a number. */
     const queues = new Map<string, Promise<void>>();
     /** Members of each open channel, in the order they joined. */
@@ -266,7 +268,7 @@ export function createRoomService({ repo, gateway, notifier, tracker, now, after
     async function useGenerator(member: MemberInfo, generatorId: string): Promise<void> {
         const { guildId } = member;
         // They may have left, or been moved by an earlier job, while this one waited.
-        if (!waitingIn(member, generatorId)) return;
+        if (!enabled(guildId) || !waitingIn(member, generatorId)) return;
         const [config, block] = await Promise.all([repo.getConfig(guildId), repo.getBlock(guildId, member.id)]);
         const rooms = state
             .channelsOf(guildId)

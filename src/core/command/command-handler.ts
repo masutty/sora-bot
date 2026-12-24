@@ -1,4 +1,4 @@
-import { type ChatInputCommandInteraction, Events, type Message, REST, Routes } from "discord.js";
+import { type ChatInputCommandInteraction, Events, type Message, MessageFlags } from "discord.js";
 import { config } from "@/config";
 import { getGuildPrefix } from "@/database/guild.repository";
 import type { CommandDefinition } from "@/types";
@@ -6,16 +6,18 @@ import { Logger } from "@/utils/logging";
 import { getFailureQuip } from "@/utils/quips";
 import { errorIdLine, newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
+import { MODULE_OFF } from "../component/component-router";
 import { checkGuards } from "../guards";
 import { botBanReply } from "../moderation/bot-ban";
+import { isCommandEnabled } from "../modules/module-state";
 import { type CommandContext, type CommandMode, createPrefixContext, createSlashContext, type ReplyPayload } from "./command-context";
-import { buildSlashJson, effectiveMode, hasSubcommands, isAllowed, selectHandler, subcommandKey } from "./command-dispatch";
+import { effectiveMode, hasSubcommands, isAllowed, selectHandler, subcommandKey } from "./command-dispatch";
 import { buildUsagePayload } from "./command-usage";
 import { deriveSchema, deriveSubcommandSchema, PrefixArgs, replyUserArgs, typedUser } from "./prefix-args";
+import { sendPrefixNotice } from "./prefix-notice";
 import { describeCommandError, errorReply } from "./user-facing-error";
 
 const logger = new Logger("core.commandhandlers");
-const slashLogger = new Logger("core.slashcommands");
 /** The command log: one line when an invocation starts, one when it ends (outcome + duration). */
 const commandLogger = new Logger("core.commands");
 
@@ -215,6 +217,8 @@ export function registerCommandHandlers(client: BotClient): void {
 
         const command = client.commands.get(commandName.toLowerCase());
         if (!command) return;
+        // Silent, like an unknown name: another bot may own this command here.
+        if (!isCommandEnabled(command, message.guild.id)) return;
         // A slash-only command (or a context-menu entry) doesn't exist on prefix at all - ignored like an unknown name.
         if (effectiveMode(command, null) === "slash") return;
         if (selectHandler(command, "prefix").kind === "none") return; // Command doesn't support prefix
@@ -225,8 +229,19 @@ export function registerCommandHandlers(client: BotClient): void {
         const subcommandMap = command.options ? deriveSubcommandSchema(command.options, namedOnly) : undefined;
         const args = new PrefixArgs(rawArgs, schema, message.guild, client, subcommandMap);
         const started = Date.now();
+        const { guild, channel } = message;
+        const notifyPrefix = () =>
+            void sendPrefixNotice({
+                guildId: guild.id,
+                prefix,
+                command: command.name,
+                send: async (payload) => channel.isSendable() && (await channel.send(payload)),
+            });
         const ctx: CommandContext = createPrefixContext(message, args, client, prefix, {
-            onFirstReply: () => commandLogger.info(`replied in ${Date.now() - started}ms`),
+            onFirstReply: () => {
+                commandLogger.info(`replied in ${Date.now() - started}ms`);
+                notifyPrefix();
+            },
             usage: () => usageFor(command, prefix, args.getSubcommandGroup(), "prefix"),
         });
 
@@ -242,6 +257,8 @@ export function registerCommandHandlers(client: BotClient): void {
                 }),
             (payload) => ctx.reply(payload, { ephemeral: true }),
         );
+        // For a command that answered without `ctx.reply`.
+        notifyPrefix();
     });
 
     // ── Autocomplete ──────────────────────────────────────────────────────────
@@ -250,7 +267,11 @@ export function registerCommandHandlers(client: BotClient): void {
 
         const command = client.commands.get(interaction.commandName);
         const handler = command?.executeAutocomplete;
-        if (!handler) return;
+        if (!command || !handler) return;
+        if (!isCommandEnabled(command, interaction.guildId)) {
+            await interaction.respond([]).catch(() => {});
+            return;
+        }
 
         try {
             await handler(interaction, client);
@@ -268,6 +289,13 @@ export function registerCommandHandlers(client: BotClient): void {
         const menu = interaction.isUserContextMenuCommand() ? "user" : interaction.isMessageContextMenuCommand() ? "message" : undefined;
         if (!command || command.contextMenu !== menu) {
             await interaction.reply({ content: "Unknown command.", ephemeral: true });
+            return;
+        }
+
+        // Discord's list can be behind the switch for a moment.
+        if (!isCommandEnabled(command, interaction.guildId)) {
+            const off = errorReply(MODULE_OFF);
+            await interaction.reply({ ...off, flags: off.flags | MessageFlags.Ephemeral });
             return;
         }
 
@@ -309,27 +337,4 @@ export function registerCommandHandlers(client: BotClient): void {
             reply,
         );
     });
-}
-
-// ─── Slash Registration ───────────────────────────────────────────────────────
-
-export async function registerSlashCommands(client: BotClient, guildId?: string): Promise<void> {
-    const rest = new REST().setToken(config.discord.token);
-
-    const builders = client.commands.getAll().flatMap((cmd) => {
-        const json = buildSlashJson(cmd);
-        return json ? [json] : [];
-    });
-
-    try {
-        const route = guildId
-            ? Routes.applicationGuildCommands(config.discord.clientId, guildId)
-            : Routes.applicationCommands(config.discord.clientId);
-
-        await rest.put(route, { body: builders });
-        slashLogger.info(`${builders.length} commands registered ${guildId ? `in guild ${guildId}` : "globally"}.`);
-    } catch (err) {
-        slashLogger.error(err instanceof Error ? err : new Error(String(err)));
-        throw err;
-    }
 }

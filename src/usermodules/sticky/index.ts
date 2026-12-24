@@ -16,6 +16,7 @@ export default defineCog({
     title: "Sticky messages",
     description: "Keeps a message at the bottom of a channel.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    toggle: { default: false, cleanupEvents: ["channelDelete"] },
 
     commands: [stickyCommand, stickyOwnerCommand],
 

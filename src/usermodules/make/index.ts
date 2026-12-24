@@ -6,6 +6,7 @@ export default defineCog({
     title: "Make",
     description: "Turns images into other things, like GIFs you can favorite.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    toggle: { default: false },
 
     commands: [makeCommand],
 });

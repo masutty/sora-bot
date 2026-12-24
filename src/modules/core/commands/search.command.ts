@@ -3,6 +3,7 @@ import { ContainerBuilder, MessageFlags, SeparatorSpacingSize, SlashCommandBuild
 import type { CommandMode } from "@/core/command/command-context";
 import { isAllowed, type RawOption, SUB_COMMAND, SUB_COMMAND_GROUP, subcommandKey } from "@/core/command/command-dispatch";
 import { checkGuards } from "@/core/guards";
+import { isCommandEnabled } from "@/core/modules/module-state";
 import { defineCommand, UserFacingError } from "@/define";
 import { CommandCategory, type CommandDefinition } from "@/types";
 import { config } from "../../../config";
@@ -15,6 +16,8 @@ export interface SearchViewer {
     user: User;
     member: GuildMember | null;
     inGuild: boolean;
+    /** Leaves out the commands of the modules this server has off. */
+    guildId?: string | null;
     mode: CommandMode;
     /** The prefix the viewer typed (or the server's), for prefix-style usage. */
     prefix: string;
@@ -61,6 +64,7 @@ function usageFor(cmd: CommandDefinition, leaf: Leaf, viewer: SearchViewer): str
 export async function canSee(cmd: CommandDefinition, viewer: SearchViewer): Promise<boolean> {
     if (cmd.showOnHelp === false) return false;
     if (cmd.guildOnly && !viewer.inGuild) return false;
+    if (!isCommandEnabled(cmd, viewer.guildId ?? null)) return false;
     if ((await checkGuards({ user: viewer.user, member: viewer.member }, cmd)) !== null) return false;
     return !cmd.visibleTo || (viewer.member !== null && (await cmd.visibleTo(viewer.member)));
 }
@@ -132,6 +136,7 @@ export default defineCommand({
             user: ctx.user,
             member: ctx.member,
             inGuild: ctx.guild !== null,
+            guildId: ctx.guild?.id,
             mode: ctx.mode,
             prefix,
         });

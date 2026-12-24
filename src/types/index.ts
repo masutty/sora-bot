@@ -64,6 +64,9 @@ export interface CommandDefinitionBase {
     /** Set by the cog loader to its cog's `title`: the help groups commands by it. */
     module?: string;
 
+    /** Set by the cog loader to its cog's `name`: the server's module switches go by it. */
+    cog?: string;
+
     /**
      * Help and search: false hides the command from this member. For a rule the guards can't
      * express, like a role picked in the server's settings. The command still checks it when run.
@@ -165,6 +168,16 @@ export interface CogAuthor {
     id: bigint;
 }
 
+/** Lets each server switch a cog on and off in `/modules`. */
+export interface CogToggle {
+    /** Whether it is on in a server that never chose. */
+    default: boolean;
+    /** Events that still run when it is off, for cleaning up what it already made. */
+    cleanupEvents?: (keyof ClientEvents)[];
+    /** Off only hides its commands: its events and buttons keep working. */
+    keepsRunning?: boolean;
+}
+
 /**
  * A Cog is a self-contained unit of bot functionality.
  * Each module folder exports a default Cog via `defineCog(...)`.
@@ -179,6 +192,8 @@ export interface Cog {
     events?: {
         [K in keyof ClientEvents]?: (client: BotClient, ...args: ClientEvents[K]) => void | Promise<void>;
     };
+    /** Without it the cog is always on. Workers ignore the switch. */
+    toggle?: CogToggle;
     /** SQL migration strings to run on load */
     migrations?: string[];
     /** Periodic background tasks - the framework starts each one on load, stops on unload/hot reload. */

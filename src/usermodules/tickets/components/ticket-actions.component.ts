@@ -157,6 +157,7 @@ async function runModal(
 export function ticketActionsComponent(deps: TicketActionsDeps = defaultDeps) {
     return defineComponent({
         prefix: ACT_PREFIX,
+        worksWhenOff: true,
         handle: async (interaction, parts, client) => {
             const ticketId = Number(parts[0]);
             const action = parts[1] ?? "";

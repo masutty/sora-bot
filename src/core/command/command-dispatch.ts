@@ -80,7 +80,7 @@ export function optionsForMode(def: CommandDefinition, options: RawOption[], mod
 }
 
 /**
- * The exact body registered with Discord - `registerSlashCommands` AND `scripts/check-commands.ts`
+ * The exact body registered with Discord - `slash-sync.ts` AND `scripts/check-commands.ts`
  * both use this, so the pre-deploy check validates what actually gets registered. `null` = the
  * command is prefix-only and isn't registered at all.
  */

@@ -13,6 +13,7 @@ export default defineCog({
     title: "Tickets",
     description: "Support tickets with panels, staff claiming and transcripts.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    toggle: { default: false, cleanupEvents: ["channelDelete"] },
 
     commands: [ticketCommand],
     components: [openComponent(), pickComponent(), ticketActionsComponent()],

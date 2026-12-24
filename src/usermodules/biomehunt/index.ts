@@ -41,6 +41,8 @@ export default defineCog({
     title: "Biome hunting",
     description: "Tracks macro-driven activity, enforces quotas, and automates roles.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    // Ignoring macro messages while the workers run would make everyone inactive and delete their channels.
+    toggle: { default: true, keepsRunning: true },
 
     commands: [_bh, _admin, _owner, _stats, _manageMember, _checkVote, _network, _networkAdmin, _vote, _webhook],
 

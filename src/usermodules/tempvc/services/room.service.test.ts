@@ -37,6 +37,8 @@ function setup(patch: Partial<GuildConfig> = {}) {
     const generators = new Set(["gen"]);
     const timers: { at: number; fn: () => void }[] = [];
     const flaky = {
+        /** The server's module switch. */
+        enabled: true,
         createFails: false,
         deleteFails: false,
         moveRefused: false,
@@ -123,6 +125,7 @@ function setup(patch: Partial<GuildConfig> = {}) {
             log: async (_c, text) => void posts.push(text),
         },
         tracker: new ShortLivedTracker(),
+        enabled: () => flaky.enabled,
         now: () => now,
         after(ms, fn) {
             const timer = { at: now + ms, fn };
@@ -630,4 +633,16 @@ test("a generator deleted while the bot was offline is cleaned up", async () => 
     await t.service.reconcile();
     expect(t.generators.size).toBe(0);
     expect(state.isGenerator("gen")).toBe(false);
+});
+
+test("switched off, generators and restarts create nothing, but an open channel still closes when empty", async () => {
+    const t = setup();
+    await t.join(person("ana"), "gen");
+    t.flaky.enabled = false;
+    await t.join(person("bia"), "gen");
+    await t.service.reconcile("g");
+    expect(t.created).toHaveLength(1);
+    expect(t.where.get("bia")).toBe("gen");
+    await t.leave(person("ana"));
+    expect(t.deleted).toEqual(["vc1"]);
 });
