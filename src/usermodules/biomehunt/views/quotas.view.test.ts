@@ -52,6 +52,7 @@ const baseInput = (quotas: QuotaRoleRow[] = [DAILY, LIVE]): QuotasInput => ({
     quotas,
     holders: { r1: 14, r2: 1 },
     evalHourUtc: 21,
+    weekly: null,
 });
 
 let holderCount = 0;
@@ -81,6 +82,10 @@ function fakeDeps(opts: { canAssign?: boolean } = {}) {
         loadStats: async () => {
             throw new Error("not used");
         },
+        weeklyView: () => {
+            throw new Error("not used");
+        },
+        loadWeekly: async () => null,
     };
     return { deps, calls };
 }

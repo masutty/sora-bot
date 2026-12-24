@@ -121,6 +121,8 @@ export interface MemberAdminState extends MemberAdminSnapshot {
     page: number;
     /** The biome in the editor. */
     biome: string | null;
+    /** Opened by a moderator: look, review finds, pause and resume, nothing else. */
+    limited: boolean;
 }
 
 /**
@@ -349,6 +351,10 @@ const tabPages = (s: MemberAdminState) => {
     return s.tab === "badges" ? badgePages(s.data) : sessionPages(s.data);
 };
 
+const PAGINATION = paginationHandlers<MemberAdminState>({ pages: tabPages });
+const MODERATOR_KEYS = [...Object.keys(PAGINATION), "back", "pause", "resume", "inspectSession"];
+const isModeratorKey = (key: string) => MODERATOR_KEYS.includes(key) || key.startsWith("tab:") || key.startsWith("review:");
+
 /**
  * `/admin member`: everything an admin does to one member. Opens on the member's profile with an
  * Admin box (or on `opts.tab`), and tabs for Biomes, Badges, Sessions and Quality; a member with no
@@ -357,7 +363,7 @@ const tabPages = (s: MemberAdminState) => {
 export function memberAdminView(
     member: GuildMember,
     deps: MemberAdminDeps,
-    opts: { tab?: MemberTab } = {},
+    opts: { tab?: MemberTab; limited?: boolean } = {},
 ): ViewDefinition<MemberAdminState, void, MemberAdminInput> {
     const name = member.user.username;
 
@@ -713,12 +719,19 @@ export function memberAdminView(
             },
         );
 
-    return defineView<MemberAdminState, void, MemberAdminInput>({
+    const view = defineView<MemberAdminState, void, MemberAdminInput>({
         name: "biomehunt.member",
-        initial: async () => ({ ...(await deps.load()), tab: opts.tab ?? "profile", screen: "main", page: 0, biome: null }),
+        initial: async () => ({
+            ...(await deps.load()),
+            tab: opts.tab ?? "profile",
+            screen: "main",
+            page: 0,
+            biome: null,
+            limited: opts.limited ?? false,
+        }),
         render: renderMemberAdmin(member),
         on: {
-            ...paginationHandlers<MemberAdminState>({ pages: tabPages }),
+            ...PAGINATION,
             ...Object.fromEntries(
                 MEMBER_TABS.map((t) => [
                     `tab:${t.key}`,
@@ -777,4 +790,7 @@ export function memberAdminView(
             deleteAll,
         },
     });
+    if (!opts.limited) return view;
+    // The buttons aren't drawn either; without their handlers no change can run even if one ever is.
+    return { ...view, on: Object.fromEntries(Object.entries(view.on ?? {}).filter(([key]) => isModeratorKey(key))) };
 }

@@ -61,11 +61,11 @@ function usageFor(cmd: CommandDefinition, leaf: Leaf, viewer: SearchViewer): str
 }
 
 /** Hidden, guild-only in a DM, refused by the guards (owner only, admin only, allowed users, permissions) or by `visibleTo` - not listed. */
-export async function canSee(cmd: CommandDefinition, viewer: SearchViewer): Promise<boolean> {
+export async function canSee(cmd: CommandDefinition, viewer: SearchViewer, path: string | null = null): Promise<boolean> {
     if (cmd.showOnHelp === false) return false;
     if (cmd.guildOnly && !viewer.inGuild) return false;
     if (!isCommandEnabled(cmd, viewer.guildId ?? null)) return false;
-    if ((await checkGuards({ user: viewer.user, member: viewer.member }, cmd)) !== null) return false;
+    if ((await checkGuards({ user: viewer.user, member: viewer.member, path }, cmd)) !== null) return false;
     return !cmd.visibleTo || (viewer.member !== null && (await cmd.visibleTo(viewer.member)));
 }
 
@@ -90,6 +90,8 @@ export async function searchCommands(commands: CommandDefinition[], query: strin
     for (const cmd of commands) {
         if (!(await canSee(cmd, viewer))) continue;
         for (const leaf of leaves(cmd)) {
+            // Staff roles can open only some subcommands.
+            if (cmd.staff && leaf.key && !(await canSee(cmd, viewer, leaf.key))) continue;
             const usage = usageFor(cmd, leaf, viewer);
             if (!usage) continue;
             const path = [cmd.name, ...leaf.path].join(" ");

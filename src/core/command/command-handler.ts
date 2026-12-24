@@ -1,4 +1,4 @@
-import { type ChatInputCommandInteraction, Events, type Message, MessageFlags } from "discord.js";
+import { type ChatInputCommandInteraction, Events, type GuildMember, type Message, MessageFlags } from "discord.js";
 import { config } from "@/config";
 import { getGuildPrefix } from "@/database/guild.repository";
 import type { CommandDefinition } from "@/types";
@@ -87,14 +87,14 @@ async function dispatch(
         return;
     }
 
-    const guardError = await checkGuards({ user: ctx.user, member: ctx.member }, def);
+    const group = ctx.args.getSubcommandGroup();
+    const sub = ctx.args.getSubcommand();
+    const guardError = await checkGuards({ user: ctx.user, member: ctx.member, path: subcommandKey(group, sub) }, def);
     if (guardError) {
         await ctx.reply(invoke.guardFailure(guardError), { ephemeral: true });
         return;
     }
 
-    const group = ctx.args.getSubcommandGroup();
-    const sub = ctx.args.getSubcommand();
     if (mode === "prefix" && !sub && hasSubcommands(def) && def.onMissingSubcommand !== "run") {
         await ctx.replyUsage();
         return;
@@ -274,6 +274,15 @@ export function registerCommandHandlers(client: BotClient): void {
         }
 
         try {
+            // Suggestions can show what the command would, so they follow the same rules.
+            const path = command.staff
+                ? subcommandKey(interaction.options.getSubcommandGroup(false), interaction.options.getSubcommand(false))
+                : null;
+            const member = (interaction.member as GuildMember | null) ?? null;
+            if ((await checkGuards({ user: interaction.user, member, path }, command)) !== null) {
+                await interaction.respond([]);
+                return;
+            }
             await handler(interaction, client);
         } catch (err) {
             logger.error(err instanceof Error ? err : new Error(String(err)), { command: interaction.commandName });

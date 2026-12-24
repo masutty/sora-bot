@@ -2,6 +2,7 @@ import type { Guild, GuildMember } from "discord.js";
 import type { CommandArgs, CommandContext } from "@/define";
 import { UserFacingError } from "@/define";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
+import { staffLevel } from "../services/staff.service";
 import { defaultMemberAdminDeps, memberAdminView } from "./member-admin.view";
 
 /** The clicked or picked user as a guild member - `null` when they are not in this server. */
@@ -25,5 +26,10 @@ export async function openMemberAdmin(ctx: CommandContext, guild: Guild, member:
         return;
     }
     await ctx.defer();
-    await ctx.open(memberAdminView(member, defaultMemberAdminDeps(ctx.client, guild, member, ctx.user.id)), undefined);
+    await ctx.open(
+        memberAdminView(member, defaultMemberAdminDeps(ctx.client, guild, member, ctx.user.id), {
+            limited: staffLevel(ctx.member) !== "admin",
+        }),
+        undefined,
+    );
 }

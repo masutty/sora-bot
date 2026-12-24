@@ -1,23 +1,18 @@
 import { ActionRowBuilder, type ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
-import { defineView, paginationHandlers, paginationRow, type ViewDefinition, type ViewPayload } from "@/define";
+import { defineView, type HandlerContext, paginationHandlers, paginationRow, type ViewDefinition, type ViewPayload } from "@/define";
 import { unix } from "@/utils/format";
 import { hitCount, type QuotaDayReport, type QuotaMember } from "../services/quota.service";
+import { formatHm, formatLeft, WEEK_GROUPS, type WeekGroup, type WeekMember, type WeekReport } from "../services/weekly-minimum.service";
 
 /** Members per page - with a mention and a time each, far under Discord's 4000-character text limit. */
 export const QUOTA_MEMBERS_PER_PAGE = 20;
 
 export type QuotaDay = "today" | "yesterday";
+export type QuotaWeek = "week" | "lastWeek";
+export type QuotaTab = QuotaDay | QuotaWeek;
 
 function addDivider(container: ContainerBuilder): void {
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-}
-
-/** "3h 12m" / "45m" / "0m" - for the target, where a compact form reads best. */
-function formatHm(seconds: number): string {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    if (h === 0) return `${m}m`;
-    return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
 /**
@@ -30,7 +25,7 @@ function formatHmFixed(seconds: number): string {
     return `${h}h ${String(m).padStart(2, "0")}m`.padStart(7, " ");
 }
 
-export function quotaPageCount(report: QuotaDayReport): number {
+export function quotaPageCount(report: { members: unknown[] }): number {
     return Math.max(1, Math.ceil(report.members.length / QUOTA_MEMBERS_PER_PAGE));
 }
 
@@ -87,32 +82,82 @@ export function buildQuotaDayContainer(report: QuotaDayReport, label: string, ro
     return container;
 }
 
+const WEEK_LABELS: Record<WeekGroup, string> = {
+    below: "❌ Below",
+    hit: "✅ Reached",
+    new: "🆕 New this week",
+    paused: "⏸️ Paused",
+    exempt: "🛡️ Exempt",
+};
+
+/** One week against the weekly minimum: the members below first, with their channel and what is left. */
+export function buildWeekContainer(report: WeekReport, label: string, page: number): ContainerBuilder {
+    const container = new ContainerBuilder().setAccentColor(0x5865f2);
+    const displayEnd = unix(new Date(report.end.getTime() - 60_000));
+    container.addTextDisplayComponents((td) =>
+        td.setContent(
+            `## Weekly minimum, ${label.toLowerCase()}\n> -# from <t:${unix(report.start)}:f> to <t:${displayEnd}:f>\n-# Target: \`${formatHm(report.targetS)}\``,
+        ),
+    );
+    addDivider(container);
+    const line = (m: WeekMember) => {
+        const left = m.group === "below" && report.inProgress ? `, \`${formatLeft(report.targetS, m.activeSeconds)}\` left` : "";
+        return `> \`${formatHmFixed(m.activeSeconds)}\` <@${m.discordUserId}> <#${m.channelId}>${left}`;
+    };
+    const slice = report.members.slice(page * QUOTA_MEMBERS_PER_PAGE, (page + 1) * QUOTA_MEMBERS_PER_PAGE);
+    if (slice.length === 0) container.addTextDisplayComponents((td) => td.setContent("-# Nobody"));
+    for (const group of WEEK_GROUPS) {
+        const shown = slice.filter((m) => m.group === group);
+        if (shown.length === 0) continue;
+        const total = report.members.filter((m) => m.group === group).length;
+        const name = group === "below" && report.inProgress ? "⏳ Not yet" : WEEK_LABELS[group];
+        container.addTextDisplayComponents((td) => td.setContent(`- \`${name}: ${total}\`\n${shown.map(line).join("\n")}`));
+    }
+    return container;
+}
+
 export interface QuotaStatsInput {
     reports: Record<QuotaDay, QuotaDayReport>;
+    /** Only in a server with a weekly minimum. */
+    weeks?: Record<QuotaWeek, WeekReport> | null;
+    /** The tab to open on; by default today, or this week when the server has no quota roles. */
+    tab?: QuotaTab;
+    /** Adds a Back button that ends the view - for opening it as a child. */
+    child?: boolean;
     /** Quota role id -> its name, for the role select (a select option can't render a mention). */
     roleNames: Record<string, string>;
-    /** Opens on this quota role, with a Back button that ends the view - for opening it as a child. */
+    /** Opens on this quota role. */
     roleId?: string;
 }
 
 interface QuotaStatsState extends QuotaStatsInput {
-    day: QuotaDay;
+    tab: QuotaTab;
     roleIndex: number;
     page: number;
 }
 
-const DAY_LABELS: Record<QuotaDay, string> = { yesterday: "Yesterday", today: "Today" };
+const TAB_LABELS: Record<QuotaTab, string> = { lastWeek: "Last week", week: "This week", yesterday: "Yesterday", today: "Today" };
+
+/** Week tabs need a weekly minimum; day tabs hide when it is all the server has. */
+function tabsOf(s: QuotaStatsInput): QuotaTab[] {
+    const days: QuotaTab[] = s.weeks && s.reports.today.roles.length === 0 ? [] : ["yesterday", "today"];
+    return s.weeks ? ["lastWeek", "week", ...days] : days;
+}
+
+const isWeek = (tab: QuotaTab): tab is QuotaWeek => tab === "week" || tab === "lastWeek";
+
+const reportOf = (s: QuotaStatsState) => (isWeek(s.tab) ? s.weeks?.[s.tab] : undefined) ?? s.reports[isWeek(s.tab) ? "today" : s.tab];
 
 /**
  * `/stats quotas`: one quota role at a time (a select picks it when there's more than one), its
- * members as one paginated list, and `< Yesterday` / `Today >` to switch days. Both days are loaded
- * upfront; switching the day or the role goes back to page 1.
+ * members as one paginated list, tabs for the days, and tabs for the weeks when the server has a weekly
+ * minimum. Everything is loaded upfront; switching the tab or the role goes back to page 1.
  */
 export const quotaStatsView: ViewDefinition<QuotaStatsState, void, QuotaStatsInput> = defineView<QuotaStatsState, void, QuotaStatsInput>({
     name: "biomehunt.stats-quotas",
     initial: (input) => ({
         ...input,
-        day: "today",
+        tab: input.tab ?? tabsOf(input).at(-1) ?? "today",
         roleIndex: Math.max(
             0,
             input.reports.today.roles.findIndex((r) => r.role_id === input.roleId),
@@ -120,12 +165,13 @@ export const quotaStatsView: ViewDefinition<QuotaStatsState, void, QuotaStatsInp
         page: 0,
     }),
     render: (state, kit): ViewPayload => {
-        const report = state.reports[state.day];
-        const pages = quotaPageCount(report);
+        const week = isWeek(state.tab) ? state.weeks?.[state.tab] : undefined;
+        const report = state.reports[state.tab === "yesterday" ? "yesterday" : "today"];
+        const pages = quotaPageCount(reportOf(state));
         const rows: ActionRowBuilder<ButtonBuilder>[] = [];
 
         const roleRow =
-            report.roles.length > 1
+            !week && report.roles.length > 1
                 ? [
                       kit.row(
                           kit.stringSelect("role", (s) =>
@@ -140,44 +186,43 @@ export const quotaStatsView: ViewDefinition<QuotaStatsState, void, QuotaStatsInp
                       ),
                   ]
                 : [];
-        if (report.roles.length > 0 && pages > 1) rows.push(paginationRow(kit, state.page, pages));
+        if ((week || report.roles.length > 0) && pages > 1) rows.push(paginationRow(kit, state.page, pages));
         rows.push(
             new ActionRowBuilder<ButtonBuilder>().addComponents(
-                kit.button("day:yesterday", (b) =>
-                    b
-                        .setLabel("< Yesterday")
-                        .setStyle(state.day === "yesterday" ? ButtonStyle.Primary : ButtonStyle.Secondary)
-                        .setDisabled(state.day === "yesterday"),
+                ...tabsOf(state).map((tab) =>
+                    kit.button(`tab:${tab}`, (b) =>
+                        b.setLabel(TAB_LABELS[tab]).setStyle(state.tab === tab ? ButtonStyle.Primary : ButtonStyle.Secondary),
+                    ),
                 ),
-                kit.button("day:today", (b) =>
-                    b
-                        .setLabel("Today >")
-                        .setStyle(state.day === "today" ? ButtonStyle.Primary : ButtonStyle.Secondary)
-                        .setDisabled(state.day === "today"),
-                ),
-                ...(state.roleId ? [kit.button("back", (b) => b.setLabel("Back"))] : []),
+                ...(state.child ? [kit.button("back", (b) => b.setLabel("Back"))] : []),
             ),
         );
 
         return {
             flags: MessageFlags.IsComponentsV2,
-            components: [buildQuotaDayContainer(report, DAY_LABELS[state.day], state.roleIndex, state.page), ...roleRow, ...rows],
+            components: [
+                week
+                    ? buildWeekContainer(week, TAB_LABELS[state.tab], state.page)
+                    : buildQuotaDayContainer(report, TAB_LABELS[state.tab], state.roleIndex, state.page),
+                ...roleRow,
+                ...rows,
+            ],
         };
     },
     on: {
-        ...paginationHandlers<QuotaStatsState>({ pages: (s) => quotaPageCount(s.reports[s.day]) }),
+        ...paginationHandlers<QuotaStatsState>({ pages: (s) => quotaPageCount(reportOf(s)) }),
         back: (c) => c.done(),
         role: (c) => {
             c.state.roleIndex = Number(c.values[0]);
             c.state.page = 0;
         },
-        "day:yesterday": (c) => {
-            c.state.day = "yesterday";
-            c.state.page = 0;
-        },
-        "day:today": (c) => {
-            c.state.day = "today";
-            c.state.page = 0;
-        },
+        ...Object.fromEntries(
+            (Object.keys(TAB_LABELS) as QuotaTab[]).map((tab) => [
+                `tab:${tab}`,
+                (c: HandlerContext<QuotaStatsState, void>) => {
+                    Object.assign(c.state, { tab, page: 0 });
+                },
+            ]),
+        ),
     },
 });

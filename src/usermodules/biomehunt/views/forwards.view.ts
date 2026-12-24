@@ -10,19 +10,21 @@ import { setDelayedForward } from "../services/forward.service";
 import { type BiomeDelayedForwardRow, type BiomeForwardRow, NetworkStatus } from "../types";
 import { buildTestForwardPost } from "./forward-post.view";
 import {
+    currentForward,
     DEFAULT_DELAY_S,
+    FORWARD_MODES,
     FORWARD_TABS,
     FORWARDS_PER_PAGE,
     type ForwardTab,
     forwardPages,
     hasDelay,
     isRare,
+    modeTabs,
     NETWORK_NOTE,
     renderForwards,
     showNetworkNotes,
     TAB_NOUN,
     tabBiomes,
-    tabHasDelay,
 } from "./forwards.screens";
 
 const RED = 0xda373c;
@@ -40,25 +42,33 @@ export interface ForwardsDeps {
     /** Whether the bot can see the channel and send in it. */
     canPost(channelId: string): Promise<boolean>;
     networkStatus(): Promise<NetworkStatus>;
-    /** Posts the biome's test post (no pings) in its forward channel; throws when it can't. */
-    sendTest(biome: string, adminId: string): Promise<void>;
+    /** Posts the biome's test post (no pings) in that mode's channel; throws when it can't. */
+    sendTest(biome: string, mode: ForwardMode, adminId: string): Promise<void>;
 }
 
-export type ForwardsInput = undefined;
+/** Posted the moment it's found, or a second post some seconds later. */
+export type ForwardMode = "instant" | "delayed";
+
+export interface ForwardsInput {
+    /** Opened from the setup: instant posts only, and Close reads "Back to setup". */
+    setup?: boolean;
+}
 
 export type ForwardsScreen = "list" | "editor" | "all";
 
-/** The "Set for all" form: nothing is written until Apply. */
+/** The "Set for all" form of the open mode: nothing is written until Apply. */
 export interface ForwardsAllDraft {
     channelId: string | null;
-    lateChannelId: string | null;
-    /** `null` = not touched. */
+    /** Delayed only. `null` = not touched. */
     delayS: number | null;
-    copyPings: boolean;
+    /** Delayed only: gives each delayed post its instant post's ping. */
+    samePings: boolean;
 }
 
 export interface ForwardsState {
     screen: ForwardsScreen;
+    mode: ForwardMode;
+    setup: boolean;
     tab: ForwardTab;
     page: number;
     /** The biome in the editor. */
@@ -96,9 +106,11 @@ export function defaultForwardsDeps(_client: BotClient, guild: Guild): ForwardsD
             return channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) ?? false;
         },
         networkStatus: async () => (await getNetworkGuild(guild.id))?.status ?? NetworkStatus.NONE,
-        sendTest: async (biome, adminId) => {
-            const [now, late] = await Promise.all([getForwardConfig(guild.id, biome), getDelayedForwardConfigs(guild.id)]);
-            const config = now ?? late.find((d) => d.biome === biome);
+        sendTest: async (biome, mode, adminId) => {
+            const config =
+                mode === "instant"
+                    ? await getForwardConfig(guild.id, biome)
+                    : (await getDelayedForwardConfigs(guild.id)).find((d) => d.biome === biome);
             const channel = config ? await textChannel(config.channel_id) : null;
             if (!config || !channel) throw new Error("No channel to send the test to.");
             await channel.send(buildTestForwardPost(biome, config.role_id, adminId));
@@ -110,14 +122,11 @@ type Ctx = HandlerContext<ForwardsState, void>;
 
 const byBiome = <T extends { biome: string }>(rows: T[]) => Object.fromEntries(rows.map((r) => [r.biome, r]));
 
-const emptyDraft = (): ForwardsAllDraft => ({ channelId: null, lateChannelId: null, delayS: null, copyPings: false });
-
-/** The delay a "Set for all" draft gives delayed forwards; `null` when it leaves delays alone. */
-const draftDelay = (d: ForwardsAllDraft) => (d.lateChannelId ? (d.delayS ?? DEFAULT_DELAY_S) : d.delayS);
+const emptyDraft = (): ForwardsAllDraft => ({ channelId: null, delayS: null, samePings: false });
 
 /**
- * `/admin forwarding`: where each biome find gets posted, right away and (rare only) after a delay.
- * A tab per category, an editor per biome whose selects save on change, and "Set for all" for a category.
+ * `/admin forwarding`: where each find gets posted. Instant and Delayed are separate lists, and every
+ * action (edit, test, stop, "Set for all") touches only the open one. Editor selects save on change.
  */
 export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, void, ForwardsInput> {
     /** The fresh rows, for a decision that must not trust the state. */
@@ -138,90 +147,46 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
 
     // --- Editor: each select saves on change ---
 
-    /** Asks before a cleared channel select removes a forward; Cancel leaves everything as it was. */
-    async function confirmClear(c: Ctx, title: string, remove: () => Promise<void>): Promise<void> {
-        const removed = await c.open(
-            confirm({
-                name: "biomehunt.forwards-clear",
-                title,
-                body: "",
-                color: RED,
-                confirmLabel: "Stop forwarding",
-                confirmStyle: ButtonStyle.Danger,
-                cancelStyle: ButtonStyle.Secondary,
-                onConfirm: async () => {
-                    await remove();
-                    return EmbedFormatter.success("Stopped.");
-                },
-            }),
-            undefined,
-        );
-        if (removed) await reload(c.state);
-    }
-
-    async function setNow(c: Ctx, patch: { channelId?: string | null; roleId?: string | null }): Promise<void> {
-        const { biome } = c.state;
+    /** Saves one field of the open mode's forward; a cleared channel asks to stop it. */
+    async function save(c: Ctx, patch: { channelId?: string | null; roleId?: string | null; delayS?: number }): Promise<void> {
+        const { biome, mode } = c.state;
         if (!biome) return;
-        const current = c.state.forwards[biome];
+        const current = currentForward(c.state, biome);
         const channelId = patch.channelId === undefined ? (current?.channel_id ?? null) : patch.channelId;
         if (!channelId) {
-            if (patch.roleId) {
-                await c.notify("Pick the channel first.");
-                return;
-            }
-            if (current) await confirmClear(c, `Stop forwarding ${formatBiomeName(biome)} now?`, () => deps.removeForward(biome));
+            if (patch.roleId || patch.delayS !== undefined) await c.notify("Pick the channel first.");
+            else if (current) await stop(c);
             return;
-        } else {
-            const roleId = patch.roleId === undefined ? (current?.role_id ?? null) : patch.roleId;
-            await deps.setForward(biome, channelId, roleId);
         }
+        const roleId = patch.roleId === undefined ? (current?.role_id ?? null) : patch.roleId;
+        if (mode === "instant") await deps.setForward(biome, channelId, roleId);
+        else await deps.setDelayed(biome, channelId, roleId, patch.delayS ?? c.state.delayed[biome]?.delay_s ?? DEFAULT_DELAY_S);
         await reload(c.state);
     }
 
-    async function setLate(c: Ctx, patch: { channelId?: string | null; roleId?: string | null; delayS?: number }): Promise<void> {
-        const { biome } = c.state;
-        if (!biome) return;
-        const current = c.state.delayed[biome];
-        const channelId = patch.channelId === undefined ? (current?.channel_id ?? null) : patch.channelId;
-        if (!channelId) {
-            if (patch.roleId || patch.delayS !== undefined) {
-                await c.notify("Pick the delayed channel first.");
-                return;
-            }
-            if (current) {
-                await confirmClear(c, `Stop the delayed forward for ${formatBiomeName(biome)}?`, () => deps.removeDelayed(biome));
-            }
-            return;
-        } else {
-            const roleId = patch.roleId === undefined ? (current?.role_id ?? null) : patch.roleId;
-            await deps.setDelayed(biome, channelId, roleId, patch.delayS ?? current?.delay_s ?? DEFAULT_DELAY_S);
-        }
-        await reload(c.state);
-    }
-
-    const stop = async (c: Ctx) => {
-        const { biome } = c.state;
+    /** Asks, then removes the open mode's forward only; the other mode's stays. */
+    async function stop(c: Ctx): Promise<void> {
+        const { biome, mode } = c.state;
         if (!biome) return;
         const name = formatBiomeName(biome);
-        const rare = isRare(biome);
-        const network = showNetworkNotes(c.state) && rare;
-        const delayable = hasDelay(biome);
+        const delayed = mode === "delayed";
+        const body: string[] = [];
+        if (delayed && c.state.forwards[biome]) body.push("Its instant post stays.");
+        if (!delayed && hasDelay(biome) && c.state.delayed[biome]) body.push("Its delayed post stays.");
+        if (!delayed && showNetworkNotes(c.state) && isRare(biome)) body.push(NETWORK_NOTE);
         const stopped = await c.open(
             confirm({
                 name: "biomehunt.forwards-stop",
-                title: `Stop forwarding ${name}?`,
-                body: [
-                    delayable ? "Its Now and delayed forwards both stop." : "Its forward stops.",
-                    ...(network ? [`-# ${NETWORK_NOTE}`] : []),
-                ],
+                title: delayed ? `Stop the delayed post for ${name}?` : `Stop posting ${name}?`,
+                body: body.join("\n"),
                 color: RED,
-                confirmLabel: "Stop forwarding",
+                confirmLabel: delayed ? "Stop delayed post" : "Stop posting",
                 confirmStyle: ButtonStyle.Danger,
                 cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
-                    await deps.removeForward(biome);
-                    await deps.removeDelayed(biome);
-                    return EmbedFormatter.success(`${name} is no longer forwarded.`);
+                    if (delayed) await deps.removeDelayed(biome);
+                    else await deps.removeForward(biome);
+                    return EmbedFormatter.success("Stopped.");
                 },
             }),
             undefined,
@@ -229,17 +194,17 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         if (!stopped) return;
         await reload(c.state);
         c.state.screen = "list";
-    };
+    }
 
     const test = async (c: Ctx) => {
-        const { biome } = c.state;
-        const config = biome ? (c.state.forwards[biome] ?? c.state.delayed[biome]) : undefined;
+        const { biome, mode } = c.state;
+        const config = biome ? currentForward(c.state, biome) : undefined;
         if (!biome || !config) {
             await c.notify("Pick a channel first.");
             return;
         }
         try {
-            await deps.sendTest(biome, c.user.id);
+            await deps.sendTest(biome, mode, c.user.id);
         } catch {
             await c.notify(`I couldn't post in <#${config.channel_id}>.`);
             return;
@@ -250,7 +215,6 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
     // --- Set for all ---
 
     interface AllWrite {
-        kind: "now" | "late";
         biome: string;
         channelId: string;
         roleId: string | null;
@@ -258,47 +222,44 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
     }
 
     /**
-     * What "Set for all" would change, from a fresh read: the writes (only those that differ from what is
-     * stored) and one line per value they would overwrite. Each biome keeps its own Now ping.
+     * What "Set for all" would change in the open mode, from a fresh read: the writes (only those that
+     * differ from what is stored) and one line per value they would overwrite.
      */
     async function planAll(s: ForwardsState): Promise<{ writes: AllWrite[]; lines: string[] }> {
         const d = s.all;
         const { now, late } = await freshRows();
         const nowByBiome = byBiome(now);
         const lateByBiome = byBiome(late);
-        const delay = draftDelay(d);
         const writes: AllWrite[] = [];
         const lines: string[] = [];
         const pings = (roleId: string | null) => (roleId ? `<@&${roleId}>` : "nobody");
         for (const biome of tabBiomes(s.tab)) {
             const name = formatBiomeName(biome);
-            const curNow = nowByBiome[biome];
-            const nowRole = curNow?.role_id ?? null;
-            if (d.channelId && curNow?.channel_id !== d.channelId) {
-                writes.push({ kind: "now", biome, channelId: d.channelId, roleId: nowRole, delayS: 0 });
-                if (curNow) lines.push(`**Now:** ${name} is currently forwarding to <#${curNow.channel_id}>.`);
+            if (s.mode === "instant") {
+                const cur = nowByBiome[biome];
+                if (!d.channelId || cur?.channel_id === d.channelId) continue;
+                writes.push({ biome, channelId: d.channelId, roleId: cur?.role_id ?? null, delayS: 0 });
+                if (cur) lines.push(`${name} is posted in <#${cur.channel_id}> now.`);
+                continue;
             }
-            if (!tabHasDelay(s.tab)) continue;
             const cur = lateByBiome[biome];
-            const channelId = d.lateChannelId ?? cur?.channel_id;
-            const touched = d.lateChannelId !== null || delay !== null || (d.copyPings && cur !== undefined);
-            if (!channelId || !touched) continue;
-            const roleId = d.copyPings ? nowRole : (cur?.role_id ?? null);
-            const delayS = delay ?? cur?.delay_s ?? DEFAULT_DELAY_S;
+            const channelId = d.channelId ?? cur?.channel_id;
+            if (!channelId) continue;
+            const roleId = d.samePings ? (nowByBiome[biome]?.role_id ?? null) : (cur?.role_id ?? null);
+            const delayS = d.delayS ?? cur?.delay_s ?? DEFAULT_DELAY_S;
             if (cur && cur.channel_id === channelId && cur.role_id === roleId && cur.delay_s === delayS) continue;
-            writes.push({ kind: "late", biome, channelId, roleId, delayS });
+            writes.push({ biome, channelId, roleId, delayS });
             if (!cur) continue;
-            if (cur.channel_id !== channelId || cur.delay_s !== delayS) {
-                lines.push(`**After a delay:** ${name} is currently forwarding to <#${cur.channel_id}> after ${cur.delay_s}s.`);
-            }
-            if (cur.role_id !== roleId) lines.push(`**After a delay:** ${name} pings ${pings(roleId)} instead of ${pings(cur.role_id)}.`);
+            if (cur.channel_id !== channelId || cur.delay_s !== delayS)
+                lines.push(`${name} is posted in <#${cur.channel_id}> after ${cur.delay_s} seconds now.`);
+            if (cur.role_id !== roleId) lines.push(`${name} will ping ${pings(roleId)} instead of ${pings(cur.role_id)}.`);
         }
         return { writes, lines };
     }
 
     async function applyWrites(s: ForwardsState, writes: AllWrite[]): Promise<void> {
         for (const w of writes) {
-            if (w.kind === "now") await deps.setForward(w.biome, w.channelId, w.roleId);
+            if (s.mode === "instant") await deps.setForward(w.biome, w.channelId, w.roleId);
             else await deps.setDelayed(w.biome, w.channelId, w.roleId, w.delayS);
         }
         await reload(s);
@@ -338,9 +299,11 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
 
     return defineView<ForwardsState, void, ForwardsInput>({
         name: "biomehunt.forwards",
-        initial: async () => {
+        initial: async (input) => {
             const state: ForwardsState = {
                 screen: "list",
+                mode: "instant",
+                setup: input.setup ?? false,
                 tab: "rare",
                 page: 0,
                 biome: null,
@@ -356,6 +319,15 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         render: renderForwards,
         on: {
             ...paginationHandlers<ForwardsState>({ pages: (s) => forwardPages(s.tab) }),
+            ...Object.fromEntries(
+                FORWARD_MODES.map(({ key }) => [
+                    `mode:${key}`,
+                    (c: Ctx) => {
+                        const tab = modeTabs(key).some((t) => t.key === c.state.tab) ? c.state.tab : "rare";
+                        Object.assign(c.state, { mode: key, tab, page: tab === c.state.tab ? c.state.page : 0, screen: "list" });
+                    },
+                ]),
+            ),
             ...Object.fromEntries(
                 FORWARD_TABS.map((t) => [
                     `tab:${t.key}`,
@@ -378,11 +350,9 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
                 c.state.screen = "list";
             },
 
-            nowChannel: (c) => setNow(c, { channelId: c.values[0] ?? null }),
-            nowRole: (c) => setNow(c, { roleId: c.values[0] ?? null }),
-            lateChannel: (c) => setLate(c, { channelId: c.values[0] ?? null }),
-            lateRole: (c) => setLate(c, { roleId: c.values[0] ?? null }),
-            lateDelay: (c) => setLate(c, { delayS: Number(c.values[0]) }),
+            channel: (c) => save(c, { channelId: c.values[0] ?? null }),
+            role: (c) => save(c, { roleId: c.values[0] ?? null }),
+            delay: (c) => save(c, { delayS: Number(c.values[0]) }),
             test,
             stop,
 
@@ -390,17 +360,14 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
                 c.state.all = emptyDraft();
                 c.state.screen = "all";
             },
-            allNow: (c) => {
+            allChannel: (c) => {
                 c.state.all.channelId = c.values[0] ?? null;
-            },
-            allLate: (c) => {
-                c.state.all.lateChannelId = c.values[0] ?? null;
             },
             allDelay: (c) => {
                 c.state.all.delayS = Number(c.values[0]);
             },
-            allCopy: (c) => {
-                c.state.all.copyPings = !c.state.all.copyPings;
+            allSame: (c) => {
+                c.state.all.samePings = !c.state.all.samePings;
             },
             apply,
         },

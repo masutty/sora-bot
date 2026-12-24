@@ -34,6 +34,7 @@ import { forwardBiome } from "../services/forward.service";
 import { requireMerchant } from "../services/merchant-admin.service";
 import { fetchReferencedMessage } from "../services/message-reference.service";
 import { parseRelayGuildIds } from "../services/network-publish.service";
+import { loadStaffRoles } from "../services/staff.service";
 import { type BiomeCategory, BiomeHuntError, type ParsedEvent } from "../types";
 import { parseReportView } from "../views/parse-report.view";
 import { biomeAdminSubcommandGroup, respondBiomeAdminAutocomplete, runBiomeAdminSubcommand } from "./biome-admin";
@@ -588,6 +589,7 @@ async function runStaleCleanup(ctx: CommandContext, client: BotClient, guildId: 
             onConfirm: async () => {
                 const guildIds = targets.map((g) => g.guild_id);
                 const deleted = await deleteGuildData(guildIds);
+                await loadStaffRoles();
                 logger.info(`Deleted hunting data for ${deleted} guild(s): ${guildIds.join(", ")}`);
                 return EmbedFormatter.success(`Deleted hunting data for ${deleted} guild(s).`);
             },

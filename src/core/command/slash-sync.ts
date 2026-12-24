@@ -30,23 +30,31 @@ export function globalBodies(commands: CommandDefinition[]): SlashBody[] {
     });
 }
 
-function forServer(commands: CommandDefinition[]): SlashBody[] {
+function forServer(commands: CommandDefinition[], guildId: string): SlashBody[] {
     return commands.flatMap((cmd) => {
         const json = buildSlashJson(cmd);
         if (!json) return [];
         // Discord accepts `contexts` on global commands only.
         const { contexts: _contexts, ...body } = json;
+        // Discord would hide it from the server's staff roles; the guard refuses everyone else.
+        if (cmd.staff?.openIn(guildId)) delete body.default_member_permissions;
         return [body as SlashBody];
     });
 }
 
 export function guildBodies(commands: CommandDefinition[], guildId: string): SlashBody[] {
-    return forServer(commands.filter((cmd) => perServer(cmd) && isListed(cmd, guildId)));
+    return forServer(
+        commands.filter((cmd) => perServer(cmd) && isListed(cmd, guildId)),
+        guildId,
+    );
 }
 
 /** Everything the development server shows: global commands are left alone there. */
 export function devBodies(commands: CommandDefinition[], guildId: string): SlashBody[] {
-    return forServer(commands.filter((cmd) => isListed(cmd, guildId)));
+    return forServer(
+        commands.filter((cmd) => isListed(cmd, guildId)),
+        guildId,
+    );
 }
 
 export interface SlashSyncDeps {

@@ -14,6 +14,7 @@ import {
 import { roleDangerIn } from "../views/role-check";
 import type { ShopAdminDeps } from "../views/shop-admin.view";
 import { defaultShopDeps } from "./shop-deps.service";
+import { handOutProblem } from "./staff.service";
 
 /**
  * The real wiring of `/admin shop`. Lives apart from the view so a test that imports the view
@@ -38,5 +39,6 @@ export function defaultShopAdminDeps(client: BotClient, guild: Guild): ShopAdmin
         economyOn: (guildId) => shop.economyOn(guildId),
         checkRole: (guildId, roleId) => shop.checkRole(guildId, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
+        handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
     };
 }

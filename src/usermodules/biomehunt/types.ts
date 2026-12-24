@@ -62,6 +62,12 @@ export interface GuildRolesConfig {
     inactive: string | null;
 }
 
+/** What a staff role opens: every menu, or the moderation ones. */
+export type StaffLevel = "admin" | "mod";
+
+/** The server's staff roles, by level. */
+export type StaffRoles = Record<StaffLevel, string[]>;
+
 export interface UserRow {
     id: number;
     guild_id: string;
@@ -136,6 +142,21 @@ export interface QuotaRoleRow {
     access_duration_days: number | null;
     created_at: Date;
     updated_at: Date;
+}
+
+/** The macro time every member needs each fixed week. It only informs: nobody is removed for missing it. */
+export interface WeeklyMinimum {
+    guild_id: string;
+    target_seconds: number;
+    /** 0 = Sunday. */
+    close_day_utc: number;
+    close_hour_utc: number;
+    exempt_role_ids: string[];
+    exempt_user_ids: string[];
+    remind: boolean;
+    next_close_at: Date;
+    /** This week's reminder went out, or was skipped. */
+    reminded: boolean;
 }
 
 export interface UserQuotaRoleRow {

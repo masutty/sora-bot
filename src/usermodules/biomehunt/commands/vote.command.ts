@@ -1,6 +1,7 @@
 import { SlashCommandBuilder } from "discord.js";
 import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
+import { STAFF_ACCESS, staffAccess } from "../services/staff.service";
 import { checkVoteChoices, openReviewQueue, openVoteReview, requireVoteIdOfMessage } from "../views/vote-review.open";
 
 /**
@@ -13,6 +14,8 @@ export default defineCommand({
     category: CommandCategory.ADMIN,
     showOnHelp: true,
     adminOnly: true,
+    staff: staffAccess(() => true),
+    access: STAFF_ACCESS,
     guildOnly: true,
     onMissingSubcommand: "run",
 

@@ -123,3 +123,12 @@ test("a slash-only subcommand shows as slash on a prefix search", async () => {
 test("a context-menu command shows where to find it", async () => {
     expect(await usages([cmd({ name: "Manage member", contextMenu: "user" })], "manage")).toEqual(["Apps → Manage member"]);
 });
+
+test("a staff role finds only the subcommands it opens", async () => {
+    const staffed = {
+        ...shop,
+        adminOnly: true,
+        staff: { openIn: () => true, allows: (_m: GuildMember, path: string | null) => path !== "shop" },
+    };
+    expect(await usages([staffed], "seeds")).toEqual(["/bh balance"]);
+});

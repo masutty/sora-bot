@@ -34,6 +34,18 @@ export enum CommandCategory {
 /** Where a command (or one subcommand) can be invoked. */
 export type CommandModes = "both" | "slash" | "prefix";
 
+/** Who besides Administrator may use an `adminOnly` command, through roles the server picked. */
+export interface StaffAccess {
+    /**
+     * The server picked such roles: there, `/` and Apps show the command to everyone (Discord can't
+     * filter by role) and the guard refuses the rest. Read while building the slash body, so it can't
+     * be async; request a slash sync when the answer changes.
+     */
+    openIn(guildId: string): boolean;
+    /** Whether a member without Administrator may run it. `path` is `"sub"`, `"group:sub"`, or null when no subcommand is known (help, search). */
+    allows(member: GuildMember, path: string | null): boolean;
+}
+
 /**
  * A command, declared with `defineCommand`. Write ONE `run(ctx)` - it serves both slash and
  * prefix through `CommandContext` (`ctx.args`, `ctx.reply`, `ctx.defer`). The framework handles,
@@ -79,6 +91,8 @@ export interface CommandDefinitionBase {
     // ── Restrictions ──────────────────────────────────────────────────────────
     botOwnerOnly?: boolean;
     adminOnly?: boolean;
+    /** Opens an `adminOnly` command to roles the server picked. */
+    staff?: StaffAccess;
     permissions?: PermissionResolvable[];
     allowedUsers?: string[];
 

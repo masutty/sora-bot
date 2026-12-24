@@ -1,7 +1,8 @@
-import { MessageFlags, PermissionFlagsBits } from "discord.js";
+import { MessageFlags } from "discord.js";
 import { defineComponent, type RunViewOptions, runView } from "@/define";
 import { normalizePurchaseCode } from "../constants/shop.constants";
 import type { ShopDeps } from "../services/shop.service";
+import { clickerLevel } from "../services/staff.service";
 import { purchaseCardView, SHOP_MANAGE_PREFIX } from "../views/shop-purchase.view";
 
 /**
@@ -13,7 +14,7 @@ export function shopManageComponent(deps?: ShopDeps, viewTransport?: RunViewOpti
         prefix: SHOP_MANAGE_PREFIX,
         handle: async (interaction, parts, client) => {
             if (!interaction.isButton()) return;
-            if (!interaction.memberPermissions?.has(PermissionFlagsBits.Administrator)) {
+            if (clickerLevel(interaction) !== "admin") {
                 await interaction.reply({ content: "Only admins can manage purchases.", flags: MessageFlags.Ephemeral });
                 return;
             }

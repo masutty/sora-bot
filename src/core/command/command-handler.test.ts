@@ -108,3 +108,37 @@ test("a stale slash command gets a private refusal, and autocomplete an empty li
     expect(await interact("autocomplete")).toEqual([[]]);
     expect(ran).toEqual([]);
 });
+
+test("autocomplete gives nothing to someone the command would refuse", async () => {
+    const ran: string[] = [];
+    const secret = {
+        name: "ban",
+        description: "ban",
+        adminOnly: true,
+        run: async () => {},
+        executeAutocomplete: async () => void ran.push("autocomplete"),
+    } as unknown as CommandDefinition;
+    const client = Object.assign(new EventEmitter(), { commands: { get: () => secret } }) as unknown as BotClient;
+    registerCommandHandlers(client);
+    const ask = async (isAdministrator: boolean) => {
+        const answers: unknown[] = [];
+        client.emit(Events.InteractionCreate, {
+            commandName: "ban",
+            guildId: "g",
+            user: { id: "u" },
+            member: { permissions: { has: () => isAdministrator } },
+            isAutocomplete: () => true,
+            isChatInputCommand: () => false,
+            isContextMenuCommand: () => false,
+            isUserContextMenuCommand: () => false,
+            isMessageContextMenuCommand: () => false,
+            respond: async (p: unknown) => void answers.push(p),
+        } as never);
+        await settle();
+        return answers;
+    };
+    expect(await ask(false)).toEqual([[]]);
+    expect(ran).toEqual([]);
+    await ask(true);
+    expect(ran).toEqual(["autocomplete"]);
+});

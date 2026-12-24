@@ -1,4 +1,4 @@
-import { MessageFlags, PermissionFlagsBits } from "discord.js";
+import { MessageFlags } from "discord.js";
 import { config } from "@/config";
 import type { BotClient } from "@/core/bot-client";
 import { defineComponent } from "@/define";
@@ -10,6 +10,7 @@ import {
     defaultNetworkVoteDeps,
     scheduleMirrorRefresh,
 } from "../services/network-vote.service";
+import { clickerLevel } from "../services/staff.service";
 import { VoteChoice } from "../types";
 import { NETWORK_VOTE_PREFIX } from "../views/network-mirror.view";
 
@@ -98,8 +99,7 @@ export function networkVoteComponent(deps: NetworkVoteComponentDeps = defaultNet
                 return;
             }
 
-            // A server's owner always has Administrator in the interaction's computed permissions.
-            const canVoteOnOwnFind = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
+            const canVoteOnOwnFind = clickerLevel(interaction) === "admin";
             const result = await deps.cast(client, postId, interaction.user.id, guildId, choice, canVoteOnOwnFind);
             await interaction.editReply({ content: answer(result, choice) });
         },

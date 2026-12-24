@@ -50,11 +50,13 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
     categoryIds: ["cat1"],
     autoDelete: false,
     clearProfileOnAutoDelete: false,
+    staffRoles: { admin: [], mod: [] },
+    canEditStaff: false,
     ...over,
 });
 
 /** Fake deps that only record their calls. */
-function fakeDeps(opts: { canAssign?: boolean; reloaded?: SettingsInput } = {}) {
+function fakeDeps(opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?: string; reloaded?: SettingsInput } = {}) {
     const calls: unknown[][] = [];
     const rec =
         <T>(name: string, ret?: T) =>
@@ -77,6 +79,9 @@ function fakeDeps(opts: { canAssign?: boolean; reloaded?: SettingsInput } = {}) 
         sendLogTest: rec("sendLogTest", "Test posted in <#c9>."),
         forceCounterUpdate: rec("forceCounterUpdate", "Live counter updated."),
         resetGuildConfig: rec("resetGuildConfig"),
+        saveStaffRoles: rec("saveStaffRoles"),
+        isAdministrator: async () => opts.discordAdmin ?? true,
+        handOutProblem: async () => opts.refusal ?? null,
         canAssignRole: () => opts.canAssign ?? true,
         reload: async () => opts.reloaded ?? baseInput(),
         counts: async () => ({ active: 12, idle: 4, inactive: 31 }),
@@ -104,23 +109,44 @@ test("opens on not-ready when there's no category", async () => {
     const t = text(fake.lastPayload());
     expect(t).toContain("NOT READY YET");
     expect(t).toContain("Macro channels");
-    expect(t).not.toContain("Status roles");
+    expect(t).not.toContain("**Roles**");
 
     await fake.emit(fake.click("showAll", OWNER));
-    expect(text(fake.lastPayload())).toContain("Status roles");
+    expect(text(fake.lastPayload())).toContain("**Roles**");
 });
 
 test("overview shows each setting in plain words", async () => {
     const { fake } = await open(baseInput({ roles: { active: "r1", idle: null, inactive: null }, counterChannelId: "c9" }));
     const t = text(fake.lastPayload());
+    expect(t).toContain("**Roles**\n🟢 <@&r1>  🟡 no role  🔴 no role");
+    expect(t).toContain("**Macro channels**\n<#cat1>");
+    expect(t).toContain("**Live counter**\n<#c9>");
+    expect(t).not.toContain("A session ends");
+});
+
+test("Advanced holds the activity times, full categories and reset, and Back returns to the overview", async () => {
+    const { fake } = await open();
+    await fake.emit(fake.click("edit:advanced", OWNER));
+    const t = text(fake.lastPayload());
     expect(t).toContain("A session ends `20m` after the last macro message. Idle `30m` after a session ends, inactive after `24h`.");
-    expect(t).toContain("🟢 <@&r1> · 🟡 no role · 🔴 no role");
-    expect(t).toContain("New channels go in <#cat1>.");
-    expect(t).toContain("In <#c9>");
+    expect(t).toContain("**New category when all are full**");
+    expect(t).toContain("**Reset all settings**");
+    await fake.emit(fake.click("back", OWNER));
+    expect(text(fake.lastPayload())).toContain("## Settings");
+});
+
+test("rolesOnly opens on Roles and Back ends the view", async () => {
+    const { fake, calls } = await open(baseInput({ rolesOnly: true }));
+    expect(text(fake.lastPayload())).toContain("## Roles");
+    await fake.emit(fake.click("role:active", OWNER, ["r1"]));
+    expect(calls).toEqual([["setGuildRoleForStatus", GUILD, "active", "r1"]]);
+    await fake.emit(fake.click("back", OWNER));
+    expect(fake.closed).toBe(1);
 });
 
 test("activity form saves minutes/hours as seconds; empty fields use defaults", async () => {
     const { fake, calls } = await open();
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "edit:activity", { gap: "", idle: "45", inactive: "" });
     expect(calls).toEqual([["updateThresholds", GUILD, 1200, 2700, 86400]]);
     expect(fake.modals.at(-1)?.spec.text).toContain("Leave a field empty to use the default.");
@@ -129,6 +155,7 @@ test("activity form saves minutes/hours as seconds; empty fields use defaults", 
 
 test("activity form refuses bad input", async () => {
     const { fake, calls } = await open();
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "edit:activity", { gap: "", idle: "abc", inactive: "" });
     expect(fake.notifies.at(-1)?.content).toContain("Idle");
     expect(calls).toHaveLength(0);
@@ -168,7 +195,7 @@ test("macro channels select saves only the difference", async () => {
 
 test("auto-create switch flips", async () => {
     const { fake, calls } = await open();
-    await fake.emit(fake.click("edit:channels", OWNER));
+    await fake.emit(fake.click("edit:advanced", OWNER));
     expect(comp(fake.lastPayload(), "autocreate").label).toBe("Turn on");
     await fake.emit(fake.click("autocreate", OWNER));
     expect(calls).toEqual([["updateAutoCreateCategories", GUILD, true]]);
@@ -255,17 +282,19 @@ test("log channel row and screen", async () => {
 
 test("log channel row shows the channel", async () => {
     const { fake } = await open(baseInput({ logChannelId: "c9" }));
-    expect(text(fake.lastPayload())).toContain("**Log channel**\nProblems are posted in <#c9>.");
+    expect(text(fake.lastPayload())).toContain("**Log channel**\n<#c9>");
 });
 
 test("reset all clears the log channel", async () => {
     const { fake } = await open(baseInput({ logChannelId: "c9" }), { reloaded: baseInput({ logChannelId: null, categoryIds: ["cat1"] }) });
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "reset", { confirm: "reset" });
     expect(text(fake.lastPayload())).toContain("**Log channel**\nOff");
 });
 
 test("reset needs the word reset", async () => {
     const { fake, calls } = await open();
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "reset", { confirm: "nope" });
     expect(calls).toHaveLength(0);
     expect(fake.notifies).toHaveLength(1);
@@ -280,6 +309,7 @@ test("reset needs the word reset", async () => {
 
 test("reset reloads the settings and lands on the not-ready screen", async () => {
     const { fake } = await open(baseInput(), { reloaded: baseInput({ categoryIds: [] }) });
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "reset", { confirm: "reset" });
     expect(text(fake.lastPayload())).toContain("NOT READY YET");
 });
@@ -310,8 +340,47 @@ test("durations show as hours, and Back from What it does returns to Auto-delete
 
 test("activity form is prefilled with the current values, so editing one keeps the others", async () => {
     const { fake, calls } = await open(baseInput({ gapS: 900, idleS: 1800, inactiveS: 48 * 3600 }));
+    await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "edit:activity", { gap: "15", idle: "45", inactive: "48" });
     const fields = fake.modals.at(-1)?.spec.fields ?? [];
     expect(fields.map((f) => f.value)).toEqual(["15", "30", "48"]);
     expect(calls).toEqual([["updateThresholds", GUILD, 900, 2700, 172800]]);
+});
+
+test("Discord administrators get the Staff tab, and a pick is saved per level", async () => {
+    const { fake, calls } = await open(baseInput({ canEditStaff: true }));
+    await fake.emit(fake.click("edit:roles", OWNER));
+    expect(text(fake.lastPayload())).toContain("Who can use the bot's staff menus.");
+    await fake.emit(fake.click("staff:mod", OWNER, ["m1", "m2"]));
+    expect(calls).toEqual([["saveStaffRoles", "mod", ["m1", "m2"]]]);
+    await fake.emit(fake.click("staff:admin", OWNER, [GUILD]));
+    expect(calls).toHaveLength(1);
+    expect(fake.notifies.at(-1)?.content).toContain("That role is everyone");
+    await fake.emit(fake.click("roles:activity", OWNER));
+    expect(text(fake.lastPayload())).toContain("Macro active");
+    await fake.emit(fake.click("back", OWNER));
+    expect(text(fake.lastPayload())).toContain("Staff <@&m1> <@&m2>");
+});
+
+test("a staff administrator sees only the activity roles", async () => {
+    const { fake } = await open(baseInput({ staffRoles: { admin: ["a1"], mod: [] } }));
+    expect(text(fake.lastPayload())).not.toContain("<@&a1>");
+    await fake.emit(fake.click("edit:roles", OWNER));
+    expect(text(fake.lastPayload())).toContain("Macro active");
+    expect(flatten(fake.lastPayload()).some((c) => c.label === "Staff")).toBe(false);
+});
+
+test("staff roles don't change once Discord's Administrator is gone", async () => {
+    const { fake, calls } = await open(baseInput({ canEditStaff: true }), { discordAdmin: false });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("staff:admin", OWNER, ["a1"]));
+    expect(calls).toEqual([]);
+});
+
+test("a role its picker couldn't give is refused as a status role", async () => {
+    const { fake, calls } = await open(baseInput(), { refusal: "Your highest role is not above that role." });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("role:active", OWNER, ["r1"]));
+    expect(calls).toEqual([]);
+    expect(fake.notifies.at(-1)?.content).toContain("Your highest role");
 });

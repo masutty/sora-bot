@@ -15,7 +15,8 @@ import { getLeaderboard } from "../repository/activity.repository";
 import type { getUserBadges } from "../repository/badges.repository";
 import { getGuildUserCounts, getUsersByGuildStatus } from "../repository/users.repository";
 import { badgeEmojis, findsInSession } from "../services/rare-finds.service";
-import type { ActivitySessionRow, ActivityStatus, BiomeCategory, RareFind, UserRow } from "../types";
+import { formatHm, isExempt } from "../services/weekly-minimum.service";
+import type { ActivitySessionRow, ActivityStatus, BiomeCategory, RareFind, UserRow, WeeklyMinimum } from "../types";
 import { merchantBlock } from "./session-end.view";
 
 export const SESSIONS_PER_PAGE = 10;
@@ -45,6 +46,8 @@ export interface ProfileData {
     channelId: string | null;
     flower: string | null;
     quotaSummaryLines: string[];
+    /** The server's weekly minimum and what the member did this week. */
+    weekly?: { minimum: WeeklyMinimum; activeSeconds: number } | null;
     badges: Awaited<ReturnType<typeof getUserBadges>>;
     sessions: ActivitySessionRow[];
     /** Every rare find of the user, fake ones included. */
@@ -172,6 +175,16 @@ export function buildQuotasTabContainer(member: GuildMember, data: ProfileData):
         ),
     );
     addDivider(container);
+    if (data.weekly && !isExempt(data.weekly.minimum, member.id, [...member.roles.cache.keys()])) {
+        const { minimum, activeSeconds: thisWeek } = data.weekly;
+        const mark = thisWeek >= minimum.target_seconds ? "✅" : "⏳";
+        container.addTextDisplayComponents((td) =>
+            td.setContent(
+                `**Weekly minimum**\n${mark} \`${formatHm(thisWeek)}\` of \`${formatHm(minimum.target_seconds)}\`, closes <t:${unix(minimum.next_close_at)}:R>`,
+            ),
+        );
+        addDivider(container);
+    }
     container.addTextDisplayComponents((td) =>
         td.setContent(quotaSummaryLines.length === 0 ? "-# There's no quotas to meet in this server!" : quotaSummaryLines.join("\n")),
     );

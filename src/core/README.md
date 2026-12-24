@@ -114,7 +114,7 @@ export default defineCommand({
 
 Write **one** `run(ctx)` — it serves both slash and prefix invocations through the same
 `CommandContext`. The framework handles, before `run` is called: `guildOnly`, guards
-(`botOwnerOnly`/`adminOnly`/`allowedUsers`/`permissions`), prefix usage for a missing/unknown
+(`botOwnerOnly`/`adminOnly` with an optional `staff`/`allowedUsers`/`permissions`), prefix usage for a missing/unknown
 subcommand, and `modes`/`subcommandModes`. After `run` returns or throws: a thrown
 `UserFacingError` is shown verbatim; anything else is logged and answered with a generic quip.
 

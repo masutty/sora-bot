@@ -4,7 +4,7 @@ import { getAllBiomes, resetBiomeRegistry, setBiomeRegistry } from "../constants
 import { type BiomeDelayedForwardRow, type BiomeForwardRow, NetworkStatus } from "../types";
 import { buildTestForwardPost } from "./forward-post.view";
 import { FORWARDS_PER_PAGE, tabBiomes } from "./forwards.screens";
-import { type ForwardsDeps, forwardsView } from "./forwards.view";
+import { type ForwardsDeps, type ForwardsInput, forwardsView } from "./forwards.view";
 
 const OWNER = "owner";
 const GUILD = "g1";
@@ -93,18 +93,18 @@ function fakeDeps(setup: Setup = {}) {
         },
         canPost: async (channelId) => !(setup.blocked ?? []).includes(channelId),
         networkStatus: async () => setup.network ?? NetworkStatus.NONE,
-        sendTest: async (biome, adminId) => {
+        sendTest: async (biome, mode, adminId) => {
             if (setup.failTest) throw new Error("nope");
-            calls.push(["sendTest", biome, adminId]);
+            calls.push(["sendTest", biome, mode, adminId]);
         },
     };
     return { deps, calls, data };
 }
 
-async function open(setup: Setup = {}) {
+async function open(setup: Setup = {}, input: ForwardsInput = {}) {
     const { deps, calls, data } = fakeDeps(setup);
     const fake = createFakeViewTransport();
-    void fake.run(forwardsView(deps), undefined, OWNER);
+    void fake.run(forwardsView(deps), input, OWNER);
     await fake.flush();
     return { fake, calls, data };
 }
@@ -137,35 +137,74 @@ test("disabled biomes are skipped and pages hold five", async () => {
     expect(flatten(fake.lastPayload()).filter((c) => c.custom_id?.includes(":edit:")).length).toBeLessThanOrEqual(FORWARDS_PER_PAGE);
 });
 
-test("rare tab opens first and shows both lines of a row", async () => {
+/** Every component of a message, containers and accessories included - what Discord's limit of 40 counts. */
+const size = (payload: ViewPayload) => flatten(payload).filter((c) => (c as { type?: number }).type !== undefined).length;
+
+const edit = async (fake: Awaited<ReturnType<typeof open>>["fake"], biome: string) =>
+    fake.emit(fake.click(`edit:${rareSlot(biome)}`, OWNER));
+const delayedMode = async (fake: Awaited<ReturnType<typeof open>>["fake"]) => fake.emit(fake.click("mode:delayed", OWNER));
+
+test("opens on instant rare posts; each mode shows only its own", async () => {
     const { fake } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")], delayed: [late("GLITCHED", "c2", "r2", 30)] });
-    const t = text(fake.lastPayload());
-    expect(t).toContain("**Forwards · Rare**");
-    expect(t).toContain("**Glitched**\nNow → <#c1> · <@&r1>\nAfter 30s → <#c2> · <@&r2>");
+    expect(text(fake.lastPayload())).toContain("**Instant posts**");
+    expect(text(fake.lastPayload())).toContain("**Glitched**\n<#c1> <@&r1>");
+    expect(text(fake.lastPayload())).not.toContain("<#c2>");
+    await delayedMode(fake);
+    expect(text(fake.lastPayload())).toContain("**Delayed posts**");
+    expect(text(fake.lastPayload())).toContain("**Glitched**\n<#c2> <@&r2>\nAfter 30 seconds");
+    expect(text(fake.lastPayload())).not.toContain("<#c1>");
 });
 
-test('delayed-only row shows "not forwarded"', async () => {
-    const { fake } = await open({ delayed: [late("GLITCHED", "c2", "r2", 45)] });
-    expect(text(fake.lastPayload())).toContain("**Glitched**\nNow → not forwarded\nAfter 45s → <#c2> · <@&r2>");
+test("Delayed only lists Rare and Merchants, and leaves a tab it doesn't have", async () => {
+    const { fake } = await open();
+    await fake.emit(fake.click("tab:biome", OWNER));
+    await fake.emit(fake.click("next", OWNER));
+    await delayedMode(fake);
+    const k = keys(fake.lastPayload());
+    expect(k.filter((x) => x.startsWith("tab:"))).toEqual(["tab:rare", "tab:merchant"]);
+    expect(text(fake.lastPayload())).toContain("**Glitched**");
 });
 
-test("a biome without forwards says so and offers Set up", async () => {
+test("the open mode and tab stay enabled", async () => {
+    const { fake } = await open();
+    expect(component(fake.lastPayload(), "mode:instant")?.disabled).toBeFalsy();
+    expect(component(fake.lastPayload(), "tab:rare")?.disabled).toBeFalsy();
+});
+
+test("the fullest list fits Discord's 40 components", async () => {
+    const { fake } = await open({ network: NetworkStatus.MEMBER });
+    for (const tab of ["weather", "biome", "event", "rare", "merchant"]) {
+        await fake.emit(fake.click(`tab:${tab}`, OWNER));
+        expect(size(fake.lastPayload())).toBeLessThanOrEqual(40);
+    }
+    await fake.emit(fake.click("tab:biome", OWNER));
+    expect(keys(fake.lastPayload())).toContain("next");
+});
+
+test("opened from the setup: instant only, and a button back to it", async () => {
+    const { fake } = await open({}, { setup: true });
+    expect(keys(fake.lastPayload()).some((k) => k.startsWith("mode:"))).toBe(false);
+    expect(component(fake.lastPayload(), "close")?.label).toBe("Back to setup");
+    await fake.emit(fake.click("close", OWNER));
+    expect(fake.closed).toBe(1);
+});
+
+test("a biome without a post says so and offers Set up", async () => {
     const { fake } = await open({ forwards: [fwd("GLITCHED", "c1")] });
-    expect(text(fake.lastPayload())).toContain("**Dreamspace**\n-# Not forwarded");
+    expect(text(fake.lastPayload())).toContain("**Dreamspace**\n-# Not posted");
     expect(labels(fake.lastPayload())).toEqual(expect.arrayContaining(["Edit", "Set up"]));
 });
 
-test("network note hidden when status is none", async () => {
-    const { fake } = await open({ network: NetworkStatus.NONE });
-    expect(text(fake.lastPayload())).not.toContain("The Network needs");
-    expect(text(fake.lastPayload())).toContain("Not forwarded");
-});
-
-test("network note shows for pending and member, on rare only", async () => {
+test("network note shows for pending and member, on instant rare only", async () => {
+    const none = await open({ network: NetworkStatus.NONE });
+    expect(text(none.fake.lastPayload())).not.toContain("The Network needs");
     for (const network of [NetworkStatus.PENDING, NetworkStatus.MEMBER]) {
         const { fake } = await open({ network, forwards: [fwd("GLITCHED", "c1")] });
-        expect(text(fake.lastPayload())).toContain("**Dreamspace**\n⚠️ Not forwarded\n-# The Network needs a forward for every rare biome.");
+        expect(text(fake.lastPayload())).toContain("**Dreamspace**\n⚠️ Not posted\n-# The Network needs a forward for every rare biome.");
         expect(text(fake.lastPayload())).not.toContain("**Glitched**\n⚠️");
+        await delayedMode(fake);
+        expect(text(fake.lastPayload())).not.toContain("The Network needs");
+        await fake.emit(fake.click("mode:instant", OWNER));
         await fake.emit(fake.click("tab:weather", OWNER));
         expect(text(fake.lastPayload())).not.toContain("The Network needs");
     }
@@ -176,94 +215,105 @@ test("can't-post flagged", async () => {
     expect(text(fake.lastPayload())).toContain("**Cyberspace**\n⚠️ Can't post in <#old>\n-# The bot lost access to this channel.");
 });
 
-test("non-rare editor has no delayed selects", async () => {
-    const weather = tabBiomes("weather");
-    const { fake } = await open();
-    await fake.emit(fake.click("tab:weather", OWNER));
-    await fake.emit(fake.click("edit:0", OWNER));
-    const k = keys(fake.lastPayload());
-    expect(k).toEqual(expect.arrayContaining(["nowChannel", "nowRole"]));
-    expect(k.some((x) => x.startsWith("late"))).toBe(false);
-    expect(weather.length).toBeGreaterThan(0);
-});
-
-test("rare editor is pre-filled and saves each select", async () => {
+test("the instant editor is pre-filled, has no delay and saves each select", async () => {
     const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")], delayed: [late("GLITCHED", "c2", "r2", 30)] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
+    await edit(fake, "GLITCHED");
     const payload = fake.lastPayload();
-    expect(component(payload, "nowChannel")?.min_values).toBe(0);
-    expect(component(payload, "nowChannel")?.default_values?.[0]?.id).toBe("c1");
-    expect(component(payload, "nowRole")?.default_values?.[0]?.id).toBe("r1");
-    expect(component(payload, "lateChannel")?.default_values?.[0]?.id).toBe("c2");
-    expect(component(payload, "lateRole")?.default_values?.[0]?.id).toBe("r2");
-    expect(component(payload, "lateDelay")?.options?.find((o) => o.default)?.value).toBe("30");
-
-    await fake.emit(fake.click("nowRole", OWNER, []));
-    await fake.emit(fake.click("lateDelay", OWNER, ["45"]));
-    await fake.emit(fake.click("lateChannel", OWNER, ["c3"]));
+    expect(component(payload, "channel")?.default_values?.[0]?.id).toBe("c1");
+    expect(component(payload, "role")?.default_values?.[0]?.id).toBe("r1");
+    expect(component(payload, "delay")).toBeUndefined();
+    await fake.emit(fake.click("role", OWNER, []));
+    await fake.emit(fake.click("channel", OWNER, ["c3"]));
     expect(calls).toEqual([
         ["setForward", "GLITCHED", "c1", null],
+        ["setForward", "GLITCHED", "c3", null],
+    ]);
+});
+
+test("the delayed editor writes only the delayed post", async () => {
+    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")], delayed: [late("GLITCHED", "c2", "r2", 30)] });
+    await delayedMode(fake);
+    await edit(fake, "GLITCHED");
+    expect(component(fake.lastPayload(), "channel")?.default_values?.[0]?.id).toBe("c2");
+    expect(component(fake.lastPayload(), "delay")?.options?.find((o) => o.default)?.value).toBe("30");
+    await fake.emit(fake.click("delay", OWNER, ["45"]));
+    await fake.emit(fake.click("channel", OWNER, ["c3"]));
+    expect(calls).toEqual([
         ["setDelayed", "GLITCHED", "c2", "r2", 45],
         ["setDelayed", "GLITCHED", "c3", "r2", 45],
     ]);
 });
 
-test("clearing the delayed channel asks, then removes the delayed forward only", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1")], delayed: [late("GLITCHED", "c2", null, 30)] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("lateChannel", OWNER, []));
-    expect(text(fake.lastPayload())).toContain("Stop the delayed forward for Glitched?");
-    expect(calls).toHaveLength(0);
-    await fake.emit(fake.click("yes", OWNER));
-    expect(calls).toEqual([["removeDelayed", "GLITCHED"]]);
-});
-
-test("clearing the Now channel asks, and Cancel keeps the forward", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("nowChannel", OWNER, []));
-    expect(text(fake.lastPayload())).toContain("Stop forwarding Glitched now?");
-    await fake.emit(fake.click("no", OWNER));
-    expect(calls).toHaveLength(0);
-    expect(component(fake.lastPayload(), "nowChannel")?.default_values?.[0]?.id).toBe("c1");
-});
-
-test("clearing the Now channel and confirming removes the Now forward", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("nowChannel", OWNER, []));
-    await fake.emit(fake.click("yes", OWNER));
-    expect(calls).toEqual([["removeForward", "GLITCHED"]]);
-});
-
-test("Cancel on the delayed clear keeps the delayed forward", async () => {
-    const { fake, calls } = await open({ delayed: [late("GLITCHED", "c2", null, 30)] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("lateChannel", OWNER, []));
-    await fake.emit(fake.click("no", OWNER));
-    expect(calls).toHaveLength(0);
-    expect(component(fake.lastPayload(), "lateChannel")?.default_values?.[0]?.id).toBe("c2");
-});
-
-test("a role needs its channel first", async () => {
+test("a new delayed post starts with the default delay", async () => {
     const { fake, calls } = await open();
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("nowRole", OWNER, ["r1"]));
-    expect(fake.notifies.at(-1)?.content).toBe("Pick the channel first.");
+    await delayedMode(fake);
+    await edit(fake, "GLITCHED");
+    await fake.emit(fake.click("channel", OWNER, ["c3"]));
+    expect(calls).toEqual([["setDelayed", "GLITCHED", "c3", null, 30]]);
+});
+
+test("a ping or a delay needs its channel first", async () => {
+    const { fake, calls } = await open();
+    await delayedMode(fake);
+    await edit(fake, "GLITCHED");
+    await fake.emit(fake.click("role", OWNER, ["r1"]));
+    await fake.emit(fake.click("delay", OWNER, ["45"]));
+    expect(fake.notifies.map((n) => n.content)).toEqual(["Pick the channel first.", "Pick the channel first."]);
     expect(calls).toHaveLength(0);
 });
 
-test("send a test passes the clicking admin", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1")] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
+test("clearing the channel asks, and Cancel keeps the post", async () => {
+    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")] });
+    await edit(fake, "GLITCHED");
+    await fake.emit(fake.click("channel", OWNER, []));
+    expect(text(fake.lastPayload())).toContain("Stop posting Glitched?");
+    await fake.emit(fake.click("no", OWNER));
+    expect(calls).toHaveLength(0);
+    expect(component(fake.lastPayload(), "channel")?.default_values?.[0]?.id).toBe("c1");
+});
+
+test("stopping the instant post keeps the delayed one, and the other way round", async () => {
+    const both = { forwards: [fwd("GLITCHED", "c1")], delayed: [late("GLITCHED", "c2", null, 30)] };
+    const instant = await open(both);
+    await edit(instant.fake, "GLITCHED");
+    await instant.fake.emit(instant.fake.click("stop", OWNER));
+    expect(text(instant.fake.lastPayload())).toContain("Its delayed post stays.");
+    await instant.fake.emit(instant.fake.click("yes", OWNER));
+    expect(instant.calls).toEqual([["removeForward", "GLITCHED"]]);
+    expect(text(instant.fake.lastPayload())).toContain("**Glitched**\n-# Not posted");
+
+    const delayed = await open(both);
+    await delayedMode(delayed.fake);
+    await edit(delayed.fake, "GLITCHED");
+    await delayed.fake.emit(delayed.fake.click("stop", OWNER));
+    expect(text(delayed.fake.lastPayload())).toContain("Stop the delayed post for Glitched?");
+    expect(text(delayed.fake.lastPayload())).toContain("Its instant post stays.");
+    await delayed.fake.emit(delayed.fake.click("yes", OWNER));
+    expect(delayed.calls).toEqual([["removeDelayed", "GLITCHED"]]);
+});
+
+test("stopping a rare instant post adds the Network note in the Network", async () => {
+    const { fake } = await open({ network: NetworkStatus.MEMBER, forwards: [fwd("GLITCHED", "c1")] });
+    await edit(fake, "GLITCHED");
+    await fake.emit(fake.click("stop", OWNER));
+    expect(text(fake.lastPayload())).toContain("The Network needs a forward for every rare biome.");
+});
+
+test("a test uses the open mode's channel, never the other one's", async () => {
+    const { fake, calls } = await open({ delayed: [late("GLITCHED", "c2", null, 30)] });
+    await edit(fake, "GLITCHED");
+    expect(component(fake.lastPayload(), "test")?.disabled).toBe(true);
+    await fake.emit(fake.click("back", OWNER));
+    await delayedMode(fake);
+    await edit(fake, "GLITCHED");
     await fake.emit(fake.click("test", OWNER));
-    expect(calls).toEqual([["sendTest", "GLITCHED", OWNER]]);
-    expect(fake.notifies.at(-1)?.content).toBe("Test post sent to <#c1>.");
+    expect(calls).toEqual([["sendTest", "GLITCHED", "delayed", OWNER]]);
+    expect(fake.notifies.at(-1)?.content).toBe("Test post sent to <#c2>.");
 });
 
 test("a failed test says the bot can't post", async () => {
     const { fake } = await open({ forwards: [fwd("GLITCHED", "c1")], failTest: true });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
+    await edit(fake, "GLITCHED");
     await fake.emit(fake.click("test", OWNER));
     expect(fake.notifies.at(-1)?.content).toBe("I couldn't post in <#c1>.");
 });
@@ -277,113 +327,56 @@ test("test post allows no mentions and starts with the test line", () => {
     expect(t).toContain("-# Sent by <@admin1> from /admin forwarding. Nobody was pinged.");
 });
 
-test("stop forwarding removes both", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1")], delayed: [late("GLITCHED", "c2", null, 30)] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("stop", OWNER));
-    expect(text(fake.lastPayload())).toContain("Stop forwarding Glitched?");
-    expect(text(fake.lastPayload())).toContain("Its Now and delayed forwards both stop.");
-    expect(text(fake.lastPayload())).not.toContain("The Network needs");
-    expect(calls).toHaveLength(0);
-    await fake.emit(fake.click("yes", OWNER));
-    expect(calls).toEqual([
-        ["removeForward", "GLITCHED"],
-        ["removeDelayed", "GLITCHED"],
-    ]);
-    expect(text(fake.lastPayload())).toContain("**Glitched**\n-# Not forwarded");
-});
-
-test("stop forwarding adds the Network note for a rare biome in the Network", async () => {
-    const { fake } = await open({ network: NetworkStatus.MEMBER, forwards: [fwd("GLITCHED", "c1")] });
-    await fake.emit(fake.click(`edit:${rareSlot("GLITCHED")}`, OWNER));
-    await fake.emit(fake.click("stop", OWNER));
-    expect(text(fake.lastPayload())).toContain("-# The Network needs a forward for every rare biome.");
-});
-
-test("set for all applies without asking when nothing is overwritten", async () => {
+test("set for all fills the instant posts, keeps pings and doesn't ask when nothing is overwritten", async () => {
     const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")] });
     await fake.emit(fake.click("all", OWNER));
-    expect(text(fake.lastPayload())).toContain("Applies to all 4. Each biome keeps its own ping.");
-    await fake.emit(fake.click("allNow", OWNER, ["c1"]));
+    expect(text(fake.lastPayload())).toContain("Instant posts for all 4. Pings stay as they are.");
+    expect(keys(fake.lastPayload())).not.toContain("allDelay");
+    await fake.emit(fake.click("allChannel", OWNER, ["c1"]));
     await fake.emit(fake.click("apply", OWNER));
-    expect(calls.filter((c) => c[0] === "setForward")).toHaveLength(3);
-    expect(calls).not.toContainEqual(["setForward", "GLITCHED", "c1", "r1"]);
-    expect(text(fake.lastPayload())).toContain("**Forwards · Rare**");
+    expect(calls).toHaveLength(3);
+    expect(calls.every((c) => c[0] === "setForward" && c[1] !== "GLITCHED")).toBe(true);
+    expect(text(fake.lastPayload())).toContain("**Instant posts**");
 });
 
-test("set for all lists only biomes that change", async () => {
-    const { fake, calls } = await open({
-        forwards: [fwd("GLITCHED", "new"), fwd("CYBERSPACE", "old")],
-        delayed: [late("DREAMSPACE", "late-old", null, 45), late("GLITCHED", "late-new", null, 30)],
-    });
+test("set for all lists what it overwrites, from a fresh read", async () => {
+    const { fake, calls, data } = await open({ forwards: [fwd("GLITCHED", "new"), fwd("CYBERSPACE", "new")] });
     await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("allNow", OWNER, ["new"]));
-    await fake.emit(fake.click("allLate", OWNER, ["late-new"]));
-    await fake.emit(fake.click("allDelay", OWNER, ["30"]));
+    await fake.emit(fake.click("allChannel", OWNER, ["new"]));
+    data.forwards = [fwd("GLITCHED", "new"), fwd("CYBERSPACE", "changed-meanwhile", "r1")];
     await fake.emit(fake.click("apply", OWNER));
     const t = text(fake.lastPayload());
     expect(t).toContain("Apply to all 4 rare biomes?");
-    expect(t).toContain("**Now:** Cyberspace is currently forwarding to <#old>.");
-    expect(t).not.toContain("Glitched is currently");
-    expect(t).toContain("**After a delay:** Dreamspace is currently forwarding to <#late-old> after 45s.");
+    expect(t).toContain("Cyberspace is posted in <#changed-meanwhile> now.");
+    expect(t).not.toContain("Glitched is posted");
     expect(calls).toHaveLength(0);
     await fake.emit(fake.click("yes", OWNER));
-    expect(calls.filter((c) => c[0] === "setForward")).toHaveLength(3);
-    expect(calls.filter((c) => c[0] === "setDelayed")).toHaveLength(3);
+    expect(calls).toContainEqual(["setForward", "CYBERSPACE", "new", "r1"]);
+    expect(calls).toHaveLength(3);
 });
 
-test("set for all diff uses a fresh read", async () => {
-    const { fake, data } = await open({ forwards: [fwd("CYBERSPACE", "new")] });
+test("set for all in Delayed writes only delayed posts, with the instant pings when asked", async () => {
+    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "rNow")], delayed: [late("GLITCHED", "c2", "rOld", 45)] });
+    await delayedMode(fake);
     await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("allNow", OWNER, ["new"]));
-    data.forwards = [fwd("CYBERSPACE", "changed-meanwhile")];
+    await fake.emit(fake.click("allChannel", OWNER, ["late"]));
+    await fake.emit(fake.click("allSame", OWNER));
     await fake.emit(fake.click("apply", OWNER));
-    expect(text(fake.lastPayload())).toContain("**Now:** Cyberspace is currently forwarding to <#changed-meanwhile>.");
-});
-
-test("copy Now pings puts each Now role on its delayed forward", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")] });
-    await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("allLate", OWNER, ["late"]));
-    await fake.emit(fake.click("allCopy", OWNER));
-    await fake.emit(fake.click("apply", OWNER));
-    expect(calls).toContainEqual(["setDelayed", "GLITCHED", "late", "r1", 30]);
+    expect(text(fake.lastPayload())).toContain("Glitched is posted in <#c2> after 45 seconds now.");
+    expect(text(fake.lastPayload())).toContain("Glitched will ping <@&rNow> instead of <@&rOld>.");
+    await fake.emit(fake.click("yes", OWNER));
+    expect(calls).toHaveLength(4);
+    expect(calls).toContainEqual(["setDelayed", "GLITCHED", "late", "rNow", 45]);
     expect(calls).toContainEqual(["setDelayed", "DREAMSPACE", "late", null, 30]);
 });
 
 test("set for all with nothing to write says so and stays", async () => {
-    const { fake, calls } = await open();
-    await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("apply", OWNER));
-    expect(fake.notifies.at(-1)?.content).toBe("Nothing to change.");
-    expect(text(fake.lastPayload())).toContain("Set for all");
-    expect(calls).toHaveLength(0);
-});
-
-test("set for all with the same values already stored changes nothing", async () => {
     const { fake, calls } = await open({ forwards: tabBiomes("rare").map((b) => fwd(b, "c1")) });
     await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("allNow", OWNER, ["c1"]));
     await fake.emit(fake.click("apply", OWNER));
-    expect(fake.notifies.at(-1)?.content).toBe("Nothing to change.");
-    expect(calls).toHaveLength(0);
-});
-
-test("copy Now pings lists a delayed role it would change", async () => {
-    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "rNow")], delayed: [late("GLITCHED", "c2", "rOld", 30)] });
-    await fake.emit(fake.click("all", OWNER));
-    await fake.emit(fake.click("allCopy", OWNER));
+    await fake.emit(fake.click("allChannel", OWNER, ["c1"]));
     await fake.emit(fake.click("apply", OWNER));
-    expect(text(fake.lastPayload())).toContain("**After a delay:** Glitched pings <@&rNow> instead of <@&rOld>.");
+    expect(fake.notifies.map((n) => n.content)).toEqual(["Nothing to change.", "Nothing to change."]);
+    expect(text(fake.lastPayload())).toContain("Set for all");
     expect(calls).toHaveLength(0);
-    await fake.emit(fake.click("yes", OWNER));
-    expect(calls).toEqual([["setDelayed", "GLITCHED", "c2", "rNow", 30]]);
-});
-
-test("non-rare set for all has no delayed block", async () => {
-    const { fake } = await open();
-    await fake.emit(fake.click("tab:weather", OWNER));
-    await fake.emit(fake.click("all", OWNER));
-    expect(keys(fake.lastPayload())).not.toContain("allLate");
-    expect(keys(fake.lastPayload())).not.toContain("allCopy");
 });
