@@ -91,14 +91,15 @@ export function webhookDm(
     webhook: { userId: number; channelId: string; url: string },
 ) {
     const { title, text } = DM_REASONS[reason];
+    // Escaped: Discord reads a plain "1." as a list, and leaves a gap below it.
     const lines = [
         `**${title}**`,
         text(`<#${webhook.channelId}>`),
         "",
-        "**1. Copy your webhook**",
+        "**1\\. Copy your webhook**",
         formatCodeblock(webhook.url, ""),
-        "**2. Paste it in your macro's webhook setting**",
-        "**3. Start your macro**",
+        "**2\\. Paste it in your macro's webhook setting**",
+        "**3\\. Start your macro**",
         "",
         "Don't share your webhook. If it leaks, press Regenerate to get a new one.",
     ];
