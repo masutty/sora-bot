@@ -1,9 +1,7 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { slashSync } from "@/core/command/slash-sync";
-import { setModuleEnabled } from "@/core/modules/module-settings";
-import { defineCommand, isModuleEnabled } from "@/define";
+import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
-import { moduleRows, modulesView } from "../views/modules.view";
+import { modulesFor } from "../views/modules.open";
 
 export default defineCommand({
     name: "modules",
@@ -16,14 +14,6 @@ export default defineCommand({
     options: new SlashCommandBuilder().setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
 
     async run(ctx) {
-        const guildId = ctx.guild.id;
-        const view = modulesView(moduleRows(ctx.client.cogs.values()), {
-            isEnabled: (module) => isModuleEnabled(guildId, module),
-            async setEnabled(module, enabled) {
-                await setModuleEnabled(guildId, module, enabled);
-                slashSync(ctx.client).requestSync(guildId);
-            },
-        });
-        await ctx.open(view, undefined);
+        await ctx.open(modulesFor(ctx.client, ctx.guild.id), undefined);
     },
 });
