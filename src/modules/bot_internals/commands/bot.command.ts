@@ -146,9 +146,7 @@ export default defineCommand({
             .addSubcommand((sub) => sub.setName("shutdown").setDescription("Shut down the bot gracefully."))
             .addSubcommand((sub) => sub.setName("version").setDescription("Shows the running version."))
             .addSubcommand((sub) => sub.setName("uptime").setDescription("Shows how long the process has been running."))
-            .addSubcommand((sub) =>
-                sub.setName("invite").setDescription("Generates the bot's invite link (with Administrator permission)."),
-            )
+            .addSubcommand((sub) => sub.setName("invite").setDescription("Generates the bot's invite link."))
             .addSubcommand((sub) => sub.setName("commands").setDescription("Lists registered commands, grouped by cog."))
             .addSubcommand((sub) => sub.setName("servers").setDescription("Lists the servers the bot is in."))
             .addSubcommand((sub) => sub.setName("ping").setDescription("WebSocket and database latency."))

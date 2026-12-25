@@ -57,7 +57,14 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
 
 /** Fake deps that only record their calls. */
 function fakeDeps(
-    opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?: string; reloaded?: SettingsInput; failRole?: string } = {},
+    opts: {
+        canAssign?: boolean;
+        discordAdmin?: boolean;
+        refusal?: string;
+        reloaded?: SettingsInput;
+        failRole?: string;
+        hidden?: string[];
+    } = {},
 ) {
     const calls: unknown[][] = [];
     const rec =
@@ -81,7 +88,7 @@ function fakeDeps(
         sendLogTest: rec("sendLogTest", "Test posted in <#c9>."),
         forceCounterUpdate: rec("forceCounterUpdate", "Live counter updated."),
         resetGuildConfig: rec("resetGuildConfig"),
-        saveStaffRoles: rec("saveStaffRoles"),
+        saveStaffRoles: rec("saveStaffRoles", opts.hidden ?? []),
         createRole: async (kind) => {
             if (opts.failRole === kind) throw new Error("Missing Permissions");
             calls.push(["createRole", kind]);
@@ -426,4 +433,12 @@ test("Create them for me keeps the activity roles it made when a later one fails
 test("the bot's own roles carry its name and no permissions", () => {
     expect(macroRoleOptions("sora", "mod")).toEqual({ name: "sora: Macro Moderator", permissions: [], hoist: false, mentionable: false });
     expect(macroRoleOptions("sora", "active")).toMatchObject({ name: "sora: Macro Active", colors: { primaryColor: 0x3ba55d } });
+});
+
+test("a channel the staff roles couldn't be let into is named, and the roles stay saved", async () => {
+    const { fake, calls } = await open(baseInput({ canEditStaff: true }), { hidden: ["c1"] });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("staff:mod", OWNER, ["m1"]));
+    expect(calls).toEqual([["saveStaffRoles", "mod", ["m1"]]]);
+    expect(fake.notifies.at(-1)?.content).toContain("I couldn't change who sees <#c1>.");
 });

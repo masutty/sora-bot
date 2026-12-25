@@ -26,6 +26,7 @@ import { getGuildUserCounts } from "../repository/users.repository";
 import { forceCounterUpdate } from "../services/guild-config.service";
 import { sendLogTest } from "../services/guild-log.service";
 import { getStaffRoles, handOutProblem, isAdministrator, setStaffRoles } from "../services/staff.service";
+import { syncStaffAccess } from "../services/staff-access.service";
 import type { ActivityStatus, FlagName, GuildRolesConfig, StaffLevel, StaffRoles } from "../types";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
 import { emptyStaffLevels, emptyStatuses, formatHours, renderSettings, STATUSES } from "./settings.screens";
@@ -60,8 +61,11 @@ export interface SettingsDeps {
     roleDanger?(roleId: string): string | null;
     /** Why this person can't have the bot hand out this role, or null. */
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
-    /** Saves a level's staff roles, and refreshes the server's `/` list when that changes who sees it. */
-    saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<void>;
+    /**
+     * Saves a level's staff roles, refreshes the server's `/` list when that changes who sees it, and lets them see
+     * the private channels the bot made. Resolves with the channels where that failed.
+     */
+    saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<string[]>;
     /** Makes one of the bot's own roles and resolves with its id; throws when the bot may not. */
     createRole(kind: MacroRole): Promise<string>;
     /** Discord's own Administrator, read now. */
@@ -144,6 +148,7 @@ async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "can
         getGuildFlags(guildId),
     ]);
     const staff = getStaffRoles(guildId);
+    const role = (id: string | null) => (id && guild.roles.cache.has(id) ? id : null);
     const existing = (ids: string[]) => ids.filter((id) => guild.roles.cache.has(id));
     return {
         guildId,
@@ -154,7 +159,7 @@ async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "can
         autoCreateCategories: config.auto_create_categories,
         counterChannelId: config.counter_channel_id,
         logChannelId: config.log_channel_id,
-        roles,
+        roles: { active: role(roles.active), idle: role(roles.idle), inactive: role(roles.inactive) },
         categoryIds: categories.map((c) => c.discord_category_id),
         autoDelete: flags.AUTO_DELETE_ENABLED,
         clearProfileOnAutoDelete: flags.CLEAR_PROFILE_ON_AUTODELETE,
@@ -183,7 +188,13 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
         handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
         saveStaffRoles: async (level, roleIds) => {
+            const before = getStaffRoles(guild.id)[level];
             if (await setStaffRoles(guild.id, level, roleIds)) slashSync(client).requestSync(guild.id);
+            const { failed } = await syncStaffAccess(
+                guild,
+                before.filter((id) => !roleIds.includes(id)),
+            );
+            return failed;
         },
         createRole: async (kind) => (await guild.roles.create(macroRoleOptions(client.user?.displayName ?? "Bot", kind))).id,
         isAdministrator: (userId) => isAdministrator(guild, userId),
@@ -193,6 +204,11 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
 }
 
 type Ctx = HandlerContext<SettingsState, void>;
+
+const accessProblem = (channelIds: string[]) =>
+    channelIds.length === 0
+        ? null
+        : `I couldn't change who sees ${channelIds.map((id) => `<#${id}>`).join(" ")}. Give me the Manage Roles permission, or change it there yourself.`;
 
 /** Seconds of a form field, the default when it's empty, or `undefined` when it's invalid. */
 function fieldSeconds(raw: string | undefined, unit: "m" | "h", fallback: number): number | undefined {
@@ -333,8 +349,9 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                             await c.notify("That role is everyone. Pick another one.");
                             return;
                         }
-                        await deps.saveStaffRoles(level, c.values);
+                        const problem = accessProblem(await deps.saveStaffRoles(level, c.values));
                         c.state.staffRoles = { ...c.state.staffRoles, [level]: [...c.values] };
+                        if (problem) await c.notify(problem);
                     },
                 ]),
             ),
@@ -354,12 +371,13 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     return id;
                 };
                 let failed = false;
+                const hidden = new Set<string>();
                 if (staff) {
                     for (const level of emptyStaffLevels(s)) {
                         const id = await make(level);
                         failed = !id;
                         if (!id) break;
-                        await deps.saveStaffRoles(level, [id]);
+                        for (const channelId of await deps.saveStaffRoles(level, [id])) hidden.add(channelId);
                         s.staffRoles = { ...s.staffRoles, [level]: [id] };
                     }
                 } else {
@@ -378,6 +396,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     failed
                         ? `I couldn't create ${made.length > 0 ? "the rest" : "them"}. Give me the Manage Roles permission, or pick the roles.`
                         : null,
+                    accessProblem([...hidden]),
                 ].filter(Boolean);
                 if (lines.length > 0) await c.notify(lines.join("\n"));
             },
