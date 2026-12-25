@@ -96,9 +96,9 @@ docker compose logs -f bot
 | Branch | Role |
 |---|---|
 | `dev` | Integration. Work happens here. |
-| `main` | Production. Every merge into `main` deploys automatically. |
+| `main` | Production. A merge alone deploys nothing. |
 
-A deploy is a `dev → main` PR. CI (`.github/workflows/lint.yml`) runs `biome ci` on every PR and push.
+A release is a `dev → main` PR and then a version tag (`vX.Y.Z`) on `main`. The deploy tool watches the tags, and `/bot version` shows the tag that is running. CI (`.github/workflows/lint.yml`) runs `biome ci` on every PR and push.
 
 Before opening the PR:
 
