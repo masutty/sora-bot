@@ -269,7 +269,13 @@ function channelsScreen(s: SettingsState, kit: RenderKit): Parts {
             }),
         ),
     );
-    return [container, backRow(kit)];
+    return [
+        container,
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+            kit.button("menu:linkCategory", (b) => b.setLabel("Link existing channels")),
+            kit.button("back", (b) => b.setLabel("Back")),
+        ),
+    ];
 }
 
 function autoDeleteScreen(s: SettingsState, kit: RenderKit): Parts {

@@ -1,4 +1,4 @@
-import type { Guild, GuildMember, TextChannel } from "discord.js";
+import type { Guild, GuildMember } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { transaction } from "@/database/connection";
 import { getBadgeMeta } from "../constants/badges.constants";
@@ -21,7 +21,7 @@ import {
 } from "../repository/users.repository";
 import { type Badge, BiomeHuntError } from "../types";
 import { revertBiomeRewards, revokeOrphanedBadges } from "./biome-reward.service";
-import { adoptMacroChannel, provisionMacroChannel } from "./macro-channel.service";
+import { provisionMacroChannel } from "./macro-channel.service";
 
 /** Upper bound for `incrementMemberBiome` - guards against a typo'd amount flooding the events table. */
 export const MAX_MANUAL_FINDS = 1000;
@@ -40,46 +40,14 @@ async function deleteDiscordChannel(client: BotClient, channelId: string): Promi
 }
 
 /**
- * Clears any macro channel already registered for this member (channel+webhook only,
- * history/badges/quota untouched) - a no-op if they don't have one. Used so `force-setup` always
- * starts from a clean slate. `keepChannelId` (the channel about to be adopted, if any) is spared
- * from Discord deletion - re-adopting the SAME channel a member already had (e.g. just to refresh
- * the webhook) shouldn't destroy it out from under itself.
+ * Starts clean: a macro channel the member already has is deleted first (channel + webhook only -
+ * history/badges/quota status are untouched). Then creates a new channel+webhook, same as the member
+ * running `/bh setup` themselves, with an optional DM. `linkChannel` is for a channel that already exists.
  */
-async function resetChannelIfAny(client: BotClient, guildId: string, discordUserId: string, keepChannelId?: string): Promise<void> {
-    const user = await getUserByDiscordId(guildId, discordUserId);
-    if (!user) return;
-    const deleted = await deleteMacroChannelOnly(user.id);
-    if (deleted && deleted.channelId !== keepChannelId) await deleteDiscordChannel(client, deleted.channelId);
-}
-
-export interface AdoptParams {
-    channel: TextChannel;
-    webhookUrl: string;
-}
-
-/**
- * Always starts clean: if the member already has a macro channel/webhook registered, it's reset
- * first (channel + webhook only - history/badges/quota status are untouched). Then either:
- * - `adopt` given: registers that existing channel+webhook instead of creating new ones. Response
- *   deliberately never mentions/pings the adopted member - only the calling admin sees it, and
- *   there's nothing here that needs their attention.
- * - `adopt` omitted: creates a brand new channel+webhook, same as the member running `/bh setup`
- *   themselves (existing behavior, including the optional DM).
- */
-export async function forceSetupMember(
-    client: BotClient,
-    guild: Guild,
-    member: GuildMember,
-    dmUser: boolean,
-    adopt: AdoptParams | null,
-): Promise<string> {
-    await resetChannelIfAny(client, guild.id, member.id, adopt?.channel.id);
-
-    if (adopt) {
-        const result = await adoptMacroChannel(guild, member, adopt.channel, adopt.webhookUrl);
-        return `Channel <#${result.channelId}> adopted for \`${member.user.username}\` - renamed and registered. They can start using it right away, no \`/bh setup\` needed.`;
-    }
+export async function forceSetupMember(client: BotClient, guild: Guild, member: GuildMember, dmUser: boolean): Promise<string> {
+    const user = await getUserByDiscordId(guild.id, member.id);
+    const deleted = user ? await deleteMacroChannelOnly(user.id) : null;
+    if (deleted) await deleteDiscordChannel(client, deleted.channelId);
 
     const result = await provisionMacroChannel(guild, member, { dmUser });
     if (dmUser) return `Setup complete for <@${member.id}>. Their webhook URL was sent to their DMs. Channel: <#${result.channelId}>`;
@@ -94,6 +62,12 @@ export async function deleteMemberEverything(client: BotClient, guildId: string,
     const deleted = await deleteUserCascade(user.id);
     if (deleted) await deleteDiscordChannel(client, deleted.channelId);
     return `<@${discordUserId}>'s data has been fully wiped. They can run \`/bh setup\` again.`;
+}
+
+/** Like `unlinkMember`, but the channel and its webhook stay in Discord: for a channel linked to the wrong person. */
+export async function unlinkChannel(guildId: string, discordUserId: string): Promise<void> {
+    const user = await getUserByDiscordId(guildId, discordUserId);
+    if (!user || !(await deleteMacroChannelOnly(user.id))) throw new BiomeHuntError("That user doesn't have a macro channel.");
 }
 
 /** Removes only the macro channel/webhook - all history, badges, and quota status stay untouched. */

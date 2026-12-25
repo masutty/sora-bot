@@ -20,7 +20,8 @@ const logger = new Logger("biomehunt.services.webhook");
 export interface MemberWebhook {
     userId: number;
     channelId: string;
-    url: string;
+    /** `null` when another bot made the webhook: Discord doesn't show its URL. */
+    url: string | null;
     /** When it can be regenerated again - `null` when it can right now. */
     nextRegenerationAt: Date | null;
 }
@@ -93,7 +94,7 @@ export async function getMemberWebhook(guildId: string, discordUserId: string, d
     return {
         userId: user.id,
         channelId: channel.channel_id,
-        url: deps.decrypt(channel.webhook_url),
+        url: channel.webhook_url === null ? null : deps.decrypt(channel.webhook_url),
         nextRegenerationAt: nextRegeneration(user.webhook_regenerated_at),
     };
 }
@@ -128,7 +129,8 @@ export async function regenerateWebhook(
     }
 
     deps.registerChannel(channel.channel_id, { userId, guildId: user.guild_id, webhookId: webhook.id });
-    const oldRemoved = await deps.deleteWebhook(channel.webhook_id);
+    // Another bot's webhook stays: it isn't ours to delete, and its posts no longer count.
+    const oldRemoved = channel.webhook_url === null || (await deps.deleteWebhook(channel.webhook_id));
     logger.info(`Regenerated the webhook of user ${userId} (guild ${user.guild_id}), old one removed: ${oldRemoved}`);
 
     return {

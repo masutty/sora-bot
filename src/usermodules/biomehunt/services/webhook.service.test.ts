@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { GuildCommandContext } from "@/define";
 import { runWebhook } from "../commands/webhook.command";
+import { webhookPayload } from "../views/webhook.view";
 import { getMemberWebhook, regenerateWebhook, type WebhookDeps } from "./webhook.service";
 
 function setup(options: { claim?: boolean; createFails?: boolean; saveFails?: boolean; deleteFails?: boolean } = {}) {
@@ -101,4 +102,16 @@ test("the URL goes to the ephemeral reply on slash, and only to the DM on prefix
     const closed = context("prefix", true);
     await expect(runWebhook(closed.ctx, setup().deps)).rejects.toThrow("couldn't send you a DM");
     expect(closed.replies).toEqual([]);
+});
+
+test("another bot's webhook has no URL to show, and a new one doesn't delete it", async () => {
+    const { deps, calls } = setup();
+    deps.getMacroChannelByUserId = async () => ({ channel_id: "c", webhook_id: "theirs", webhook_url: null }) as never;
+    const webhook = await getMemberWebhook("g", "me", deps);
+    expect(webhook.url).toBeNull();
+    const shown = JSON.stringify(webhookPayload(webhook).components[0]?.toJSON());
+    expect(shown).toContain("there is nothing to change");
+    expect(shown).toContain("Make a new webhook");
+    expect(await regenerateWebhook(1, "me", deps)).toMatchObject({ url: "new-url", oldRemoved: true });
+    expect(calls).not.toContain("delete theirs");
 });

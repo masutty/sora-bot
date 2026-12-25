@@ -128,3 +128,56 @@ test("!admin help opens the guide view", async () => {
     } as never);
     expect(opened).toEqual([["biomehunt.guide", { level: "admin" }]]);
 });
+
+describe("linking existing channels", () => {
+    async function runAdmin(tokens: string[], opts: { bot?: boolean } = {}) {
+        const opened: unknown[] = [];
+        const subMap = deriveSubcommandSchema(admin.options as SlashCommandBuilder, new Set(admin.prefixNamedOnly));
+        const id = "1234567890123456789";
+        const channel = { id: "2234567890123456789" };
+        const member = { id, user: { bot: opts.bot ?? false } };
+        const guild = {
+            id: "g",
+            members: { me: { displayName: "bot" }, cache: new Map([[id, member]]), fetch: async () => member },
+            channels: { cache: new Map([[channel.id, channel]]), fetch: async () => channel },
+        };
+        const parsed = new PrefixArgs(tokens, [], guild as never, fakeClient({ [id]: fakeUser(id) }), subMap);
+        await admin.run?.({
+            args: prefixArgs(parsed),
+            client: {},
+            guild,
+            user: { id: "admin1" },
+            defer: async () => {},
+            open: async (view: { name: string }, input: unknown) => void opened.push([view.name, input]),
+        } as never);
+        return opened;
+    }
+    const channel = "<#2234567890123456789>";
+    const member = "<@1234567890123456789>";
+    const input = { channelId: "2234567890123456789", memberId: "1234567890123456789" };
+
+    test("link-channel passes same_webhook only when it was given", async () => {
+        const plain = [["biomehunt.link-channel", { ...input, sameWebhook: null }]];
+        const fresh = [["biomehunt.link-channel", { ...input, sameWebhook: false }]];
+        expect(await runAdmin(["link-channel", channel, member])).toEqual(plain);
+        expect(await runAdmin(["link-channel", channel, member, "false"])).toEqual(fresh);
+        const kept = [["biomehunt.link-channel", { ...input, sameWebhook: true }]];
+        expect(await runAdmin(["link-channel", channel, member, "same_webhook:true"])).toEqual(kept);
+    });
+
+    test("link-channel says what is missing, and refuses a bot", async () => {
+        await expect(runAdmin(["link-channel", channel])).rejects.toThrow("member");
+        await expect(runAdmin(["link-channel", channel, member], { bot: true })).rejects.toThrow("A bot can't have a macro channel.");
+    });
+
+    test("link-category opens the menu", async () => {
+        expect(await runAdmin(["link-category"])).toEqual([["biomehunt.link-category", {}]]);
+    });
+
+    test("moderators can use neither", () => {
+        cacheStaffRoles([{ guild_id: "g", role_id: "m", level: "mod" }]);
+        const mod = { guild: { id: "g" }, permissions: { has: () => false }, roles: { cache: new Map([["m", {}]]) } } as never;
+        expect(["link-channel", "link-category"].map((sub) => admin.staff?.allows(mod, sub))).toEqual([false, false]);
+        cacheStaffRoles([]);
+    });
+});

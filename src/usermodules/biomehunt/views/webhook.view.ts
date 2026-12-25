@@ -11,11 +11,11 @@ function payload(container: ContainerBuilder) {
     return { flags: MessageFlags.IsComponentsV2 as const, components: [container], allowedMentions: NO_PINGS };
 }
 
-function regenerateRow(userId: number, step: "ask" | "confirm", disabled: boolean) {
+function regenerateRow(userId: number, step: "ask" | "confirm", disabled: boolean, label = "Regenerate") {
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder()
             .setCustomId(`${WEBHOOK_PREFIX}:${userId}:${step}`)
-            .setLabel("Regenerate")
+            .setLabel(label)
             .setStyle(step === "confirm" ? ButtonStyle.Danger : ButtonStyle.Secondary)
             .setDisabled(disabled),
     );
@@ -26,9 +26,11 @@ export function webhookPayload(webhook: MemberWebhook, notes: string[] = []) {
     const next = webhook.nextRegenerationAt;
     const lines = [
         "### Your webhook",
-        `<#${webhook.channelId}>`,
-        formatCodeblock(webhook.url, ""),
-        "- Never share this URL, and only use it in your macro",
+        ...(webhook.url === null
+            ? [
+                  `Your macro already posts in <#${webhook.channelId}>, so there is nothing to change. Another bot made this webhook, so I can't show its link.`,
+              ]
+            : [`<#${webhook.channelId}>`, formatCodeblock(webhook.url, ""), "- Never share this URL, and only use it in your macro"]),
         ...(next ? [`- You can regenerate it again <t:${unix(next)}:R>`] : []),
         ...notes.map((note) => `- ${note}`),
     ];
@@ -36,7 +38,9 @@ export function webhookPayload(webhook: MemberWebhook, notes: string[] = []) {
         new ContainerBuilder()
             .setAccentColor(ACCENT)
             .addTextDisplayComponents((td) => td.setContent(lines.join("\n")))
-            .addActionRowComponents(regenerateRow(webhook.userId, "ask", next !== null)),
+            .addActionRowComponents(
+                regenerateRow(webhook.userId, "ask", next !== null, webhook.url === null ? "Make a new webhook" : undefined),
+            ),
     );
 }
 

@@ -1,5 +1,5 @@
 import type { Guild } from "discord.js";
-import { type ContainerBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { ChannelType, type ContainerBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { type CommandArgs, defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
@@ -14,6 +14,8 @@ import { handOutProblem, STAFF_ACCESS, staffAccess, staffLevel } from "../servic
 import { type Badge, BiomeHuntError } from "../types";
 import { defaultFlagsDeps, flagsView } from "../views/flags.view";
 import { defaultForwardsDeps, forwardsView } from "../views/forwards.view";
+import { defaultLinkCategoryDeps, linkCategoryView } from "../views/link-category.view";
+import { defaultLinkChannelDeps, linkChannelView } from "../views/link-channel.view";
 import { openMemberAdmin, resolveTargetMember } from "../views/member-admin.open";
 import { guideFor, settingsFor, setupFor } from "../views/onboarding.open";
 import { defaultQuotasDeps, loadQuotasInput, quotasView } from "../views/quotas.view";
@@ -168,6 +170,25 @@ export default defineCommand({
                 .setName("member")
                 .setDescription("Manage one member: profile, biomes, badges, sessions, channel.")
                 .addUserOption((o) => o.setName("user").setDescription("Target user").setRequired(true)),
+        )
+        .addSubcommand((s) =>
+            s
+                .setName("link-channel")
+                .setDescription("Make an existing channel a member's macro channel.")
+                .addChannelOption((o) =>
+                    o
+                        .setName("channel")
+                        .setDescription("The channel their macro posts in")
+                        .addChannelTypes(ChannelType.GuildText)
+                        .setRequired(true),
+                )
+                .addUserOption((o) => o.setName("member").setDescription("Whose channel it is").setRequired(true))
+                .addBooleanOption((o) =>
+                    o.setName("same_webhook").setDescription("Keep the webhook it has instead of making a new one (default: no)"),
+                ),
+        )
+        .addSubcommand((s) =>
+            s.setName("link-category").setDescription("Link many existing channels at once, like the ones another macro bot made."),
         ),
 
     async executeAutocomplete(interaction) {
@@ -190,6 +211,27 @@ export default defineCommand({
 
         if (routeKey === "member") {
             await openMemberAdmin(ctx, ctx.guild, await resolveTargetMember(ctx.args));
+            return;
+        }
+
+        if (routeKey === "link-category") {
+            await ctx.defer();
+            await ctx.open(linkCategoryView(defaultLinkCategoryDeps(ctx.client, ctx.guild, ctx.user.id)), {});
+            return;
+        }
+
+        if (routeKey === "link-channel") {
+            const [channel, member] = await Promise.all([ctx.args.getChannel("channel"), ctx.args.getMember("member")]);
+            const sameWebhook = ctx.args.getBoolean("same_webhook");
+            if (!channel) throw new BiomeHuntError("Missing required argument: channel");
+            if (!member) throw new BiomeHuntError("Missing required argument: member");
+            if (member.user.bot) throw new BiomeHuntError("A bot can't have a macro channel.");
+            await ctx.defer();
+            await ctx.open(linkChannelView(defaultLinkChannelDeps(ctx.client, ctx.guild, ctx.user.id)), {
+                channelId: channel.id,
+                memberId: member.id,
+                sameWebhook,
+            });
             return;
         }
 

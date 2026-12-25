@@ -22,11 +22,13 @@ import {
     type ResetTotals,
     resetMemberProgress,
     setBiomeCount,
+    unlinkChannel,
     unlinkMember,
 } from "../services/member.service";
 import { loadMemberQuality, type MemberQuality } from "../services/member-quality.service";
 import { defaultPauseDeps, forcePause, unpauseByAdmin } from "../services/pause.service";
 import { BiomeHuntError, type MemberLogEntry } from "../types";
+import { defaultLinkChannelDeps, linkChannelView } from "./link-channel.view";
 import {
     badgeOnPage,
     badgePages,
@@ -86,12 +88,13 @@ export interface MemberAdminDeps {
     grant(seeds: number, xp: number): Promise<void>;
     /** Makes a new channel and webhook; resolves with the text to show the admin. */
     setup(dmUser: boolean): Promise<string>;
-    /** Registers an existing channel with its webhook; resolves with the text to show the admin. */
-    adopt(channelId: string, webhookUrl: string): Promise<string>;
+    /** Makes an existing channel their macro channel, opened as a child with a Back button. */
+    linkChannel(): ReturnType<typeof linkChannelView>;
     /** False once the member has left the server. */
     stillInGuild(): Promise<boolean>;
-    channelName(channelId: string): string;
     unlink(): Promise<void>;
+    /** Takes the macro channel from them and leaves it in the server. */
+    unlinkChannel(): Promise<void>;
     /** What a reset would erase, read now. */
     resetPreview(): Promise<ResetTotals>;
     reset(): Promise<ResetTotals>;
@@ -191,19 +194,11 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
             await log({ kind: "seeds_xp", detail: { seeds, xp } });
         },
         setup: async (dmUser) => {
-            const text = await forceSetupMember(client, guild, member, dmUser, null);
+            const text = await forceSetupMember(client, guild, member, dmUser);
             await log({ kind: "channel_set_up", detail: {} });
             return text;
         },
-        adopt: async (channelId, webhookUrl) => {
-            const channel = await guild.channels.fetch(channelId).catch(() => null);
-            if (!channel?.isTextBased() || channel.isDMBased() || channel.isThread() || channel.isVoiceBased()) {
-                throw new BiomeHuntError("Pick a text channel.");
-            }
-            const text = await forceSetupMember(client, guild, member, false, { channel: channel as never, webhookUrl });
-            await log({ kind: "channel_set_up", detail: {} });
-            return text;
-        },
+        linkChannel: () => linkChannelView(defaultLinkChannelDeps(client, guild, adminId)),
         stillInGuild: () =>
             guild.members.fetch(member.id).then(
                 () => true,
@@ -212,7 +207,10 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
                     throw err;
                 },
             ),
-        channelName: (channelId) => guild.channels.cache.get(channelId)?.name ?? "channel",
+        unlinkChannel: async () => {
+            await unlinkChannel(guild.id, member.id);
+            await log({ kind: "unlinked", detail: {} });
+        },
         unlink: async () => {
             await unlinkMember(client, guild.id, member.id);
             await log({ kind: "unlinked", detail: {} });
@@ -497,19 +495,33 @@ export function memberAdminView(
     const pickExisting = async (c: Ctx) => {
         const channelId = c.values[0];
         if (!channelId) return;
-        const values = await c.modal({
-            title: `Webhook for #${deps.channelName(channelId)}`.slice(0, 45),
-            fields: [
-                { key: "url", label: "Webhook URL", placeholder: "https://discord.com/api/webhooks/…", required: true, maxLength: 200 },
-            ],
-        });
-        if (!values) return;
         if (!(await present(c))) return;
-        const adopted = await attempt(c, () => deps.adopt(channelId, (values.url ?? "").trim()));
-        if (!adopted) return;
+        const result = await attempt(c, () =>
+            c.open(deps.linkChannel(), { channelId, memberId: member.id, sameWebhook: null, back: "Back to member" }),
+        );
+        if (!result?.value) return;
         await reload(c.state);
         home(c);
-        await c.notify(adopted.value);
+    };
+
+    const keepChannel = async (c: Ctx) => {
+        const channelId = c.state.channel?.channelId;
+        if (!channelId) return;
+        const done = await c.open(
+            confirm({
+                name: "biomehunt.member-unlink-channel",
+                title: `Unlink <#${channelId}> from <@${member.id}>?`,
+                body: "Finds posted there stop counting. The channel, its webhook and their data all stay.",
+                confirmLabel: "Unlink",
+                cancelStyle: ButtonStyle.Secondary,
+                onConfirm: async () => {
+                    await deps.unlinkChannel();
+                    return EmbedFormatter.success("Unlinked.");
+                },
+            }),
+            undefined,
+        );
+        if (done) await reload(c.state);
     };
 
     const setupFor = (dmUser: boolean) => async (c: Ctx) => {
@@ -754,6 +766,7 @@ export function memberAdminView(
             recreate,
             existing: goTo("existing"),
             existingChannel: pickExisting,
+            unlinkChannel: keepChannel,
             cancelExisting: home,
             setupDm: setupFor(true),
             setupOnly: setupFor(false),

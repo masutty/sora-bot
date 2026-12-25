@@ -31,7 +31,7 @@ export interface MacroChannelResult {
     webhookUrl: string;
 }
 
-/** The bot's macro channel naming convention - shared by fresh setup and admin-adopted existing channels. */
+/** The bot's macro channel naming convention - a linked channel keeps its own name. */
 export function macroChannelName(username: string): string {
     return `・${username
         .toLowerCase()
@@ -61,7 +61,18 @@ export async function isChannelGone(guild: Guild, channelId: string): Promise<bo
 /** A macro channel deleted by hand counts as an unlink: the member keeps their history and can run `/bh setup` again. */
 export async function forgetMacroChannel(channelId: string): Promise<void> {
     const entry = lookupChannel(channelId);
-    if (entry) await deleteMacroChannelOnly(entry.userId);
+    if (entry) await deleteMacroChannelOnly(entry.userId, channelId);
+}
+
+/** The DM that hands a member their new webhook. */
+export function webhookDm(channelId: string, url: string): string {
+    return (
+        `Here is your webhook for <#${channelId}>:` +
+        `\n${url}\n\n` +
+        "Paste it in your macro's webhook setting, and your finds will show up in that channel.\n" +
+        "-# Do not share this URL with anyone, nor use it for anything other than your macro.\n" +
+        "-# You can be punished for webhook misuse. If you believe that your webhook url has leaked, please contact an administrator as soon as possible.\n"
+    );
 }
 
 export async function provisionMacroChannel(
@@ -140,13 +151,7 @@ export async function provisionMacroChannel(
 
     if (dmUser) {
         try {
-            await member.send(
-                `Here is your webhook for <#${channel.id}>:` +
-                    `\n${webhook.url}\n\n` +
-                    "Paste it in your macro's webhook setting, and your finds will show up in that channel.\n" +
-                    "-# Do not share this URL with anyone, nor use it for anything other than your macro.\n" +
-                    "-# You can be punished for webhook misuse. If you believe that your webhook url has leaked, please contact an administrator as soon as possible.\n",
-            );
+            await member.send(webhookDm(channel.id, webhook.url));
         } catch {
             // Only a member who just joined is removed: anyone else keeps their history.
             if (isNew) await deleteUserCascade(user.id);
@@ -162,74 +167,6 @@ export async function provisionMacroChannel(
     registerChannel(channel.id, { userId: user.id, guildId: guild.id, webhookId: webhook.id });
     clearLogDedup(guild.id, "macro-create");
     return { channelId: channel.id, webhookUrl: webhook.url };
-}
-
-/**
- * Registers a channel + webhook that already exist (created outside the bot, e.g. by a macro
- * tool before the member was ever tracked) as a member's macro channel, instead of creating a
- * fresh one. Discord only exposes a webhook's token/URL to whoever created it, so there's no way
- * for the bot to look this up itself - the caller must supply the exact URL, which is validated
- * against the channel's actual webhooks before anything is renamed or registered.
- *
- * The caller is expected to have already cleared any prior registration for this member (see
- * `forceSetupMember`) - this function does not check for or remove an existing channel.
- */
-export async function adoptMacroChannel(
-    guild: Guild,
-    member: GuildMember,
-    channel: TextChannel,
-    webhookUrl: string,
-): Promise<MacroChannelResult> {
-    const { ready } = await isGuildReady(guild.id);
-    if (!ready) {
-        throw new BiomeHuntError("This server isn't fully configured yet - set up the macro channel categories first.");
-    }
-
-    const user = await ensureUser(guild.id, member.id);
-
-    if (lookupChannel(channel.id)) {
-        throw new BiomeHuntError("That channel is already registered to a different member.");
-    }
-
-    const webhookId = parseWebhookId(webhookUrl);
-    if (!webhookId) {
-        throw new BiomeHuntError("That doesn't look like a valid Discord webhook URL.");
-    }
-
-    const webhooks = await channel.fetchWebhooks().catch(() => null);
-    const webhook = webhooks?.get(webhookId);
-    if (!webhook) {
-        throw new BiomeHuntError("That webhook wasn't found on the given channel - double check the URL and channel.");
-    }
-
-    const { name, badges } = await initialChannelName(
-        await isFlagEnabled(guild.id, "RARE_COUNT_IN_CHANNEL_NAME"),
-        user.id,
-        member.user.username,
-    );
-    try {
-        await channel.setName(name);
-    } catch (err) {
-        logger.error(err instanceof Error ? err : new Error(String(err)));
-        throw new BiomeHuntError("Failed to rename the channel - check my permissions there and try again.");
-    }
-
-    const flowersEnabled = await isFlagEnabled(guild.id, "EXPERIMENT_WEBHOOK_FLOWERS");
-    const flower = flowersEnabled ? await ensureFlower(webhook, user.flower, logger) : null;
-    if (flower && !user.flower) {
-        await setUserFlower(user.id, flower);
-        await recordFlowerSafe(user.id, flower, logger);
-    }
-
-    await createMacroChannel(user.id, channel.id, webhookId, encrypt(webhookUrl));
-    if (badges) await setNameBadges(user.id, badges);
-    registerChannel(channel.id, { userId: user.id, guildId: guild.id, webhookId });
-
-    return { channelId: channel.id, webhookUrl };
-}
-
-function parseWebhookId(url: string): string | null {
-    return url.match(/\/webhooks\/(\d+)\//)?.[1] ?? null;
 }
 
 /**
