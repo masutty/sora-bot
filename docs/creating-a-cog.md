@@ -308,12 +308,18 @@ export default defineCog({
     workers: [cleanupWorker],
 
     // Optional:
+    // toggle: { default: false },      // lets each server switch it in /modules; without it, always on
     // events: { async messageCreate(client, message) { ... } },
     // async onReady(client) { ... },   // runs before the workers start
     // async start(client) { ... },
     // async stop(client) { ... },
 });
 ```
+
+When a server switches the cog off, its commands disappear and its events and components stop there. Two exceptions, for finishing what already exists:
+
+- `toggle.cleanupEvents`: events that still run, e.g. `["channelDelete"]`.
+- `worksWhenOff: true` on a component, e.g. the Close button of an open ticket.
 
 Done. Restart the bot or run `!bot reload`.
 

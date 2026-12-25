@@ -10,8 +10,10 @@ import { getOrCreateGuildConfig } from "../repository/guilds.repository";
 import { getMerchantCounts } from "../repository/merchant-events.repository";
 import { getUserQuotaProgress, type QuotaProgressRow } from "../repository/quota-roles.repository";
 import { getMacroChannelByUserId, getUserByDiscordId } from "../repository/users.repository";
+import { getWeeklyMinimum } from "../repository/weekly-minimum.repository";
 import { fixedQuotaProgressWindow, quotaDayWindow } from "../services/quota.service";
 import { loadRareFinds } from "../services/rare-finds.service";
+import { weekWindow } from "../services/weekly-minimum.service";
 import { settings } from "../settings";
 import { openSessionFromTab } from "./session.view";
 import {
@@ -59,6 +61,13 @@ async function getQuotaRewardSummaryLines(guildId: string, userId: number, quota
     return progress.map(({ p, qualifies }) => `${qualifies ? "✅" : "❌"} <@&${p.role_id}>`);
 }
 
+async function loadWeekly(guildId: string, userId: number): Promise<ProfileData["weekly"]> {
+    const minimum = await getWeeklyMinimum(guildId);
+    if (!minimum) return null;
+    const { start, end } = weekWindow(minimum.close_day_utc, minimum.close_hour_utc, new Date());
+    return { minimum: { ...minimum, next_close_at: end }, activeSeconds: await getActiveSecondsBetween(userId, start, end) };
+}
+
 /** Loads everything the Profile view's tabs render from, once upfront - `null` if the user has no
  * hunter profile in this guild. Warns if the DB round-trip is slow (see settings.diagnostics.slowProfileLoadMs). */
 export async function loadProfileData(guildId: string, discordUserId: string): Promise<ProfileData | null> {
@@ -81,6 +90,7 @@ export async function loadProfileData(guildId: string, discordUserId: string): P
         flowersEnabled,
         economyEnabled,
         merchants,
+        weekly,
     ] = await Promise.all([
         getActiveSecondsInWindow(user.id, RECENT_ACTIVITY_WINDOW_HOURS),
         getActiveSecondsBetween(user.id, quotaDay.start, quotaDay.end),
@@ -93,6 +103,7 @@ export async function loadProfileData(guildId: string, discordUserId: string): P
         isFlagEnabled(guildId, "EXPERIMENT_WEBHOOK_FLOWERS"),
         isFlagEnabled(guildId, "EXPERIMENT_BIOME_ECONOMY"),
         getMerchantCounts(user.id),
+        loadWeekly(guildId, user.id),
     ]);
 
     const elapsedMs = Date.now() - start;
@@ -111,6 +122,7 @@ export async function loadProfileData(guildId: string, discordUserId: string): P
         channelId: channel?.channel_id ?? null,
         flower: user.flower,
         quotaSummaryLines,
+        weekly,
         badges,
         sessions,
         rareFinds,

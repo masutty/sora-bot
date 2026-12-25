@@ -78,6 +78,12 @@ function addRow(container: ContainerBuilder, text: string, button: ButtonBuilder
     container.addSectionComponents((section) => section.addTextDisplayComponents((td) => td.setContent(text)).setButtonAccessory(button));
 }
 
+/** The row, or only its text for someone who can't use the button. */
+function addRowUnless(limited: boolean, container: ContainerBuilder, text: string, button: ButtonBuilder): void {
+    if (limited) container.addTextDisplayComponents((td) => td.setContent(text));
+    else addRow(container, text, button);
+}
+
 const buttonRow = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons);
 
 /** Every badge an admin can give or take, then any earned badge outside that list. */
@@ -107,12 +113,7 @@ export const biomeCount = (data: ProfileData, biome: string) => data.biomes.find
 function tabRow(s: MemberAdminState, kit: RenderKit): ActionRowBuilder<ButtonBuilder> {
     return buttonRow(
         ...MEMBER_TABS.map((t) =>
-            kit.button(`tab:${t.key}`, (b) =>
-                b
-                    .setLabel(t.label)
-                    .setStyle(t.key === s.tab ? ButtonStyle.Primary : ButtonStyle.Secondary)
-                    .setDisabled(t.key === s.tab),
-            ),
+            kit.button(`tab:${t.key}`, (b) => b.setLabel(t.label).setStyle(t.key === s.tab ? ButtonStyle.Primary : ButtonStyle.Secondary)),
         ),
     );
 }
@@ -122,8 +123,9 @@ function tabRow(s: MemberAdminState, kit: RenderKit): ActionRowBuilder<ButtonBui
 function adminBox(s: MemberAdminState, data: ProfileData, kit: RenderKit): ContainerBuilder {
     const { container, divider } = newContainer();
     const channel = s.channel;
-    container.addTextDisplayComponents((td) => td.setContent("**Admin**"));
-    addRow(
+    container.addTextDisplayComponents((td) => td.setContent(s.limited ? "**Moderation**" : "**Admin**"));
+    addRowUnless(
+        s.limited,
         container,
         `**Macro channel**\n${channel ? `<#${channel.channelId}> · webhook ${channel.webhookWorking ? "working" : "not working"}` : "No channel"}`,
         kit.button("manage", (b) => b.setLabel("Manage")),
@@ -143,6 +145,7 @@ Deletes the channel ${formatHours(s.deleteAfterS)} after they go inactive.`;
             b.setLabel(paused ? "Resume" : "Pause").setStyle(paused ? ButtonStyle.Success : ButtonStyle.Secondary),
         ),
     );
+    if (s.limited) return container;
     if (data.economyEnabled) {
         divider();
         addRow(
@@ -174,7 +177,8 @@ function badgesContainer(member: GuildMember, s: MemberAdminState, data: Profile
         const meta = getBadgeMeta(badge);
         const earned = data.badges.find((b) => b.badge === badge);
         divider();
-        addRow(
+        addRowUnless(
+            s.limited,
             container,
             `**${meta.emoji} ${meta.display}**\n-# ${earned ? `Earned <t:${unix(earned.awarded_at)}:R>` : "Not earned"}`,
             kit.button(`badge:${slot}`, (b) =>
@@ -200,26 +204,27 @@ function sessionRows(s: MemberAdminState, data: ProfileData, kit: RenderKit): Ac
     const pages = sessionPages(data);
     const rows: ActionRowBuilder<ButtonBuilder>[] = [];
     if (slice.length === 0) return rows;
-    rows.push(
-        kit.row(
-            kit.stringSelect("deleteSessions", (select) =>
-                select
-                    .setPlaceholder("Delete sessions…")
-                    .setMinValues(1)
-                    .setMaxValues(slice.length)
-                    .addOptions(
-                        slice.map((x) => ({
-                            label: `#${x.id} · ${formatTime(x.duration_seconds)}`,
-                            description: formatRange(x.started_at, x.ended_at),
-                            value: String(x.id),
-                        })),
-                    ),
-            ),
-        ) as unknown as ActionRowBuilder<ButtonBuilder>,
-    );
+    if (!s.limited)
+        rows.push(
+            kit.row(
+                kit.stringSelect("deleteSessions", (select) =>
+                    select
+                        .setPlaceholder("Delete sessions…")
+                        .setMinValues(1)
+                        .setMaxValues(slice.length)
+                        .addOptions(
+                            slice.map((x) => ({
+                                label: `#${x.id} · ${formatTime(x.duration_seconds)}`,
+                                description: formatRange(x.started_at, x.ended_at),
+                                value: String(x.id),
+                            })),
+                        ),
+                ),
+            ) as unknown as ActionRowBuilder<ButtonBuilder>,
+        );
     rows.push(inspectSessionRow(kit, slice, data.rareFinds));
     if (pages > 1) rows.push(paginationRow(kit, s.page, pages));
-    rows.push(buttonRow(kit.button("clearSessions", (b) => b.setLabel("Clear all").setStyle(ButtonStyle.Danger))));
+    if (!s.limited) rows.push(buttonRow(kit.button("clearSessions", (b) => b.setLabel("Clear all").setStyle(ButtonStyle.Danger))));
     return rows;
 }
 
@@ -489,7 +494,7 @@ function dangerScreen(kit: RenderKit, hasChannel: boolean): Parts {
 
 // --- No profile ---
 
-function noProfileScreen(member: GuildMember, kit: RenderKit): Parts {
+function noProfileScreen(member: GuildMember, s: MemberAdminState, kit: RenderKit): Parts {
     const { container } = newContainer();
     container.addSectionComponents((section) =>
         section
@@ -498,6 +503,7 @@ function noProfileScreen(member: GuildMember, kit: RenderKit): Parts {
             )
             .setThumbnailAccessory((t) => t.setURL(member.displayAvatarURL())),
     );
+    if (s.limited) return [container];
     return [
         container,
         buttonRow(
@@ -514,7 +520,8 @@ function tabScreen(member: GuildMember, s: MemberAdminState, data: ProfileData, 
     const parts: Parts = [];
     switch (s.tab) {
         case "biomes":
-            parts.push(buildBiomesTabContainer(member, data), tabRow(s, kit), biomeSelectRow(data, kit));
+            parts.push(buildBiomesTabContainer(member, data), tabRow(s, kit));
+            if (!s.limited) parts.push(biomeSelectRow(data, kit));
             return parts;
         case "badges":
             parts.push(badgesContainer(member, s, data, kit), tabRow(s, kit));
@@ -541,7 +548,7 @@ export function renderMemberAdmin(member: GuildMember): (s: MemberAdminState, ki
         const data = s.data;
         let components: Parts;
         if (s.screen === "existing") components = existingScreen(kit);
-        else if (!data) components = noProfileScreen(member, kit);
+        else if (!data) components = noProfileScreen(member, s, kit);
         else if (s.screen === "channel") components = channelScreen(s, kit);
         else if (s.screen === "biome" && s.biome) components = biomeEditor(data, s.biome, kit);
         else if (s.screen === "danger") components = dangerScreen(kit, s.channel !== null);

@@ -645,3 +645,41 @@ test("opens on the Quality tab when asked", async () => {
     await fake.flush();
     expect(text(fake.lastPayload())).toContain("'s Quality");
 });
+
+test("a moderator's panel only looks, reviews and pauses", async () => {
+    const { deps, calls } = fakeDeps({ snap: snapshot() });
+    const fake = createFakeViewTransport();
+    const view = memberAdminView(member, deps, { limited: true });
+    void fake.run(view, undefined, OWNER);
+    await fake.flush();
+    const seen = new Set<string>();
+    for (const tab of ["profile", "biomes", "badges", "sessions", "quality"]) {
+        await fake.emit(fake.click(`tab:${tab}`, OWNER));
+        for (const label of labels(fake.lastPayload())) seen.add(label);
+    }
+    for (const label of ["Manage", "Adjust", "Open", "Give", "Take", "Clear all"]) expect([...seen]).not.toContain(label);
+    for (const key of ["manage", "adjust", "danger", "reset", "deleteAll", "badge:0", "clearSessions", "deleteSessions", "pickBiome"])
+        expect(Object.keys(view.on ?? {})).not.toContain(key);
+    await fake.emit(fake.click("tab:profile", OWNER));
+    await submitForm(fake, "pause", { message: "Back soon" });
+    expect(calls).toEqual([["pause", "Back soon"]]);
+});
+
+test("every button a moderator sees works, pages included", async () => {
+    const { deps } = fakeDeps({ snap: qualitySnapshot() });
+    const fake = createFakeViewTransport();
+    const view = memberAdminView(member, deps, { limited: true });
+    void fake.run(view, undefined, OWNER);
+    await fake.flush();
+    const drawn = new Set<string>();
+    for (const tab of ["profile", "biomes", "badges", "sessions", "quality"]) {
+        await fake.emit(fake.click(`tab:${tab}`, OWNER));
+        for (const c of flatten(fake.lastPayload())) if (c.custom_id) drawn.add(c.custom_id.split(":").slice(2).join(":"));
+    }
+    expect([...drawn].filter((key) => !(key in (view.on ?? {})))).toEqual([]);
+    for (const key of ["pause", "next", "inspectSession", "review:0"]) expect([...drawn]).toContain(key);
+    await fake.emit(fake.click("tab:sessions", OWNER));
+    const before = JSON.stringify(flatten(fake.lastPayload()));
+    await fake.emit(fake.click("next", OWNER));
+    expect(JSON.stringify(flatten(fake.lastPayload()))).not.toBe(before);
+});

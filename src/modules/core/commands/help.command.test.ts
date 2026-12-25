@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { type GuildMember, PermissionFlagsBits, type User } from "discord.js";
+import { registerToggle } from "@/core/modules/module-state";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import type { CommandDefinition } from "@/types";
 import { type HelpModule, helpModules, helpView } from "./help.command";
@@ -93,4 +94,14 @@ test("visibleTo hides a command the guards would let through", async () => {
     expect(names(await helpModules([gated], viewer({ member: member([PermissionFlagsBits.BanMembers]) })))).toEqual([
         ["Moderation", ["ban"]],
     ]);
+});
+
+test("the commands of a module that is off here are left out", async () => {
+    registerToggle("t-help", { default: false });
+    try {
+        const list = [cmd("ping", "General", { cog: "core" }), cmd("ticket", "Tickets", { cog: "t-help" })];
+        expect((await helpModules(list, viewer({ guildId: "g" }))).map((m) => m.title)).toEqual(["General"]);
+    } finally {
+        registerToggle("t-help", undefined);
+    }
 });

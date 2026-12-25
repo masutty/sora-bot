@@ -4,6 +4,7 @@ import type { CommandContext } from "@/define";
 import { formatBiomeName } from "../constants/biomes.constants";
 import { getNetworkPostIdByMirrorMessage, getRecentNetworkPostsInGuild } from "../repository/network-posts.repository";
 import { getRecentGuildVotes, getVoteByMessage } from "../repository/votes.repository";
+import { staffLevelOf } from "../services/staff.service";
 import { BiomeHuntError } from "../types";
 import { defaultMemberAdminDeps, memberAdminView } from "./member-admin.view";
 import { defaultReviewQueueDeps, reviewQueueView } from "./review-queue.view";
@@ -16,7 +17,10 @@ export function reviewDepsFor(client: BotClient, guild: Guild, adminId: string):
     return defaultVoteReviewDeps(client, async (discordUserId) => {
         const member = await guild.members.fetch(discordUserId).catch(() => null);
         if (!member) return null;
-        return memberAdminView(member, defaultMemberAdminDeps(client, guild, member, adminId), { tab: "quality" }) as never;
+        return memberAdminView(member, defaultMemberAdminDeps(client, guild, member, adminId), {
+            tab: "quality",
+            limited: (await staffLevelOf(guild, adminId)) !== "admin",
+        }) as never;
     });
 }
 
@@ -26,11 +30,15 @@ export async function openVoteReview(ctx: CommandContext, guild: Guild, id: stri
     await ctx.open(voteReviewView(reviewDepsFor(ctx.client, guild, ctx.user.id)), { id, guildId: guild.id, viewerId: ctx.user.id, tab });
 }
 
+/** The server's review queue for `adminId`, with its "Check" buttons wired to the full review. */
+export function reviewQueueFor(client: BotClient, guild: Guild, adminId: string) {
+    return reviewQueueView(defaultReviewQueueDeps(reviewDepsFor(client, guild, adminId), voteReviewView));
+}
+
 /** `vote review` without an id: the server's review queue. */
 export async function openReviewQueue(ctx: CommandContext, guild: Guild): Promise<void> {
     await ctx.defer();
-    const deps = defaultReviewQueueDeps(reviewDepsFor(ctx.client, guild, ctx.user.id), voteReviewView);
-    await ctx.open(reviewQueueView(deps), { guildId: guild.id, viewerId: ctx.user.id });
+    await ctx.open(reviewQueueFor(ctx.client, guild, ctx.user.id), { guildId: guild.id, viewerId: ctx.user.id });
 }
 
 /** The vote a forward or Mirror message in `guildId` carries - `null` when it's neither. */

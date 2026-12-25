@@ -14,7 +14,7 @@ function addDivider(container: ContainerBuilder): void {
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
 }
 
-const ARG_TYPES = [3, 4, 5, 6, 7, 8, 10];
+const ARG_TYPES = [3, 4, 5, 6, 7, 8, 10, 11];
 function formatArgList(options: RawOption[] | undefined, useFlagStyle: boolean): string {
     const args = (options ?? []).filter((o) => ARG_TYPES.includes(o.type));
     if (!args.length) return "";

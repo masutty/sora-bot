@@ -51,6 +51,8 @@ export interface ShopAdminDeps {
     checkRole(guildId: string, roleId: string): Promise<string | null>;
     /** The warning for a role carrying staff permissions, or null; never blocks. */
     roleDanger?(roleId: string): string | null;
+    /** Why this person can't have the bot hand out this role, or null. */
+    handOutProblem?(userId: string, roleId: string): Promise<string | null>;
 }
 
 export type ShopAdminScreen = "items" | "editor" | "purchases" | "settings";
@@ -410,7 +412,13 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
             gives,
             role: async (c) => {
                 const roleId = c.values[0];
-                if (roleId) await save(c, { role_id: roleId });
+                if (!roleId) return;
+                const refusal = await deps.handOutProblem?.(c.user.id, roleId);
+                if (refusal) {
+                    await c.notify(refusal);
+                    return;
+                }
+                await save(c, { role_id: roleId });
             },
             duration,
             up: move("up"),

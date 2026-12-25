@@ -1,3 +1,4 @@
+import { slashSync } from "@/core/command/slash-sync";
 import { defineCog } from "@/define";
 import { Logger } from "@/utils/logging";
 import _admin from "./commands/admin.command";
@@ -18,12 +19,14 @@ import { networkVoteComponent } from "./components/network-vote.component";
 import { pauseNoticeComponent } from "./components/pause-notice.component";
 import { shopManageComponent } from "./components/shop-manage.component";
 import { webhookComponent } from "./components/webhook.component";
+import { sendWelcome, welcomeComponent } from "./components/welcome.component";
 import { BIOMEHUNT_SCHEMA, HERBARIUM_BACKFILL, INFINITY_BADGE_BACKFILL, PAUSE_BACKFILL } from "./migrations";
 import { loadBiomeRegistry, seedDefaultBiomes } from "./repository/biomes.repository";
 import { loadMerchantRegistry, seedDefaultMerchants } from "./repository/merchants.repository";
 import { loadChannelIndex } from "./repository/users.repository";
 import { processIncomingMessage } from "./services/activity.service";
 import { loadNormalBiome } from "./services/normal-biome.service";
+import { forgetStaffRoles, loadStaffRoles } from "./services/staff.service";
 import { channelNameWorker } from "./workers/channel-name.worker";
 import { counterWorker } from "./workers/counter.worker";
 import { networkDailyWorker } from "./workers/network-daily.worker";
@@ -33,6 +36,7 @@ import { roleWorker } from "./workers/role.worker";
 import { regrantOnJoin, shopRolesWorker } from "./workers/shop-roles.worker";
 import { statusWorker } from "./workers/status.worker";
 import { voteCloseWorker } from "./workers/vote-close.worker";
+import { weeklyMinimumWorker } from "./workers/weekly-minimum.worker";
 
 const logger = new Logger("biomehunt");
 
@@ -41,6 +45,8 @@ export default defineCog({
     title: "Biome hunting",
     description: "Tracks macro-driven activity, enforces quotas, and automates roles.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    // Ignoring macro messages while the workers run would make everyone inactive and delete their channels.
+    toggle: { default: true, keepsRunning: true },
 
     commands: [_bh, _admin, _owner, _stats, _manageMember, _checkVote, _network, _networkAdmin, _vote, _webhook],
 
@@ -56,6 +62,7 @@ export default defineCog({
         networkVoteCloseWorker,
         networkDailyWorker,
         shopRolesWorker,
+        weeklyMinimumWorker,
     ],
 
     components: [
@@ -67,9 +74,18 @@ export default defineCog({
         pauseNoticeComponent(),
         shopManageComponent(),
         webhookComponent(),
+        welcomeComponent(),
     ],
 
     events: {
+        async guildCreate(client, guild) {
+            await sendWelcome(client, guild);
+        },
+
+        async roleDelete(client, role) {
+            if (await forgetStaffRoles(role.guild.id, (id) => id === role.id)) slashSync(client).requestSync(role.guild.id);
+        },
+
         async guildMemberAdd(_client, member) {
             await regrantOnJoin(member);
         },
@@ -83,7 +99,14 @@ export default defineCog({
         },
     },
 
-    async onReady(_client) {
+    start: loadStaffRoles,
+
+    async onReady(client) {
+        // Staff roles deleted while the bot was off.
+        for (const guild of client.guilds.cache.values()) {
+            if (await forgetStaffRoles(guild.id, (id) => !guild.roles.cache.has(id))) slashSync(client).requestSync(guild.id);
+        }
+
         logger.info("Loading biome registry...");
         await seedDefaultBiomes();
         await loadBiomeRegistry();

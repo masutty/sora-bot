@@ -1,7 +1,8 @@
-import { MessageFlags, PermissionFlagsBits } from "discord.js";
+import { MessageFlags } from "discord.js";
 import { config } from "@/config";
 import { defineComponent } from "@/define";
 import { adminDecide, castBallot } from "../services/biome-vote.service";
+import { clickerLevel } from "../services/staff.service";
 import { VoteChoice } from "../types";
 
 /**
@@ -21,7 +22,7 @@ export function defaultBiomeVoteComponentDeps(): BiomeVoteComponentDeps {
 const NO_LONGER_AVAILABLE = "This vote is no longer available.";
 
 /**
- * `biomehunt:vote:<voteId>:<real|fake>` - a click from an admin (Administrator permission) or a bot
+ * `biomehunt:vote:<voteId>:<real|fake>` - a click from staff (see `clickerLevel`) or a bot
  * owner decides the vote immediately and closes it; anyone else casts a community ballot.
  *
  * `deferUpdate()` runs FIRST, before any DB/Discord work - Discord gives an interaction only 3s to
@@ -51,9 +52,9 @@ export function biomeVoteComponent(deps: BiomeVoteComponentDeps = defaultBiomeVo
             }
             const choice = choiceRaw === "real" ? VoteChoice.REAL : VoteChoice.FAKE;
 
-            const isAdmin = interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) ?? false;
+            const isStaff = clickerLevel(interaction) !== null;
 
-            if (isAdmin || deps.ownerIds().includes(interaction.user.id)) {
+            if (isStaff || deps.ownerIds().includes(interaction.user.id)) {
                 const result = await deps.adminDecide(client, voteId, interaction.user.id, choice);
                 switch (result.kind) {
                     case "not_found":

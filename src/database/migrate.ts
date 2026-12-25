@@ -19,6 +19,18 @@ CREATE TABLE IF NOT EXISTS guilds (
 -- Índice no JSONB para queries em settings específicas
 CREATE INDEX IF NOT EXISTS idx_guilds_settings ON guilds USING gin(settings);
 
+-- Which modules each server switched on or off. No row = the cog's default.
+CREATE TABLE IF NOT EXISTS guild_modules (
+  guild_id    VARCHAR(20)  NOT NULL,
+  module      VARCHAR(64)  NOT NULL,          -- the cog's name
+  enabled     BOOLEAN      NOT NULL,
+  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (guild_id, module)
+);
+
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS prefix_notice_at TIMESTAMPTZ; -- when the prefix notice was sent
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS slash_hash VARCHAR(64);       -- the slash commands last sent there
+
 -- Tabela de tracking de migrações (evita re-executar)
 CREATE TABLE IF NOT EXISTS _migrations (
   name       VARCHAR(255) PRIMARY KEY,
@@ -57,6 +69,20 @@ CREATE TABLE IF NOT EXISTS bot_user_notes (
   created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_bot_user_notes_user ON bot_user_notes(discord_user_id, created_at DESC);
+`;
+
+/**
+ * Servers from before `/modules` keep every module they had, and don't get the prefix notice.
+ * Never edit this: a changed migration runs again, and would switch modules on in newer servers.
+ */
+export const MODULES_BACKFILL = `
+INSERT INTO guild_modules (guild_id, module, enabled)
+SELECT g.id, m.name, TRUE
+FROM guilds g
+CROSS JOIN (VALUES ('infopanel'), ('make'), ('moderation'), ('sticky'), ('tempvc'), ('tickets'), ('vanity')) AS m(name)
+ON CONFLICT (guild_id, module) DO NOTHING;
+
+UPDATE guilds SET prefix_notice_at = NOW() WHERE prefix_notice_at IS NULL;
 `;
 
 function hashOf(sql: string): string {
@@ -107,6 +133,7 @@ export async function migrate(): Promise<void> {
 
     // Schema base sempre primeiro (inclui bootstrap de _migrations)
     await query(BASE_SCHEMA);
+    await runMigration("core_modules_backfill", MODULES_BACKFILL);
 
     logger.info("Base schema ready.");
 }

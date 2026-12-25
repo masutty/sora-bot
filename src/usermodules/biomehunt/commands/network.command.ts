@@ -14,6 +14,7 @@ import {
     precheckJoin,
     submitJoinRequest,
 } from "../services/network-membership.service";
+import { STAFF_ACCESS, staffAccess } from "../services/staff.service";
 import { BiomeHuntError, NetworkStatus } from "../types";
 import { buildEligibilityContainer, buildStatusContainer, v2 } from "../views/network.view";
 
@@ -23,6 +24,8 @@ export default defineCommand({
     category: CommandCategory.ADMIN,
     showOnHelp: true,
     adminOnly: true,
+    staff: staffAccess(() => false),
+    access: STAFF_ACCESS,
     guildOnly: true,
     onMissingSubcommand: "run",
 

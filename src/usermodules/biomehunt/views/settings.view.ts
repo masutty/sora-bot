@@ -1,5 +1,6 @@
 import type { Guild } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { slashSync } from "@/core/command/slash-sync";
 import { defineView, type HandlerContext, type ViewDefinition } from "@/define";
 import { parseDuration } from "@/utils/duration";
 
@@ -24,9 +25,10 @@ import {
 import { getGuildUserCounts } from "../repository/users.repository";
 import { forceCounterUpdate } from "../services/guild-config.service";
 import { sendLogTest } from "../services/guild-log.service";
-import type { ActivityStatus, FlagName, GuildRolesConfig } from "../types";
+import { getStaffRoles, handOutProblem, isAdministrator, setStaffRoles } from "../services/staff.service";
+import type { ActivityStatus, FlagName, GuildRolesConfig, StaffLevel, StaffRoles } from "../types";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
-import { formatHours, renderSettings, STATUSES } from "./settings.screens";
+import { emptyStaffLevels, emptyStatuses, formatHours, renderSettings, STATUSES } from "./settings.screens";
 
 /** Defaults an empty form field falls back to - same values `resetGuildConfig` writes. */
 const DEFAULT_GAP_S = 20 * 60;
@@ -56,9 +58,41 @@ export interface SettingsDeps {
     canAssignRole(roleId: string): boolean;
     /** The warning for a role carrying staff permissions, or null; never blocks. */
     roleDanger?(roleId: string): string | null;
-    reload(): Promise<SettingsInput>;
+    /** Why this person can't have the bot hand out this role, or null. */
+    handOutProblem?(userId: string, roleId: string): Promise<string | null>;
+    /** Saves a level's staff roles, and refreshes the server's `/` list when that changes who sees it. */
+    saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<void>;
+    /** Makes one of the bot's own roles and resolves with its id; throws when the bot may not. */
+    createRole(kind: MacroRole): Promise<string>;
+    /** Discord's own Administrator, read now. */
+    isAdministrator(userId: string): Promise<boolean>;
+    reload(): Promise<Omit<SettingsInput, "canEditStaff">>;
     /** Member count per status, for the live counter preview. */
     counts(guildId: string): Promise<StatusCounts>;
+}
+
+export type MacroRole = StaffLevel | ActivityStatus;
+
+/** Named `<bot>: Macro <title>`. The activity colors match the circles on the Roles screen. */
+const MACRO_ROLES: Record<MacroRole, { title: string; color?: number }> = {
+    admin: { title: "Admin" },
+    mod: { title: "Moderator" },
+    active: { title: "Active", color: 0x3ba55d },
+    idle: { title: "Idle", color: 0xf0b232 },
+    inactive: { title: "Inactive", color: 0xda373c },
+};
+
+/** What a role the bot makes looks like: no Discord permissions, not listed apart, not mentionable. */
+export function macroRoleOptions(botName: string, kind: MacroRole) {
+    const { title, color } = MACRO_ROLES[kind];
+    return {
+        name: `${botName}: Macro ${title}`,
+        ...(color === undefined ? {} : { colors: { primaryColor: color } }),
+        // Without this Discord copies everyone's permissions.
+        permissions: [],
+        hoist: false,
+        mentionable: false,
+    };
 }
 
 export type StatusCounts = Record<ActivityStatus, number>;
@@ -76,9 +110,14 @@ export interface SettingsInput {
     categoryIds: string[];
     autoDelete: boolean;
     clearProfileOnAutoDelete: boolean;
+    /** Opens on the Roles screen, and its Back ends the view - for opening it as a child. */
+    rolesOnly?: boolean;
+    staffRoles: StaffRoles;
+    /** Has Discord's Administrator: only they see and change the staff roles. */
+    canEditStaff: boolean;
 }
 
-export type Screen = "home" | "roles" | "channels" | "autodelete" | "autodeleteWhat" | "counter" | "logs";
+export type Screen = "home" | "advanced" | "roles" | "channels" | "autodelete" | "autodeleteWhat" | "counter" | "logs";
 
 export interface SettingsState extends SettingsInput {
     screen: Screen;
@@ -86,16 +125,26 @@ export interface SettingsState extends SettingsInput {
     counts: StatusCounts | null;
     /** Past the not-ready screen with "Show all settings". */
     showAll: boolean;
+    rolesTab: "staff" | "activity";
 }
 
 /** The current settings of a guild, as the View's input. */
-export async function loadSettingsInput(guildId: string): Promise<SettingsInput> {
+export async function loadSettingsInput(guild: Guild, userId: string): Promise<SettingsInput> {
+    const guildId = guild.id;
+    const [settings, canEditStaff] = await Promise.all([loadGuildSettings(guild), isAdministrator(guild, userId)]);
+    return { ...settings, guildId, canEditStaff };
+}
+
+async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "canEditStaff">> {
+    const guildId = guild.id;
     const [config, roles, categories, flags] = await Promise.all([
         getOrCreateGuildConfig(guildId),
         getGuildRoles(guildId),
         getEnabledCategories(guildId),
         getGuildFlags(guildId),
     ]);
+    const staff = getStaffRoles(guildId);
+    const existing = (ids: string[]) => ids.filter((id) => guild.roles.cache.has(id));
     return {
         guildId,
         gapS: config.session_gap_threshold_s,
@@ -109,6 +158,8 @@ export async function loadSettingsInput(guildId: string): Promise<SettingsInput>
         categoryIds: categories.map((c) => c.discord_category_id),
         autoDelete: flags.AUTO_DELETE_ENABLED,
         clearProfileOnAutoDelete: flags.CLEAR_PROFILE_ON_AUTODELETE,
+        // A role deleted in Discord drops out here, and for good on the next save.
+        staffRoles: { admin: existing(staff.admin), mod: existing(staff.mod) },
     };
 }
 
@@ -130,7 +181,13 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
         resetGuildConfig,
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
-        reload: () => loadSettingsInput(guild.id),
+        handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
+        saveStaffRoles: async (level, roleIds) => {
+            if (await setStaffRoles(guild.id, level, roleIds)) slashSync(client).requestSync(guild.id);
+        },
+        createRole: async (kind) => (await guild.roles.create(macroRoleOptions(client.user?.displayName ?? "Bot", kind))).id,
+        isAdministrator: (userId) => isAdministrator(guild, userId),
+        reload: () => loadGuildSettings(guild),
         counts: getGuildUserCounts,
     };
 }
@@ -149,20 +206,30 @@ const goTo = (screen: Screen) => (c: Ctx) => {
 };
 
 /**
- * `/admin settings`: one overview of how the server is set up, with a screen per setting. Opens
+ * `/admin settings`: one overview of how the server is set up, with a screen per setting and the rarely changed ones under Advanced. Opens
  * on just the missing macro channel category when the server isn't ready. Every change saves at once.
  */
 export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, void, SettingsInput> {
     return defineView<SettingsState, void, SettingsInput>({
         name: "biomehunt.settings",
-        initial: (input) => ({ ...input, screen: "home", showAll: false, counts: null }),
+        initial: (input) => ({
+            ...input,
+            screen: input.rolesOnly ? "roles" : "home",
+            showAll: false,
+            counts: null,
+            rolesTab: input.canEditStaff ? "staff" : "activity",
+        }),
         render: renderSettings,
         on: {
             showAll: (c) => {
                 c.state.showAll = true;
             },
             close: (c) => c.done(),
-            back: goTo("home"),
+            back: (c) => {
+                if (c.state.rolesOnly) c.done();
+                else c.state.screen = "home";
+            },
+            "edit:advanced": goTo("advanced"),
             "edit:roles": goTo("roles"),
             "edit:channels": goTo("channels"),
             "edit:autodelete": goTo("autodelete"),
@@ -234,6 +301,11 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                             await c.notify("I can't give that role - it's above my highest role.");
                             return;
                         }
+                        const refusal = roleId ? await deps.handOutProblem?.(c.user.id, roleId) : null;
+                        if (refusal) {
+                            await c.notify(refusal);
+                            return;
+                        }
                         await deps.setGuildRoleForStatus(c.state.guildId, status, roleId);
                         c.state.roles = { ...c.state.roles, [status]: roleId };
                         const danger = roleId ? deps.roleDanger?.(roleId) : null;
@@ -241,6 +313,74 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     },
                 ]),
             ),
+
+            "roles:staff": (c) => {
+                if (c.state.canEditStaff) c.state.rolesTab = "staff";
+            },
+            "roles:activity": (c) => {
+                c.state.rolesTab = "activity";
+            },
+            ...Object.fromEntries(
+                (["admin", "mod"] as const).map((level) => [
+                    `staff:${level}`,
+                    async (c: Ctx) => {
+                        if (!(await deps.isAdministrator(c.user.id))) {
+                            await c.notify("Only members with Discord's Administrator permission can change this.");
+                            return;
+                        }
+                        // The everyone role has the server's own id.
+                        if (c.values.includes(c.state.guildId)) {
+                            await c.notify("That role is everyone. Pick another one.");
+                            return;
+                        }
+                        await deps.saveStaffRoles(level, c.values);
+                        c.state.staffRoles = { ...c.state.staffRoles, [level]: [...c.values] };
+                    },
+                ]),
+            ),
+
+            /** Fills the open tab's empty selects. Each role is saved as it's made, so a failure halfway leaves none unused. */
+            "roles:create": async (c) => {
+                const s = c.state;
+                const staff = s.rolesTab === "staff";
+                if (staff && !(await deps.isAdministrator(c.user.id))) {
+                    await c.notify("Only members with Discord's Administrator permission can change this.");
+                    return;
+                }
+                const made: string[] = [];
+                const make = async (kind: MacroRole) => {
+                    const id = await deps.createRole(kind).catch(() => null);
+                    if (id) made.push(`<@&${id}>`);
+                    return id;
+                };
+                let failed = false;
+                if (staff) {
+                    for (const level of emptyStaffLevels(s)) {
+                        const id = await make(level);
+                        failed = !id;
+                        if (!id) break;
+                        await deps.saveStaffRoles(level, [id]);
+                        s.staffRoles = { ...s.staffRoles, [level]: [id] };
+                    }
+                } else {
+                    for (const status of emptyStatuses(s)) {
+                        const id = await make(status);
+                        failed = !id;
+                        if (!id) break;
+                        await deps.setGuildRoleForStatus(s.guildId, status, id);
+                        s.roles = { ...s.roles, [status]: id };
+                    }
+                }
+                const lines = [
+                    made.length > 0
+                        ? `Created ${made.join(" ")}. The names just make them easy to find, so rename them if you like.`
+                        : null,
+                    failed
+                        ? `I couldn't create ${made.length > 0 ? "the rest" : "them"}. Give me the Manage Roles permission, or pick the roles.`
+                        : null,
+                ].filter(Boolean);
+                if (lines.length > 0) await c.notify(lines.join("\n"));
+            },
 
             categories: async (c) => {
                 const { guildId, categoryIds } = c.state;
@@ -323,7 +463,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
             reset: async (c) => {
                 const values = await c.modal({
                     title: "Reset all settings",
-                    text: "Activity times, status roles, macro channel categories, auto-delete, the live counter and the log channel go back to their defaults. Members, channels and forwards stay.",
+                    text: "Activity times, activity roles, macro channel categories, auto-delete, the live counter and the log channel go back to their defaults. Staff roles, members, channels and forwards stay.",
                     fields: [{ key: "confirm", label: "Type reset to confirm", placeholder: "reset", required: true, maxLength: 10 }],
                 });
                 if (!values) return;

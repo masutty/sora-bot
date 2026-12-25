@@ -1,6 +1,6 @@
 /**
  * Loads every cog module and replays the exact same builder construction that
- * `registerSlashCommands` (src/core/command/command-handler.ts) does at real boot time - including the
+ * the slash sync (src/core/command/slash-sync.ts) does at real boot time - including the
  * fallback `SlashCommandBuilder` for commands with no `.options` (defineCommand alone only
  * validates commands that already have `.options`; a description-only command never touches
  * discord.js's validator until slash registration, at actual boot - this closes that gap).
@@ -40,7 +40,7 @@ for (const modulesPath of roots) {
             cogs.push(cog);
 
             for (const cmd of cog.commands ?? []) {
-                // The exact body registerSlashCommands sends - validates what really gets registered.
+                // The body the slash sync sends - validates what really gets registered.
                 buildSlashJson(cmd);
             }
         } catch (err) {

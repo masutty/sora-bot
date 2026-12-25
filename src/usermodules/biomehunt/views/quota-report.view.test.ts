@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import { hitCount, type QuotaDayReport, type QuotaMember } from "../services/quota.service";
+import type { WeekReport } from "../services/weekly-minimum.service";
 import type { QuotaRoleRow } from "../types";
-import { buildQuotaDayContainer, quotaPageCount, quotaStatsView } from "./quota-report.view";
+import { buildQuotaDayContainer, buildWeekContainer, type QuotaStatsInput, quotaPageCount, quotaStatsView } from "./quota-report.view";
 
 type Json = { content?: string; custom_id?: string; disabled?: boolean; components?: Json[] };
 const textOf = (json: Json): string => [json.content ?? "", ...(json.components ?? []).map(textOf)].filter(Boolean).join("\n");
@@ -106,7 +107,7 @@ test("view: opens on today, switching day or role goes back to page 1, paginatio
     const text = () =>
         textOf({ components: (fake.lastPayload().components ?? []).map((c) => (c as unknown as { toJSON(): Json }).toJSON()) });
     expect(text()).toContain("## Quotas · Today");
-    expect(comp(fake.lastPayload(), "day:today").disabled).toBe(true);
+    expect(comp(fake.lastPayload(), "tab:today").disabled).toBeFalsy();
 
     await fake.emit(fake.click("next", "owner"));
     expect(text()).toContain("<@hit24>");
@@ -115,7 +116,7 @@ test("view: opens on today, switching day or role goes back to page 1, paginatio
     expect(text()).toContain("### <@&role-2>");
     expect(text()).toContain("<@hit0>"); // back on page 1
 
-    await fake.emit(fake.click("day:yesterday", "owner"));
+    await fake.emit(fake.click("tab:yesterday", "owner"));
     expect(text()).toContain("## Quotas · Yesterday");
     expect(() => comp(fake.lastPayload(), "next")).toThrow(); // 5 members - a single page, no pager
 });
@@ -124,7 +125,11 @@ async function openStats(roleId?: string) {
     const roles = [ROLE, { ...ROLE, id: 2, role_id: "role-2" } as QuotaRoleRow];
     const both = report({ roles });
     const fake = createFakeViewTransport();
-    const done = fake.run(quotaStatsView, { reports: { today: both, yesterday: both }, roleNames: {}, roleId }, "owner");
+    const done = fake.run(
+        quotaStatsView,
+        { reports: { today: both, yesterday: both }, roleNames: {}, roleId, child: roleId !== undefined },
+        "owner",
+    );
     await fake.flush();
     const text = () =>
         textOf({ components: (fake.lastPayload().components ?? []).map((c) => (c as unknown as { toJSON(): Json }).toJSON()) });
@@ -144,4 +149,55 @@ test("view: without a role it opens on the first one and has no Back button", as
     const { fake, text } = await openStats();
     expect(text()).toContain("### <@&role-1>");
     expect(() => comp(fake.lastPayload(), "back")).toThrow();
+});
+
+const week = (over: Partial<WeekReport> = {}): WeekReport => ({
+    start: START,
+    end: END,
+    inProgress: true,
+    targetS: 20 * H,
+    members: [
+        ...Array.from({ length: 22 }, (_, i) => ({
+            discordUserId: `b${i}`,
+            channelId: `c${i}`,
+            activeSeconds: 3 * H,
+            group: "below" as const,
+        })),
+        { discordUserId: "e", channelId: "ce", activeSeconds: 0, group: "exempt" as const },
+    ],
+    ...over,
+});
+
+test("the week card lists who is below with their channel and what is left, then the other groups", () => {
+    const first = textOf(buildWeekContainer(week(), "This week", 0).toJSON() as Json);
+    expect(first).toContain("- `⏳ Not yet: 22`\n> ` 3h 00m` <@b0> <#c0>, `17h` left");
+    expect(first).not.toContain("Exempt");
+    const closed = textOf(buildWeekContainer(week({ inProgress: false }), "Last week", 1).toJSON() as Json);
+    expect(closed).toContain("- `❌ Below: 22`");
+    expect(closed).not.toContain("left");
+    expect(closed).toContain("- `🛡️ Exempt: 1`");
+});
+
+test("view: week tabs show only with a weekly minimum, and open first when there are no quota roles", async () => {
+    const start = async (roles: QuotaRoleRow[], weeks: QuotaStatsInput["weeks"]) => {
+        const day = report({ roles });
+        const fake = createFakeViewTransport();
+        void fake.run(quotaStatsView, { reports: { today: day, yesterday: day }, weeks, roleNames: {} }, "owner");
+        await fake.flush();
+        return fake;
+    };
+    const weeks = { week: week(), lastWeek: week({ inProgress: false }) };
+    const daysOnly = await start([ROLE], null);
+    expect(() => comp(daysOnly.lastPayload(), "tab:week")).toThrow();
+    const both = await start([ROLE], weeks);
+    for (const tab of ["lastWeek", "week", "yesterday", "today"]) comp(both.lastPayload(), `tab:${tab}`);
+    const weekOnly = await start([], weeks);
+    expect(() => comp(weekOnly.lastPayload(), "tab:today")).toThrow();
+    const shown = () => JSON.stringify(weekOnly.lastPayload().components);
+    expect(shown()).toContain("Weekly minimum, this week");
+    await weekOnly.emit(weekOnly.click("next", "owner"));
+    expect(shown()).toContain("Exempt: 1");
+    await weekOnly.emit(weekOnly.click("tab:lastWeek", "owner"));
+    expect(shown()).toContain("Weekly minimum, last week");
+    expect(shown()).toContain("<@b0>");
 });

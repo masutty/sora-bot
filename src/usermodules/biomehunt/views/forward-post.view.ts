@@ -12,7 +12,7 @@ import {
 } from "discord.js";
 import type { ViewPayload } from "@/define";
 import { ordinal } from "@/utils/format";
-import { formatBiomeName, getBiomeColor, getBiomeIconUrl, getBiomeMeta, spoofBiomeName } from "../constants/biomes.constants";
+import { getBiomeColor, getBiomeIconUrl, getBiomeMeta, spoofBiomeName } from "../constants/biomes.constants";
 import { merchantOfTarget } from "../constants/merchants.constants";
 import { VOTE_EMOJIS } from "../constants/vote-emojis.constants";
 import { VoteStatus } from "../types";
@@ -56,6 +56,8 @@ export interface ForwardContainerParams {
     badges?: ForwardBadges;
     /** The biome's optional in-game style line (`getBiomeMeta(biome)?.flavorText`), shown small on its own line right under the title. */
     flavorText?: string | null;
+    /** The test post of `/admin forwarding`: a `🧪 Test` chip, and no line on how its vote ended. */
+    test?: boolean;
     /** The guild's QUICK_JOIN_BUTTON flag: adds the Quick Join button when `serverLink` converts (see `quickJoinUrl`). */
     quickJoin?: boolean;
 }
@@ -329,14 +331,15 @@ function detailLines(params: ForwardContainerParams): string[] {
     if (params.finderDiscordId) lines.push(`- Found by <@${params.finderDiscordId}>`);
     const counts = findCountsLine(params.findCount, params.serverFindCount);
     if (counts) lines.push(`- ${counts}`);
-    if (params.vote && params.vote.status !== VoteStatus.OPEN) {
+    if (params.vote && params.vote.status !== VoteStatus.OPEN && !params.test) {
         const verdict = localVoteVerdict(params.vote.status);
         lines.push(`- ${voteResultLine({ verdict, decidedBy: params.vote.decidedByUserId })}`);
     } else if (params.outcome) {
         lines.push(`- ${voteResultLine(params.outcome)}`);
     }
     const badgeLine = forwardBadgeLine(params.badges);
-    if (badgeLine) lines.push(badgeLine);
+    if (params.test) lines.push(`${badgeLine ?? ">"} \`🧪 Test\``);
+    else if (badgeLine) lines.push(badgeLine);
     return lines;
 }
 
@@ -408,31 +411,36 @@ export function buildForwardContainer(params: ForwardContainerParams): Container
     return container;
 }
 
-const TEST_COLOR = 0x4e5058;
+/** The game's own page, so the join buttons of a test post work. */
+const TEST_SERVER_LINK = "https://www.roblox.com/games/15532962292/Sols-RNG";
+
+export interface TestForwardParams {
+    biome: string;
+    roleId: string | null;
+    /** Shown as the finder. */
+    adminId: string;
+    /** The test has no macro message, so "Jump to Message" opens the channel. */
+    jumpLink: string;
+    delayed: boolean;
+    flavorText?: string | null;
+    quickJoin: boolean;
+}
 
 /**
- * The test post `/admin forwarding` sends from "Send a test": the biome's card with a test line on
- * top, so it can't pass as a find. Sent with no mentions allowed - the role shows, nobody is pinged.
+ * The test post of "Send a test": the card a real find gets, found by the admin, with a `🧪 Test` chip.
+ * The role shows but nobody is pinged, and the vote buttons are off.
  */
-export function buildTestForwardPost(biome: string, roleId: string | null, adminId: string): ViewPayload {
-    const name = formatBiomeName(biome);
-    const ping = roleId ? `Pings <@&${roleId}> on a real find.` : "Pings nobody on a real find.";
-    const heading = `## ${name}\nThis is how a ${name} find will look here. ${ping}`;
-
-    const container = new ContainerBuilder().setAccentColor(TEST_COLOR);
-    container.addTextDisplayComponents((td) => td.setContent("**🧪 Test - not a real find**"));
-    const iconUrl = getBiomeIconUrl(biome);
-    if (iconUrl) {
-        container.addSectionComponents(
-            new SectionBuilder()
-                .addTextDisplayComponents(new TextDisplayBuilder().setContent(heading))
-                .setThumbnailAccessory(new ThumbnailBuilder({ media: { url: iconUrl } })),
-        );
-    } else {
-        container.addTextDisplayComponents((td) => td.setContent(heading));
-    }
-    container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addTextDisplayComponents((td) => td.setContent(`-# Sent by <@${adminId}> from /admin forwarding. Nobody was pinged.`));
-
+export function buildTestForwardPost({ adminId, delayed, ...params }: TestForwardParams): ViewPayload {
+    const container = buildForwardContainer({
+        ...params,
+        serverLink: TEST_SERVER_LINK,
+        finderDiscordId: adminId,
+        findCount: 1,
+        serverFindCount: 1,
+        sentAt: new Date(),
+        vote: delayed ? undefined : { voteId: "test", status: VoteStatus.NO_VOTES, tally: { real: 0, fake: 0 }, hideId: true },
+        badges: { delayed },
+        test: true,
+    });
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: { parse: [] } };
 }

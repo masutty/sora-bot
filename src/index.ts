@@ -8,8 +8,10 @@ import { Events } from "discord.js";
 import { config } from "./config";
 import { BotClient } from "./core/bot-client";
 import { loadCogs } from "./core/cog-loader";
-import { registerCommandHandlers, registerSlashCommands } from "./core/command/command-handler";
+import { registerCommandHandlers } from "./core/command/command-handler";
+import { slashSync } from "./core/command/slash-sync";
 import { loadBotBans } from "./core/moderation/bot-ban";
+import { loadGuildModules } from "./core/modules/module-settings";
 import { closePool } from "./database/connection";
 import { migrate } from "./database/migrate";
 import { Logger } from "./utils/logging";
@@ -22,6 +24,7 @@ async function bootstrap(): Promise<void> {
 
     await migrate();
     await loadBotBans();
+    await loadGuildModules();
 
     const client = new BotClient();
 
@@ -36,11 +39,11 @@ async function bootstrap(): Promise<void> {
     await client.login(config.discord.token);
 
     client.once(Events.ClientReady, async () => {
-        const guildId = config.bot.env === "development" ? process.env.DEV_GUILD_ID : undefined;
-
-        await registerSlashCommands(client, guildId).catch((err) => {
-            logger.error(err instanceof Error ? err : new Error(String(err)));
-        });
+        await slashSync(client)
+            .syncAll()
+            .catch((err) => {
+                logger.error(err instanceof Error ? err : new Error(String(err)));
+            });
 
         logger.info(`Bot ready. ${client.commands.size} commands loaded.`);
     });

@@ -154,16 +154,6 @@ export async function getGuildRoles(guildId: string): Promise<GuildRolesConfig> 
     return roles;
 }
 
-export async function setGuildRoles(guildId: string, active: string | null, idle: string | null, inactive: string | null): Promise<void> {
-    await query(
-        `INSERT INTO bh_guild_roles (guild_id, active_role_id, idle_role_id, inactive_role_id)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (guild_id) DO UPDATE SET active_role_id = $2, idle_role_id = $3, inactive_role_id = $4`,
-        [guildId, active, idle, inactive],
-    );
-    invalidate(guildId);
-}
-
 export async function clearGuildRoles(guildId: string): Promise<void> {
     await query(`UPDATE bh_guild_roles SET active_role_id = NULL, idle_role_id = NULL, inactive_role_id = NULL WHERE guild_id = $1`, [
         guildId,

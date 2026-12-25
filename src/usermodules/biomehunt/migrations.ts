@@ -50,6 +50,14 @@ CREATE TABLE IF NOT EXISTS bh_guild_roles (
     inactive_role_id VARCHAR(20)
 );
 
+/* Roles that open the bot's staff menus without Discord's Administrator */
+CREATE TABLE IF NOT EXISTS bh_guild_staff_roles (
+    guild_id VARCHAR(20) NOT NULL REFERENCES bh_guilds(guild_id) ON DELETE CASCADE,
+    role_id  VARCHAR(20) NOT NULL,
+    level    VARCHAR(8) NOT NULL CHECK (level IN ('admin', 'mod')),
+    PRIMARY KEY (guild_id, role_id, level)
+);
+
 /* ───────────────────────────────────────────── */
 /* Users                                        */
 /* ───────────────────────────────────────────── */
@@ -195,6 +203,19 @@ CREATE TABLE IF NOT EXISTS bh_user_quota_roles (
     granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ,   /* NULL for RW mode (no fixed expiry; revoked reactively) */
     PRIMARY KEY (user_id, quota_role_id)
+);
+
+/* Macro time every member needs each fixed week. It only informs. */
+CREATE TABLE IF NOT EXISTS bh_weekly_minimums (
+    guild_id        VARCHAR(20) PRIMARY KEY REFERENCES bh_guilds(guild_id) ON DELETE CASCADE,
+    target_seconds  INTEGER NOT NULL CHECK (target_seconds > 0),
+    close_day_utc   SMALLINT NOT NULL,   /* 0 = Sunday */
+    close_hour_utc  SMALLINT NOT NULL,
+    exempt_role_ids VARCHAR(20)[] NOT NULL DEFAULT '{}',
+    exempt_user_ids VARCHAR(20)[] NOT NULL DEFAULT '{}',
+    remind          BOOLEAN NOT NULL DEFAULT TRUE,
+    next_close_at   TIMESTAMPTZ NOT NULL,
+    reminded        BOOLEAN NOT NULL DEFAULT FALSE
 );
 
 /* ───────────────────────────────────────────── */

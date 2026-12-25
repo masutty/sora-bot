@@ -34,6 +34,18 @@ export enum CommandCategory {
 /** Where a command (or one subcommand) can be invoked. */
 export type CommandModes = "both" | "slash" | "prefix";
 
+/** Who besides Administrator may use an `adminOnly` command, through roles the server picked. */
+export interface StaffAccess {
+    /**
+     * The server picked such roles: there, `/` and Apps show the command to everyone (Discord can't
+     * filter by role) and the guard refuses the rest. Read while building the slash body, so it can't
+     * be async; request a slash sync when the answer changes.
+     */
+    openIn(guildId: string): boolean;
+    /** Whether a member without Administrator may run it. `path` is `"sub"`, `"group:sub"`, or null when no subcommand is known (help, search). */
+    allows(member: GuildMember, path: string | null): boolean;
+}
+
 /**
  * A command, declared with `defineCommand`. Write ONE `run(ctx)` - it serves both slash and
  * prefix through `CommandContext` (`ctx.args`, `ctx.reply`, `ctx.defer`). The framework handles,
@@ -64,6 +76,9 @@ export interface CommandDefinitionBase {
     /** Set by the cog loader to its cog's `title`: the help groups commands by it. */
     module?: string;
 
+    /** Set by the cog loader to its cog's `name`: the server's module switches go by it. */
+    cog?: string;
+
     /**
      * Help and search: false hides the command from this member. For a rule the guards can't
      * express, like a role picked in the server's settings. The command still checks it when run.
@@ -76,6 +91,8 @@ export interface CommandDefinitionBase {
     // ── Restrictions ──────────────────────────────────────────────────────────
     botOwnerOnly?: boolean;
     adminOnly?: boolean;
+    /** Opens an `adminOnly` command to roles the server picked. */
+    staff?: StaffAccess;
     permissions?: PermissionResolvable[];
     allowedUsers?: string[];
 
@@ -165,6 +182,16 @@ export interface CogAuthor {
     id: bigint;
 }
 
+/** Lets each server switch a cog on and off in `/modules`. */
+export interface CogToggle {
+    /** Whether it is on in a server that never chose. */
+    default: boolean;
+    /** Events that still run when it is off, for cleaning up what it already made. */
+    cleanupEvents?: (keyof ClientEvents)[];
+    /** Off only hides its commands: its events and buttons keep working. */
+    keepsRunning?: boolean;
+}
+
 /**
  * A Cog is a self-contained unit of bot functionality.
  * Each module folder exports a default Cog via `defineCog(...)`.
@@ -179,6 +206,8 @@ export interface Cog {
     events?: {
         [K in keyof ClientEvents]?: (client: BotClient, ...args: ClientEvents[K]) => void | Promise<void>;
     };
+    /** Without it the cog is always on. Workers ignore the switch. */
+    toggle?: CogToggle;
     /** SQL migration strings to run on load */
     migrations?: string[];
     /** Periodic background tasks - the framework starts each one on load, stops on unload/hot reload. */

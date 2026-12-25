@@ -9,6 +9,7 @@ export default defineCog({
     title: "Vanity roles",
     description: "Roles members turn on and off themselves, once staff grant them.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    toggle: { default: false, cleanupEvents: ["roleDelete"] },
 
     commands: [vanityCommand],
     components: [chooseComponent()],

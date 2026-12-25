@@ -7,11 +7,15 @@ import { EmbedFormatter, formatTime } from "@/utils/format";
 import { QUOTA_PRESETS } from "../constants/quota-presets.constants";
 import { getOrCreateGuildConfig, updateQuotaEvalHour } from "../repository/guilds.repository";
 import { countQuotaRoleHolders, deleteQuotaRole, getQuotaRolesForGuild, upsertQuotaRole } from "../repository/quota-roles.repository";
+import { getWeeklyMinimum } from "../repository/weekly-minimum.repository";
 import { forceQuotaEval, hitCount, loadQuotaDayReport } from "../services/quota.service";
-import type { QuotaRoleMode, QuotaRoleRow } from "../types";
+import { handOutProblem } from "../services/staff.service";
+import type { QuotaRoleMode, QuotaRoleRow, WeeklyMinimum } from "../types";
+import { loadQuotaStatsInput } from "./quota-report.open";
 import { type QuotaStatsInput, quotaStatsView } from "./quota-report.view";
 import { QUOTAS_PER_PAGE, quotaPages, renderQuotas } from "./quotas.screens";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
+import { defaultWeeklyMinimumDeps, type WeeklyMinimumState, weeklyMinimumView } from "./weekly-minimum.view";
 
 const DAILY_WINDOW_HOURS = 24;
 const DEFAULT_WEEK_HOURS = 168;
@@ -38,10 +42,14 @@ export interface QuotasDeps {
     canAssignRole(roleId: string): boolean;
     /** The warning for a role carrying staff permissions, or null; never blocks. */
     roleDanger?(roleId: string): string | null;
+    /** Why this person can't have the bot hand out this role, or null. */
+    handOutProblem?(userId: string, roleId: string): Promise<string | null>;
     /** The role's name and color (null when it has none), for the form title and the editor accent. */
     roleInfo(roleId: string): { name: string; color: number | null };
     /** Everything "Who hit it" needs for the quota day reports. */
     loadStats(): Promise<QuotaStatsInput>;
+    weeklyView(): ViewDefinition<WeeklyMinimumState, void, void>;
+    loadWeekly(): Promise<WeeklyMinimum | null>;
 }
 
 export interface QuotasInput {
@@ -50,6 +58,7 @@ export interface QuotasInput {
     /** Quota role id -> members who have it. */
     holders: Record<string, number>;
     evalHourUtc: number;
+    weekly: WeeklyMinimum | null;
 }
 
 export type QuotasScreen = "list" | "editor" | "addRole" | "addPreset" | "addType";
@@ -67,27 +76,22 @@ export interface QuotasState extends QuotasInput {
 
 /** The quotas of a guild with their holder counts, as the View's input. */
 export async function loadQuotasInput(guildId: string): Promise<QuotasInput> {
-    const [quotas, config] = await Promise.all([getQuotaRolesForGuild(guildId), getOrCreateGuildConfig(guildId)]);
+    const [quotas, config, weekly] = await Promise.all([
+        getQuotaRolesForGuild(guildId),
+        getOrCreateGuildConfig(guildId),
+        getWeeklyMinimum(guildId),
+    ]);
     const counts = await Promise.all(quotas.map((q) => countQuotaRoleHolders(guildId, q.role_id)));
     return {
         guildId,
         quotas,
         holders: Object.fromEntries(quotas.map((q, i) => [q.role_id, counts[i]])),
         evalHourUtc: config.quota_eval_hour_utc,
+        weekly,
     };
 }
 
 export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
-    const loadReports = async () => {
-        const members = await guild.members.fetch();
-        const isInGuild = (id: string) => members.has(id);
-        const now = new Date();
-        const [today, yesterday] = await Promise.all([
-            loadQuotaDayReport(guild.id, 0, isInGuild, now),
-            loadQuotaDayReport(guild.id, 1, isInGuild, now),
-        ]);
-        return { today, yesterday };
-    };
     return {
         upsertQuotaRole,
         deleteQuotaRole,
@@ -95,23 +99,21 @@ export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
         forceQuotaEval: (guildId) => forceQuotaEval(client, guildId),
         countHolders: (roleId) => countQuotaRoleHolders(guild.id, roleId),
         countHitToday: async (roleId) => {
-            const { today } = await loadReports();
+            const members = await guild.members.fetch();
+            const today = await loadQuotaDayReport(guild.id, 0, (id) => members.has(id));
             const role = today.roles.find((r) => r.role_id === roleId);
             return role ? hitCount(today.members, role.quota_target_seconds) : 0;
         },
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
+        handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
         roleInfo: (roleId) => {
             const role = guild.roles.cache.get(roleId);
             return { name: role?.name ?? `Role ${roleId}`, color: role?.color ? role.color : null };
         },
-        loadStats: async () => {
-            const reports = await loadReports();
-            const roleNames = Object.fromEntries(
-                reports.today.roles.map((r) => [r.role_id, guild.roles.cache.get(r.role_id)?.name ?? `Role ${r.role_id}`]),
-            );
-            return { reports, roleNames };
-        },
+        loadStats: () => loadQuotaStatsInput(guild),
+        weeklyView: () => weeklyMinimumView(guild.id, defaultWeeklyMinimumDeps(guild)),
+        loadWeekly: () => getWeeklyMinimum(guild.id),
     };
 }
 
@@ -225,6 +227,11 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                 state.screen = state.screen === "addType" && state.typeFor === "change" ? "editor" : "list";
             },
 
+            weekly: async (c) => {
+                await c.open(deps.weeklyView(), undefined);
+                c.state.weekly = await deps.loadWeekly();
+            },
+
             add: (c) => {
                 c.state.screen = "addRole";
             },
@@ -237,6 +244,11 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                 }
                 if (!deps.canAssignRole(roleId)) {
                     await c.notify("I can't give that role - it's above my highest role.");
+                    return;
+                }
+                const refusal = await deps.handOutProblem?.(c.user.id, roleId);
+                if (refusal) {
+                    await c.notify(refusal);
                     return;
                 }
                 c.state.roleId = roleId;
@@ -269,7 +281,7 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
             },
             whoHit: async (c) => {
                 const input = await deps.loadStats();
-                await c.open(quotaStatsView, { ...input, roleId: c.state.roleId ?? undefined });
+                await c.open(quotaStatsView, { ...input, roleId: c.state.roleId ?? undefined, child: true, tab: "today" });
             },
 
             delete: async (c) => {

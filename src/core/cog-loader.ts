@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
-import { Events } from "discord.js";
+import { Events, Guild } from "discord.js";
 import { config } from "@/config";
 import { runModuleMigrations } from "@/database/migrate";
 import type { Cog } from "@/types";
@@ -9,6 +9,7 @@ import { newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "./bot-client";
 import { describeConflicts, findConflictsWithLoaded, partitionByConflicts } from "./command/command-conflicts";
 import { routeComponent, validateComponentPrefix } from "./component/component-router";
+import { isModuleRunning, registerToggle } from "./modules/module-state";
 import { type RunningWorker, startWorker } from "./worker/worker";
 
 const logger = new Logger("core.cogloader");
@@ -154,6 +155,7 @@ const HOT_RELOAD_KEEP_ALIVE = [
     require.resolve("../utils/metrics"),
     require.resolve("./bot-client"),
     require.resolve("./moderation/bot-ban-cache"),
+    require.resolve("./modules/module-state"),
 ];
 
 /**
@@ -222,6 +224,24 @@ export function eventTraceSubject(args: unknown[]): Pick<TraceContext, "userId" 
     return subject;
 }
 
+/** The server an event is about, from whichever arg tells it - `null` when none does. */
+export function eventGuildId(args: unknown[]): string | null {
+    for (const arg of args) {
+        if (arg instanceof Guild) return arg.id;
+        if (!arg || typeof arg !== "object") continue;
+        const { guildId, guild } = arg as { guildId?: unknown; guild?: { id?: unknown } | null };
+        if (typeof guildId === "string") return guildId;
+        if (typeof guild?.id === "string") return guild.id;
+    }
+    return null;
+}
+
+/** Whether the cog handles this event: always outside a server, and for its cleanup events. */
+export function shouldRunEvent(cog: Pick<Cog, "name" | "toggle">, event: string, args: unknown[]): boolean {
+    if (!cog.toggle || cog.toggle.cleanupEvents?.some((name) => name === event)) return true;
+    return isModuleRunning(eventGuildId(args), cog.name);
+}
+
 // Whether `ensureComponentRouter` has already wired its listener THIS module lifetime - a hot
 // reload gets a fresh one (this whole module, and this flag, are re-required from scratch).
 let componentRouterListening = false;
@@ -249,8 +269,10 @@ async function registerCog(client: BotClient, cog: Cog): Promise<void> {
         await runModuleMigrations(cog.name, cog.migrations);
     }
 
+    registerToggle(cog.name, cog.toggle);
     for (const cmd of cog.commands ?? []) {
         cmd.module = cog.title ?? cog.name;
+        cmd.cog = cog.name;
         client.commands.set(cmd.name, cmd);
     }
 
@@ -258,10 +280,12 @@ async function registerCog(client: BotClient, cog: Cog): Promise<void> {
 
     for (const [event, handler] of Object.entries(cog.events ?? {})) {
         if (!handler) continue;
-        const wrapped = (...args: unknown[]) =>
-            runWithTrace({ ref: newTraceRef(), command: `event:${cog.name}.${event}`, ...eventTraceSubject(args) }, () =>
+        const wrapped = (...args: unknown[]) => {
+            if (!shouldRunEvent(cog, event, args)) return;
+            return runWithTrace({ ref: newTraceRef(), command: `event:${cog.name}.${event}`, ...eventTraceSubject(args) }, () =>
                 (handler as EventHandler)(client, ...args),
             );
+        };
         client.on(event, wrapped as never);
         listeners.push({ event, handler: wrapped });
     }

@@ -3,7 +3,7 @@ import { config } from "@/config";
 import type { BotClient } from "@/core/bot-client";
 import { hotReloadBot, unloadCog } from "@/core/cog-loader";
 import type { CommandContext } from "@/core/command/command-context";
-import { registerSlashCommands } from "@/core/command/command-handler";
+import { slashSync } from "@/core/command/slash-sync";
 import { listWorkerStats } from "@/core/worker/worker";
 import { getPoolStats, query } from "@/database/connection";
 import { defineCommand } from "@/define";
@@ -273,8 +273,9 @@ async function runSubcommand(sub: string, { name, level, target }: SubcommandArg
         }
 
         case "sync": {
-            const guildId = process.env.NODE_ENV === "development" ? process.env.DEV_GUILD_ID : undefined;
-            await registerSlashCommands(client, guildId);
+            const failed = await slashSync(client).syncAll({ force: true });
+            if (failed.length)
+                throw new Error(`Synced, except in ${failed.length} server(s): ${failed.map((id) => `\`${id}\``).join(", ")}`);
             return `Slash command tree synced (${client.commands.size} commands).`;
         }
 

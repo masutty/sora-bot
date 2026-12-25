@@ -1,8 +1,9 @@
-import { ButtonStyle, ContainerBuilder, type MessageComponentInteraction, MessageFlags, PermissionFlagsBits } from "discord.js";
+import { ButtonStyle, ContainerBuilder, type MessageComponentInteraction, MessageFlags } from "discord.js";
 import { confirm, defineView, UserFacingError, type ViewDefinition, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { formatPurchaseCode, formatSeeds, STATUS_COLORS } from "../constants/shop.constants";
 import { deliverFlow, refundFlow, type ShopDeps } from "../services/shop.service";
+import { clickerLevel } from "../services/staff.service";
 import type { PurchaseRow } from "../types";
 
 export const SHOP_MANAGE_PREFIX = "biomehunt:shop-manage";
@@ -122,7 +123,7 @@ const GONE = "This purchase no longer exists.";
 const NOT_ADMIN = "Only admins can manage purchases.";
 
 /** The Manage button already checks this; the card checks it again on every decision. */
-const isAdmin = (raw: unknown) => !!(raw as Partial<MessageComponentInteraction>).memberPermissions?.has(PermissionFlagsBits.Administrator);
+const isAdmin = (raw: unknown) => clickerLevel(raw as MessageComponentInteraction) === "admin";
 
 /**
  * A6: one purchase for an admin to decide - `biomehunt.shop-purchase`. Opened from the Purchases tab

@@ -1,10 +1,11 @@
-import { type MessageComponentInteraction, MessageFlags, PermissionFlagsBits } from "discord.js";
+import { type MessageComponentInteraction, MessageFlags } from "discord.js";
 import { config } from "@/config";
 import type { BotClient } from "@/core/bot-client";
 import { defineComponent } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { cancelPause, checkDismiss, dismissPause, endPauseFromMember, type MemberPause } from "../services/pause.service";
 import { reportDismissedPause } from "../services/pause-notice.service";
+import { clickerLevel } from "../services/staff.service";
 import {
     buildClosedPauseNotice,
     buildDismissConfirm,
@@ -41,8 +42,8 @@ const closed = ({ pause, discordUserId }: MemberPause, outcome: PauseOutcome) =>
     allowedMentions: NO_PINGS,
 });
 
-const isAdmin = (interaction: MessageComponentInteraction) =>
-    interaction.memberPermissions?.has(PermissionFlagsBits.Administrator) === true || config.bot.ownerIds.includes(interaction.user.id);
+const isStaff = (interaction: MessageComponentInteraction) =>
+    clickerLevel(interaction) !== null || config.bot.ownerIds.includes(interaction.user.id);
 
 /**
  * `biomehunt:pause-notice:<pauseId>[:dismiss|dismiss-confirm:<noticeId>|dismiss-back|cancel]` - the
@@ -91,7 +92,7 @@ export function pauseNoticeComponent(deps: PauseNoticeComponentDeps = defaultDep
                 return;
             }
             if (action === "cancel") {
-                if (!isAdmin(interaction)) {
+                if (!isStaff(interaction)) {
                     await refuse("Only an admin can cancel this.");
                     return;
                 }

@@ -14,6 +14,7 @@ export const settings = {
         networkDailyTickMs: 60 * 60 * 1000,
         channelNameTickMs: 60_000,
         shopRolesTickMs: 60_000,
+        weeklyMinimumTickMs: 60_000,
     },
     channelName: {
         /** Discord allows 2 renames per channel per 10 minutes - one per 6 keeps a margin under it. */

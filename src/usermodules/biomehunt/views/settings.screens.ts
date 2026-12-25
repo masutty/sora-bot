@@ -47,10 +47,7 @@ function addSetting(container: ContainerBuilder, title: string, value: string, b
 }
 
 function autoDeleteSummary(s: SettingsState): string {
-    const after = `\`${formatHours(s.deleteAfterS)}\``;
-    return s.autoDelete
-        ? `On · removes a channel ${after} after its member goes inactive.`
-        : `Off · would remove a channel ${after} after its member goes inactive.`;
+    return s.autoDelete ? `On. Removes a channel \`${formatHours(s.deleteAfterS)}\` after its member goes inactive.` : "Off";
 }
 
 function whatItDoes(s: SettingsState): string {
@@ -61,7 +58,7 @@ function whatItDoes(s: SettingsState): string {
 
 function notReadyScreen(kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent("**Server settings**"));
+    container.addTextDisplayComponents((td) => td.setContent("## Settings"));
     container.addTextDisplayComponents((td) => td.setContent(NOT_READY_BLOCK));
     divider();
     addSetting(
@@ -81,71 +78,145 @@ function notReadyScreen(kit: RenderKit): Parts {
     ];
 }
 
+/** The staff roles (for who may change them) and the activity roles, or what the screen is for when none is set. */
+function rolesSummary(s: SettingsState): string {
+    const staff = s.canEditStaff ? [...new Set([...s.staffRoles.admin, ...s.staffRoles.mod])] : [];
+    const activity = STATUSES.some((x) => s.roles[x.status]);
+    if (staff.length === 0 && !activity) {
+        return s.canEditStaff
+            ? "Staff, and a role for active, idle and inactive members."
+            : "A role for active, idle and inactive members.";
+    }
+    return [
+        staff.length > 0 ? `Staff ${staff.map((id) => `<@&${id}>`).join(" ")}` : null,
+        activity ? STATUSES.map((x) => `${x.emoji} ${roleText(s.roles[x.status])}`).join("  ") : null,
+    ]
+        .filter(Boolean)
+        .join("\n");
+}
+
 function overviewScreen(s: SettingsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
     const edit = (key: string) => kit.button(key, (b) => b.setLabel("Edit"));
-    const full = s.categoryIds.length > 1 ? "they are full" : "it is full";
-    const categories = s.categoryIds.length > 0 ? s.categoryIds.map((id) => `<#${id}>`).join(", ") : "none";
-
-    container.addTextDisplayComponents((td) => td.setContent("**Server settings**\nHow macro activity is tracked on this server."));
-    divider();
-    addSetting(
-        container,
-        "Activity",
-        `A session ends \`${formatTime(s.gapS)}\` after the last macro message. Idle \`${formatTime(s.idleS)}\` after a session ends, inactive after \`${formatHours(s.inactiveS)}\`.`,
-        edit("edit:activity"),
-    );
-    divider();
-    addSetting(container, "Status roles", STATUSES.map((x) => `${x.emoji} ${roleText(s.roles[x.status])}`).join(" · "), edit("edit:roles"));
-    divider();
+    container.addTextDisplayComponents((td) => td.setContent("## Settings"));
     addSetting(
         container,
         "Macro channels",
-        `New channels go in ${categories}. ${s.autoCreateCategories ? `A new category is made when ${full}.` : `No new category is made when ${full}.`}`,
+        s.categoryIds.length > 0 ? s.categoryIds.map((id) => `<#${id}>`).join(" ") : "No category picked",
         edit("edit:channels"),
     );
     divider();
+    addSetting(container, "Roles", rolesSummary(s), edit("edit:roles"));
+    divider();
+    addSetting(container, "Log channel", s.logChannelId ? `<#${s.logChannelId}>` : "Off", edit("edit:logs"));
+    divider();
     addSetting(container, "Auto-delete", autoDeleteSummary(s), edit("edit:autodelete"));
     divider();
-    addSetting(container, "Live counter", s.counterChannelId ? `In <#${s.counterChannelId}>` : "Off", edit("edit:counter"));
+    addSetting(container, "Live counter", s.counterChannelId ? `<#${s.counterChannelId}>` : "Off", edit("edit:counter"));
     divider();
-    addSetting(container, "Log channel", s.logChannelId ? `Problems are posted in <#${s.logChannelId}>.` : "Off", edit("edit:logs"));
-    return [
+    addSetting(
         container,
-        new ActionRowBuilder<ButtonBuilder>().addComponents(
-            kit.button("reset", (b) => b.setLabel("Reset all").setStyle(ButtonStyle.Danger)),
-            kit.button("close", (b) => b.setLabel("Close")),
-        ),
-    ];
+        "Advanced",
+        "Activity times, full categories and reset.",
+        kit.button("edit:advanced", (b) => b.setLabel("Open")),
+    );
+    return [container, new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("close", (b) => b.setLabel("Close")))];
 }
 
-function rolesScreen(s: SettingsState, kit: RenderKit): Parts {
+function advancedScreen(s: SettingsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) =>
-        td.setContent(
-            "## Status roles\nOptional. Pick a role for each status you want to mark - only Active, only Idle, all three, any mix. A status left empty gives no role.",
+    container.addTextDisplayComponents((td) => td.setContent("## Advanced settings"));
+    addSetting(
+        container,
+        "Activity times",
+        `A session ends \`${formatTime(s.gapS)}\` after the last macro message. Idle \`${formatTime(s.idleS)}\` after a session ends, inactive after \`${formatHours(s.inactiveS)}\`.`,
+        kit.button("edit:activity", (b) => b.setLabel("Edit")),
+    );
+    divider();
+    addSetting(
+        container,
+        "New category when all are full",
+        "A category holds 50 channels. When off, new members can't get a channel until you add a category.",
+        kit.button("autocreate", (b) =>
+            b
+                .setLabel(s.autoCreateCategories ? "Turn off" : "Turn on")
+                .setStyle(s.autoCreateCategories ? ButtonStyle.Danger : ButtonStyle.Success),
         ),
     );
     divider();
+    addSetting(
+        container,
+        "Reset all settings",
+        "Staff roles, members, channels and forwards stay.",
+        kit.button("reset", (b) => b.setLabel("Reset").setStyle(ButtonStyle.Danger)),
+    );
+    return [container, backRow(kit)];
+}
+
+function activityRoles(s: SettingsState, kit: RenderKit): ContainerBuilder {
+    const { container, divider } = newContainer();
+    container.addTextDisplayComponents((td) => td.setContent("## Roles\nGiven automatically as members macro. All optional."));
+    divider();
     for (const { status, emoji, label } of STATUSES) {
-        container.addTextDisplayComponents((td) => td.setContent(`**${emoji} ${label}**`));
+        container.addTextDisplayComponents((td) => td.setContent(`**${emoji} Macro ${label.toLowerCase()}**`));
         container.addActionRowComponents(
             kit.row(
                 kit.roleSelect(`role:${status}`, (r) => {
-                    r.setMinValues(0)
-                        .setMaxValues(1)
-                        .setPlaceholder(status === "inactive" ? "No role" : label);
+                    r.setMinValues(0).setMaxValues(1).setPlaceholder("No role");
                     const current = s.roles[status];
                     return current ? r.setDefaultRoles(current) : r;
                 }),
             ),
         );
     }
-    return [container, backRow(kit)];
+    return container;
+}
+
+function staffRoles(s: SettingsState, kit: RenderKit): ContainerBuilder {
+    const { container, divider } = newContainer();
+    const select = (level: "admin" | "mod", title: string, text: string) => {
+        container.addTextDisplayComponents((td) => td.setContent(`**${title}**\n${text}`));
+        container.addActionRowComponents(
+            kit.row(
+                kit.roleSelect(`staff:${level}`, (r) => {
+                    r.setMinValues(0).setMaxValues(25).setPlaceholder("Pick roles");
+                    const current = s.staffRoles[level];
+                    return current.length > 0 ? r.setDefaultRoles(...current.slice(0, 25)) : r;
+                }),
+            ),
+        );
+        divider();
+    };
+    container.addTextDisplayComponents((td) => td.setContent("## Roles\nWho can use the bot's staff menus."));
+    select("admin", "Administrators", "Every menu.");
+    select("mod", "Moderators", "Review finds, check quotas, and see or pause members.");
+    container.addTextDisplayComponents((td) => td.setContent("Anyone with the Administrator permission in Discord always has every menu."));
+    return container;
+}
+
+export const emptyStaffLevels = (s: SettingsState) => (["admin", "mod"] as const).filter((level) => s.staffRoles[level].length === 0);
+
+export const emptyStatuses = (s: SettingsState) => STATUSES.map((x) => x.status).filter((status) => !s.roles[status]);
+
+function rolesScreen(s: SettingsState, kit: RenderKit): Parts {
+    const tab = (key: "staff" | "activity", label: string) =>
+        kit.button(`roles:${key}`, (b) => b.setLabel(label).setStyle(s.rolesTab === key ? ButtonStyle.Primary : ButtonStyle.Secondary));
+    return [
+        s.rolesTab === "staff" ? staffRoles(s, kit) : activityRoles(s, kit),
+        new ActionRowBuilder<ButtonBuilder>().addComponents(
+            ...(s.canEditStaff ? [tab("staff", "Staff"), tab("activity", "Activity")] : []),
+            kit.button("roles:create", (b) =>
+                b
+                    .setLabel("Create them for me")
+                    .setDisabled((s.rolesTab === "staff" ? emptyStaffLevels(s) : emptyStatuses(s)).length === 0),
+            ),
+            kit.button("back", (b) => b.setLabel("Back")),
+        ),
+    ];
 }
 
 function channelsScreen(s: SettingsState, kit: RenderKit): Parts {
-    const { container, divider } = newContainer();
+    const { container } = newContainer();
     container.addTextDisplayComponents((td) =>
         td.setContent("## Macro channels\nCategories new macro channels go into. Each one holds 50 channels."),
     );
@@ -156,22 +227,6 @@ function channelsScreen(s: SettingsState, kit: RenderKit): Parts {
                 return s.categoryIds.length > 0 ? c.setDefaultChannels(...s.categoryIds.slice(0, 25)) : c;
             }),
         ),
-    );
-    divider();
-    container.addSectionComponents((section) =>
-        section
-            .addTextDisplayComponents((td) =>
-                td.setContent(
-                    "**New category when all are full**\nMakes a new category and keeps going. Off: setup fails until an admin adds room.",
-                ),
-            )
-            .setButtonAccessory(
-                kit.button("autocreate", (b) =>
-                    b
-                        .setLabel(s.autoCreateCategories ? "Turn off" : "Turn on")
-                        .setStyle(s.autoCreateCategories ? ButtonStyle.Danger : ButtonStyle.Success),
-                ),
-            ),
     );
     return [container, backRow(kit)];
 }
@@ -302,6 +357,7 @@ function homeScreen(s: SettingsState, kit: RenderKit): Parts {
 const SCREENS: Record<Screen, (s: SettingsState, kit: RenderKit) => Parts> = {
     home: homeScreen,
     roles: rolesScreen,
+    advanced: advancedScreen,
     channels: channelsScreen,
     autodelete: autoDeleteScreen,
     autodeleteWhat: autoDeleteWhatScreen,

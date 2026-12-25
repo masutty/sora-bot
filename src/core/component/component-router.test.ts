@@ -3,6 +3,7 @@ import { MessageFlags } from "discord.js";
 import { Logger } from "@/utils/logging";
 import { currentTrace } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
+import { registerToggle } from "../modules/module-state";
 import {
     type ComponentDefinition,
     defineComponent,
@@ -217,4 +218,22 @@ test("routeComponent: a click nothing listens to (a View that died with a restar
     await routeComponent(client, interaction, deps);
 
     expect(orphans).toEqual([interaction]);
+});
+
+test("a cog that is off refuses its components in private, except the ones that finish existing work", async () => {
+    const ran: string[] = [];
+    const open = defineComponent({ prefix: "t-comp:open", handle: async () => void ran.push("open") });
+    const close = defineComponent({ prefix: "t-comp:close", worksWhenOff: true, handle: async () => void ran.push("close") });
+    const client = fakeClient({ "t-comp": { name: "t-comp", components: [open, close] } });
+    registerToggle("t-comp", { default: false });
+    try {
+        const refused = fakeInteraction("t-comp:open:1");
+        expect(await dispatchComponent(client, refused.interaction)).toBe(true);
+        expect(JSON.stringify(refused.replies)).toContain("This module is off in this server.");
+        expect((refused.replies[0] as { flags: number }).flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
+        await dispatchComponent(client, fakeInteraction("t-comp:close:1").interaction);
+        expect(ran).toEqual(["close"]);
+    } finally {
+        registerToggle("t-comp", undefined);
+    }
 });

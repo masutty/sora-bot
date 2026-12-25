@@ -7,14 +7,15 @@ import { parseDuration } from "@/utils/duration";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
 import { getBadgeMeta, getRoleBadges, resolveBadgeSlug } from "../constants/badges.constants";
 import { MAX_DISCORD_CHOICES } from "../constants/biomes.constants";
-import { runEzSetupFlow } from "../flows/ez-setup.flow";
 import { getGuildFlags } from "../repository/flags.repository";
 import { listBadges, setBadges } from "../services/badge.service";
 import { defaultPauseDeps, forcePause, unpauseByAdmin } from "../services/pause.service";
+import { handOutProblem, STAFF_ACCESS, staffAccess, staffLevel } from "../services/staff.service";
 import { type Badge, BiomeHuntError } from "../types";
 import { defaultFlagsDeps, flagsView } from "../views/flags.view";
 import { defaultForwardsDeps, forwardsView } from "../views/forwards.view";
 import { openMemberAdmin, resolveTargetMember } from "../views/member-admin.open";
+import { guideFor, setupFor } from "../views/onboarding.open";
 import { defaultQuotasDeps, loadQuotasInput, quotasView } from "../views/quotas.view";
 import { defaultSettingsDeps, loadSettingsInput, settingsView } from "../views/settings.view";
 import { shopAdminView } from "../views/shop-admin.view";
@@ -92,26 +93,31 @@ export function parsePauseOptions(
     };
 }
 
+/** What a moderator role may run; the rest needs an administrator. */
+const MODERATOR_SUBCOMMANDS = ["guide", "member", "pause", "unpause"];
+
 export default defineCommand({
     name: "admin",
     description: "Biome hunting admin commands.",
     category: CommandCategory.ADMIN,
     showOnHelp: true,
     adminOnly: true,
+    // `null`: no subcommand yet, so usage and help still show.
+    staff: staffAccess((path) => path === null || MODERATOR_SUBCOMMANDS.includes(path)),
+    access: STAFF_ACCESS,
     guildOnly: true,
     onMissingSubcommand: "run",
     prefixNamedOnly: ["pause:invalidate_sessions_while_paused", "pause:notify", "pause:until", "pause:dismissable"],
 
     options: new SlashCommandBuilder()
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
-        .addSubcommand((s) => s.setName("setup").setDescription("Guided step-by-step setup wizard."))
+        .addSubcommand((s) => s.setName("setup").setDescription("Set up macro channels, find channels and the log channel."))
+        .addSubcommand((s) => s.setName("guide").setDescription("How to run the bot: getting started, daily work and troubleshooting."))
         .addSubcommand((s) => s.setName("flags").setDescription("Turn optional features on or off for this server."))
-        .addSubcommand((s) => s.setName("quotas").setDescription("Quota reward roles members earn by macroing."))
+        .addSubcommand((s) => s.setName("quotas").setDescription("Roles members earn by macroing, and a weekly minimum."))
         .addSubcommand((s) => s.setName("shop").setDescription("Sell roles and items for Seeds."))
-        .addSubcommand((s) => s.setName("forwarding").setDescription("Where biome finds get posted, right away and after a delay."))
-        .addSubcommand((s) =>
-            s.setName("settings").setDescription("Activity, status roles, macro channels, auto-delete and the live counter."),
-        )
+        .addSubcommand((s) => s.setName("forwarding").setDescription("Where finds get posted, instantly and after a delay."))
+        .addSubcommand((s) => s.setName("settings").setDescription("Macro channels, roles, log channel, auto-delete and live counter."))
         .addSubcommandGroup((g) =>
             g
                 .setName("badges")
@@ -198,13 +204,13 @@ export default defineCommand({
 
         if (routeKey === "settings") {
             await ctx.defer();
-            await ctx.open(settingsView(defaultSettingsDeps(ctx.client, ctx.guild)), await loadSettingsInput(ctx.guild.id));
+            await ctx.open(settingsView(defaultSettingsDeps(ctx.client, ctx.guild)), await loadSettingsInput(ctx.guild, ctx.user.id));
             return;
         }
 
         if (routeKey === "forwarding") {
             await ctx.defer();
-            await ctx.open(forwardsView(defaultForwardsDeps(ctx.client, ctx.guild)), undefined);
+            await ctx.open(forwardsView(defaultForwardsDeps(ctx.client, ctx.guild)), {});
             return;
         }
 
@@ -218,7 +224,13 @@ export default defineCommand({
 
         if (routeKey === "setup") {
             await ctx.defer();
-            await runEzSetupFlow(ctx, ctx.guild.id);
+            await ctx.open(setupFor(ctx.client, ctx.guild), {});
+            return;
+        }
+
+        if (routeKey === "guide") {
+            await ctx.defer();
+            await ctx.open(guideFor(ctx.client, ctx.guild), { level: staffLevel(ctx.member) ?? "mod" });
             return;
         }
 
@@ -245,6 +257,8 @@ async function runSubcommand(
         case "badges-set": {
             const badge = requireBadge(args.getString("badge"));
             const roleId = await idOf(args.getRole("role"));
+            const refusal = roleId ? await handOutProblem(guild, invokerId, roleId) : null;
+            if (refusal) throw new BiomeHuntError(refusal);
             return setBadges(guildId, badge, roleId);
         }
         case "badges-list":

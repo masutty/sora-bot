@@ -1,4 +1,4 @@
-import type { Guild, Message, User } from "discord.js";
+import type { Message, User } from "discord.js";
 import { ContainerBuilder, MessageFlags, PermissionFlagsBits, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
 import { type CommandContext, defineCommand, type ReplyPayload } from "@/define";
 import { CommandCategory } from "@/types";
@@ -20,8 +20,9 @@ import {
     getUserLongestSessionRank,
 } from "../repository/activity.repository";
 import { getUserByDiscordId } from "../repository/users.repository";
-import { loadQuotaDayReport } from "../services/quota.service";
 import { loadRareStats } from "../services/rare-stats.service";
+import { STAFF_ACCESS, staffAccess } from "../services/staff.service";
+import { loadQuotaStatsInput } from "../views/quota-report.open";
 import { quotaStatsView } from "../views/quota-report.view";
 import { biomesStatsView, sessionsStatsView, usersStatsView } from "../views/stats.view";
 import { buildGuildStatsContainer, getUserListPage } from "../views/stats-builders";
@@ -225,24 +226,6 @@ async function runUsersStats(ctx: CommandContext, guildId: string): Promise<void
     await ctx.open(usersStatsView, { overview, usersByStatus: { active, idle, inactive } });
 }
 
-/**
- * Members who left the Discord server keep their hunter profile, but shouldn't pad the "not yet"
- * list - so the report only counts members the guild still has (needs the GuildMembers intent).
- */
-async function runQuotasStats(ctx: CommandContext, guild: Guild): Promise<void> {
-    const members = await guild.members.fetch();
-    const isInGuild = (discordUserId: string) => members.has(discordUserId);
-    const now = new Date();
-    const [today, yesterday] = await Promise.all([
-        loadQuotaDayReport(guild.id, 0, isInGuild, now),
-        loadQuotaDayReport(guild.id, 1, isInGuild, now),
-    ]);
-    const roleNames = Object.fromEntries(
-        today.roles.map((r) => [r.role_id, guild.roles.cache.get(r.role_id)?.name ?? `Role ${r.role_id}`]),
-    );
-    await ctx.open(quotaStatsView, { reports: { today, yesterday }, roleNames });
-}
-
 // ─── Command ────────────────────────────────────────────────────────────────
 
 export default defineCommand({
@@ -252,6 +235,8 @@ export default defineCommand({
     showOnHelp: true,
     guildOnly: true,
     adminOnly: true,
+    staff: staffAccess(() => true),
+    access: STAFF_ACCESS,
 
     options: new SlashCommandBuilder()
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
@@ -268,7 +253,7 @@ export default defineCommand({
                 .addUserOption((o) => o.setName("user").setDescription("Scope to one user instead of the whole guild")),
         )
         .addSubcommand((s) => s.setName("users").setDescription("Browse guild members by activity status."))
-        .addSubcommand((s) => s.setName("quotas").setDescription("Who hit each quota today (or yesterday).")),
+        .addSubcommand((s) => s.setName("quotas").setDescription("Who hit each quota, and who is below the weekly minimum.")),
 
     async run(ctx) {
         const sub = ctx.args.getSubcommand();
@@ -287,7 +272,7 @@ export default defineCommand({
             return;
         }
         if (sub === "quotas") {
-            await runQuotasStats(ctx, ctx.guild);
+            await ctx.open(quotaStatsView, await loadQuotaStatsInput(ctx.guild));
             return;
         }
         await runUsersStats(ctx, guildId);

@@ -1,8 +1,9 @@
 import { ActionRowBuilder, type ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
 import { paginationRow, type RenderKit, type ViewRender } from "@/define";
-import { formatTime, NO_PINGS } from "@/utils/format";
+import { formatTime, NO_PINGS, unix } from "@/utils/format";
 import { QUOTA_PRESETS } from "../constants/quota-presets.constants";
 import { quotaDayWindow } from "../services/quota.service";
+import { formatHm } from "../services/weekly-minimum.service";
 import type { QuotaRoleRow } from "../types";
 import type { QuotasScreen, QuotasState } from "./quotas.view";
 
@@ -59,6 +60,18 @@ function listScreen(s: QuotasState, kit: RenderKit): Parts {
         );
         divider();
     });
+    container.addSectionComponents((section) =>
+        section
+            .addTextDisplayComponents((td) =>
+                td.setContent(
+                    s.weekly
+                        ? `**Weekly minimum**\n\`${formatHm(s.weekly.target_seconds)}\` every week, closes <t:${unix(s.weekly.next_close_at)}:F>`
+                        : "**Weekly minimum**\nMacro time every member needs each week.",
+                ),
+            )
+            .setButtonAccessory(kit.button("weekly", (b) => b.setLabel(s.weekly ? "Edit" : "Set up"))),
+    );
+    divider();
     container.addTextDisplayComponents((td) => td.setContent(`-# ⏰ Daily rewards are checked every day at ${nextCheck(s)}`));
     const parts: Parts = [container];
     if (quotaPages(s.quotas) > 1) parts.push(paginationRow(kit, s.page, quotaPages(s.quotas)));

@@ -11,7 +11,6 @@ import { paginationRow, type RenderKit, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import {
     ALL_BIOME_CATEGORIES,
-    BIOME_CATEGORY_LABELS,
     formatBiomeName,
     getAllBiomes,
     getBiomeColor,
@@ -21,7 +20,7 @@ import {
 import { getEnabledMerchants, isMerchantTarget, merchantTarget } from "../constants/merchants.constants";
 import { settings } from "../settings";
 import { type BiomeCategory, NetworkStatus } from "../types";
-import type { ForwardsState } from "./forwards.view";
+import type { ForwardMode, ForwardsState } from "./forwards.view";
 
 export const FORWARDS_PER_PAGE = 5;
 
@@ -83,71 +82,76 @@ function newContainer(color = 0x5865f2): { container: ContainerBuilder; divider:
 
 const row = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(buttons);
 
-const target = (channelId: string, roleId: string | null) => `<#${channelId}>${roleId ? ` · <@&${roleId}>` : ""}`;
+const target = (channelId: string, roleId: string | null) => `<#${channelId}>${roleId ? ` <@&${roleId}>` : ""}`;
 
 const cantPost = (s: ForwardsState, channelId: string) => s.blocked.includes(channelId);
 
-/** One biome's lines on the list: its Now forward, then (rare only) its delayed forward. */
+export const FORWARD_MODES: Array<{ key: ForwardMode; label: string }> = [
+    { key: "instant", label: "Instant" },
+    { key: "delayed", label: "Delayed" },
+];
+
+/** The tabs of a mode: only rare biomes and merchants can be delayed. */
+export const modeTabs = (mode: ForwardMode) => FORWARD_TABS.filter((t) => mode === "instant" || tabHasDelay(t.key));
+
+/** The open mode's forward of a biome. */
+export const currentForward = (s: ForwardsState, biome: string) => (s.mode === "delayed" ? s.delayed[biome] : s.forwards[biome]);
+
+/** One biome's lines on the list, for the open mode only. */
 function rowLines(s: ForwardsState, biome: string): string {
-    const now = s.forwards[biome];
-    const late = hasDelay(biome) ? s.delayed[biome] : undefined;
-    const network = showNetworkNotes(s) && isRare(biome);
-
-    if (!now && !late) return network ? `⚠️ Not forwarded\n-# ${NETWORK_NOTE}` : "-# Not forwarded";
-
-    const lines: string[] = [];
-    let lostAccess = false;
-    const forward = (label: string, f: { channel_id: string; role_id: string | null }) => {
-        if (cantPost(s, f.channel_id)) {
-            lostAccess = true;
-            lines.push(`⚠️ Can't post in <#${f.channel_id}>`);
-        } else {
-            lines.push(`${label} → ${target(f.channel_id, f.role_id)}`);
-        }
-    };
-    if (now) forward("Now", now);
-    else lines.push("Now → not forwarded");
-    if (late) forward(`After ${late.delay_s}s`, late);
-    if (lostAccess) lines.push("-# The bot lost access to this channel.");
-    if (network && !now) lines.push(`-# ${NETWORK_NOTE}`);
-    return lines.join("\n");
+    const forward = currentForward(s, biome);
+    if (!forward) {
+        const network = s.mode === "instant" && showNetworkNotes(s) && isRare(biome);
+        return network ? `⚠️ Not posted\n-# ${NETWORK_NOTE}` : "-# Not posted";
+    }
+    if (cantPost(s, forward.channel_id)) return `⚠️ Can't post in <#${forward.channel_id}>\n-# The bot lost access to this channel.`;
+    const line = target(forward.channel_id, forward.role_id);
+    return s.mode === "delayed" ? `${line}\nAfter ${s.delayed[biome].delay_s} seconds` : line;
 }
 
-function tabsRow(s: ForwardsState, kit: RenderKit): ActionRowBuilder<ButtonBuilder> {
+/** A row of buttons where the open one is blue. */
+function choiceRow<K extends string>(
+    kit: RenderKit,
+    prefix: string,
+    options: Array<{ key: K; label: string }>,
+    open: K,
+): ActionRowBuilder<ButtonBuilder> {
     return row(
-        ...FORWARD_TABS.map((t) =>
-            kit.button(`tab:${t.key}`, (b) =>
-                b
-                    .setLabel(t.label)
-                    .setStyle(t.key === s.tab ? ButtonStyle.Primary : ButtonStyle.Secondary)
-                    .setDisabled(t.key === s.tab),
+        ...options.map((o) =>
+            kit.button(`${prefix}:${o.key}`, (b) =>
+                b.setLabel(o.label).setStyle(o.key === open ? ButtonStyle.Primary : ButtonStyle.Secondary),
             ),
         ),
     );
 }
 
+const MODE_TITLES: Record<ForwardMode, string> = {
+    instant: "**Instant posts**\nPosted the moment it's found.",
+    delayed: "**Delayed posts**\nA second post, some seconds after the find.",
+};
+
+/** With the mode row and the page row this is at Discord's 40-component limit: a new row needs another one gone. */
 function listScreen(s: ForwardsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    const label = FORWARD_TABS.find((t) => t.key === s.tab)?.label ?? s.tab;
-    container.addTextDisplayComponents((td) => td.setContent(`**Forwards · ${label}**\nWhere each find gets posted.`));
+    container.addTextDisplayComponents((td) => td.setContent(MODE_TITLES[s.mode]));
     divider();
     const biomes = tabBiomes(s.tab);
-    if (biomes.length === 0) container.addTextDisplayComponents((td) => td.setContent("Nothing to forward here."));
+    if (biomes.length === 0) container.addTextDisplayComponents((td) => td.setContent("Nothing to post here."));
     biomes.slice(s.page * FORWARDS_PER_PAGE, (s.page + 1) * FORWARDS_PER_PAGE).forEach((biome, slot, shown) => {
-        const configured = Boolean(s.forwards[biome] || (hasDelay(biome) && s.delayed[biome]));
         container.addSectionComponents((section) =>
             section
                 .addTextDisplayComponents((td) => td.setContent(`**${formatBiomeName(biome)}**\n${rowLines(s, biome)}`))
-                .setButtonAccessory(kit.button(`edit:${slot}`, (b) => b.setLabel(configured ? "Edit" : "Set up"))),
+                .setButtonAccessory(kit.button(`edit:${slot}`, (b) => b.setLabel(currentForward(s, biome) ? "Edit" : "Set up"))),
         );
         if (slot < shown.length - 1) divider();
     });
-    const parts: Parts = [container, tabsRow(s, kit)];
+    const parts: Parts = s.setup ? [] : [choiceRow(kit, "mode", FORWARD_MODES, s.mode)];
+    parts.push(container, choiceRow(kit, "tab", modeTabs(s.mode), s.tab));
     if (forwardPages(s.tab) > 1) parts.push(paginationRow(kit, s.page, forwardPages(s.tab)));
     parts.push(
         row(
             kit.button("all", (b) => b.setLabel("Set for all")),
-            kit.button("close", (b) => b.setLabel("Close")),
+            kit.button("close", (b) => (s.setup ? b.setLabel("Back to setup").setStyle(ButtonStyle.Primary) : b.setLabel("Close"))),
         ),
     );
     return parts;
@@ -159,15 +163,11 @@ const delayOptions = (current: number | null) =>
 function editorScreen(s: ForwardsState, kit: RenderKit): Parts {
     const biome = s.biome;
     if (!biome) return listScreen(s, kit);
-    const meta = getBiomeMeta(biome);
-    const now = s.forwards[biome];
-    const late = s.delayed[biome];
-    const delayable = hasDelay(biome);
+    const delayed = s.mode === "delayed";
+    const forward = currentForward(s, biome);
     const { container, divider } = newContainer(getBiomeColor(biome));
 
-    const biomeKind = isRare(biome) ? "Rare biome" : (BIOME_CATEGORY_LABELS[meta?.category ?? "biome"] ?? "Biome");
-    const kind = isMerchantTarget(biome) ? "Merchant" : biomeKind;
-    const heading = `## ${formatBiomeName(biome)}\n${kind}`;
+    const heading = `## ${formatBiomeName(biome)}\n${delayed ? "Delayed post" : "Instant post"}`;
     const iconUrl = getBiomeIconUrl(biome);
     if (iconUrl) {
         container.addSectionComponents((section) =>
@@ -178,60 +178,49 @@ function editorScreen(s: ForwardsState, kit: RenderKit): Parts {
     }
     divider();
 
-    container.addTextDisplayComponents((td) => td.setContent("**Now**\nPosted the moment it's found."));
+    const label = (text: string) => container.addTextDisplayComponents((td) => td.setContent(`**${text}**`));
+    label("Channel");
     container.addActionRowComponents(
         kit.row(
-            kit.channelSelect("nowChannel", (c) => {
+            kit.channelSelect("channel", (c) => {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(0)
                     .setMaxValues(1)
                     .setPlaceholder("Pick a channel");
-                return now ? c.setDefaultChannels(now.channel_id) : c;
+                return forward ? c.setDefaultChannels(forward.channel_id) : c;
             }),
         ),
     );
-    container.addActionRowComponents(
-        kit.row(
-            kit.roleSelect("nowRole", (r) => {
-                r.setMinValues(0).setMaxValues(1).setPlaceholder("No ping");
-                return now?.role_id ? r.setDefaultRoles(now.role_id) : r;
-            }),
-        ),
-    );
-
-    if (delayable) {
-        divider();
-        container.addTextDisplayComponents((td) => td.setContent("**After a delay**\nA second post, later."));
+    if (delayed) {
+        label("Delay");
         container.addActionRowComponents(
             kit.row(
-                kit.channelSelect("lateChannel", (c) => {
-                    c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                        .setMinValues(0)
-                        .setMaxValues(1)
-                        .setPlaceholder("Pick a channel");
-                    return late ? c.setDefaultChannels(late.channel_id) : c;
-                }),
+                kit.stringSelect("delay", (m) =>
+                    m.setPlaceholder("Pick a delay").addOptions(delayOptions(s.delayed[biome]?.delay_s ?? null)),
+                ),
             ),
-        );
-        container.addActionRowComponents(
-            kit.row(
-                kit.roleSelect("lateRole", (r) => {
-                    r.setMinValues(0).setMaxValues(1).setPlaceholder("No ping");
-                    return late?.role_id ? r.setDefaultRoles(late.role_id) : r;
-                }),
-            ),
-        );
-        container.addActionRowComponents(
-            kit.row(kit.stringSelect("lateDelay", (m) => m.setPlaceholder("Pick a delay").addOptions(delayOptions(late?.delay_s ?? null)))),
         );
     }
+    label("Ping");
+    container.addActionRowComponents(
+        kit.row(
+            kit.roleSelect("role", (r) => {
+                r.setMinValues(0).setMaxValues(1).setPlaceholder("No ping");
+                return forward?.role_id ? r.setDefaultRoles(forward.role_id) : r;
+            }),
+        ),
+    );
 
-    const any = Boolean(now || (delayable && late));
     return [
         container,
         row(
-            kit.button("test", (b) => b.setLabel("Send a test").setDisabled(!any)),
-            kit.button("stop", (b) => b.setLabel("Stop forwarding").setStyle(ButtonStyle.Danger).setDisabled(!any)),
+            kit.button("test", (b) => b.setLabel("Send a test").setDisabled(!forward)),
+            kit.button("stop", (b) =>
+                b
+                    .setLabel(delayed ? "Stop delayed post" : "Stop posting")
+                    .setStyle(ButtonStyle.Danger)
+                    .setDisabled(!forward),
+            ),
             kit.button("back", (b) => b.setLabel("Back")),
         ),
     ];
@@ -239,52 +228,49 @@ function editorScreen(s: ForwardsState, kit: RenderKit): Parts {
 
 function allScreen(s: ForwardsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    const noun = TAB_NOUN[s.tab] ?? "biomes";
-    const rare = tabHasDelay(s.tab);
+    const delayed = s.mode === "delayed";
     const count = tabBiomes(s.tab).length;
-    const ownPing = ` Each ${s.tab === "merchant" ? "merchant" : "biome"} keeps its own ping.`;
-    container.addTextDisplayComponents((td) => td.setContent(`## Set for all ${noun}\nApplies to all ${count}.${rare ? ownPing : ""}`));
-    divider();
-    container.addTextDisplayComponents((td) => td.setContent("**Now**"));
+    container.addTextDisplayComponents((td) =>
+        td.setContent(
+            `## Set for all ${TAB_NOUN[s.tab] ?? "biomes"}\n${
+                delayed ? `Delayed posts for all ${count}.` : `Instant posts for all ${count}. Pings stay as they are.`
+            }`,
+        ),
+    );
     container.addActionRowComponents(
         kit.row(
-            kit.channelSelect("allNow", (c) => {
+            kit.channelSelect("allChannel", (c) => {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                    .setMinValues(1)
+                    .setMinValues(0)
                     .setMaxValues(1)
-                    .setPlaceholder("Send all to…");
+                    .setPlaceholder("Pick a channel");
                 return s.all.channelId ? c.setDefaultChannels(s.all.channelId) : c;
             }),
         ),
     );
-    if (rare) {
+    if (delayed) {
+        container.addActionRowComponents(
+            kit.row(kit.stringSelect("allDelay", (m) => m.setPlaceholder("Pick a delay").addOptions(delayOptions(s.all.delayS)))),
+        );
         divider();
-        container.addTextDisplayComponents((td) => td.setContent("**After a delay**"));
-        container.addActionRowComponents(
-            kit.row(
-                kit.channelSelect("allLate", (c) => {
-                    c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                        .setMinValues(0)
-                        .setMaxValues(1)
-                        .setPlaceholder("Send all to…");
-                    return s.all.lateChannelId ? c.setDefaultChannels(s.all.lateChannelId) : c;
-                }),
-            ),
-        );
-        container.addActionRowComponents(
-            kit.row(kit.stringSelect("allDelay", (m) => m.setPlaceholder("Delay for all…").addOptions(delayOptions(s.all.delayS)))),
+        const same = s.all.samePings;
+        container.addSectionComponents((section) =>
+            section
+                .addTextDisplayComponents((td) => td.setContent("**Same pings as Instant**\nOff keeps the current delayed pings."))
+                .setButtonAccessory(
+                    kit.button("allSame", (b) =>
+                        b.setLabel(same ? "Turn off" : "Turn on").setStyle(same ? ButtonStyle.Danger : ButtonStyle.Success),
+                    ),
+                ),
         );
     }
-    const buttons = [kit.button("apply", (b) => b.setLabel("Apply").setStyle(ButtonStyle.Primary))];
-    if (rare) {
-        buttons.push(
-            kit.button("allCopy", (b) =>
-                b.setLabel("Copy Now pings to delayed").setStyle(s.all.copyPings ? ButtonStyle.Success : ButtonStyle.Secondary),
-            ),
-        );
-    }
-    buttons.push(kit.button("back", (b) => b.setLabel("Back")));
-    return [container, row(...buttons)];
+    return [
+        container,
+        row(
+            kit.button("apply", (b) => b.setLabel("Apply").setStyle(ButtonStyle.Primary)),
+            kit.button("back", (b) => b.setLabel("Back")),
+        ),
+    ];
 }
 
 const SCREENS = { list: listScreen, editor: editorScreen, all: allScreen } as const;

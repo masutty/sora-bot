@@ -1,5 +1,6 @@
 import { ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
 import { isAllowed } from "@/core/command/command-dispatch";
+import { isCommandEnabled } from "@/core/modules/module-state";
 import type { RenderKit } from "@/core/view/view";
 import { buildHelpContainer, defineCommand, defineView, UserFacingError } from "@/define";
 import { CommandCategory, type CommandDefinition } from "@/types";
@@ -142,7 +143,7 @@ export default defineCommand({
         if (cmdName) {
             const [base, ...path] = cmdName.trim().toLowerCase().split(/\s+/);
             const cmd = ctx.client.commands.get(base);
-            if (!cmd?.showOnHelp) {
+            if (!cmd?.showOnHelp || !isCommandEnabled(cmd, ctx.guild?.id ?? null)) {
                 if (!cmd?.showOnHelp) logger.warn(`User ${ctx.user.id} tried to view hidden command: ${cmdName}`);
                 throw new UserFacingError(`Command \`${cmdName}\` not found.`);
             }
@@ -161,6 +162,7 @@ export default defineCommand({
             user: ctx.user,
             member: ctx.member,
             inGuild: ctx.guild !== null,
+            guildId: ctx.guild?.id,
             mode: ctx.mode,
             prefix: ctx.invokePrefix,
         });

@@ -18,6 +18,11 @@ export default defineCog({
     title: "Temp voice",
     description: "Voice channels created when someone joins.",
     authors: [{ name: "masutty", id: 188851299255713792n }],
+    // Every event may be the one that empties an open channel; `useGenerator` is what checks the switch.
+    toggle: {
+        default: false,
+        cleanupEvents: ["voiceStateUpdate", "channelDelete", "guildAvailable", "guildCreate", "guildMemberRemove"],
+    },
 
     commands: [tempVcCommand],
     migrations: [TEMPVC_SCHEMA],

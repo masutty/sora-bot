@@ -5,13 +5,17 @@
  * module never listens for `interactionCreate` itself for this.
  */
 import { type MessageComponentInteraction, MessageFlags } from "discord.js";
+import { EmbedFormatter } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { newTraceRef, runWithTrace } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
 import { botBanReply } from "../moderation/bot-ban";
+import { isModuleRunning } from "../modules/module-state";
 import { answerOrphanClick, hasLiveView } from "../view/orphan-click";
 
 const logger = new Logger("core.component");
+
+export const MODULE_OFF = "This module is off in this server.";
 
 /**
  * A persistent component, declared with `defineComponent`. A cog lists these in `components: [...]`
@@ -33,6 +37,8 @@ export interface ComponentDefinition {
      * `handle`, with an empty `parts` array; NOT checked against the cog name (may predate it).
      */
     legacyIds?: string[];
+    /** Still answers in a server that switched its cog off - for finishing what already exists, e.g. closing an open ticket. */
+    worksWhenOff?: boolean;
     /** `parts`: the customId's `:`-separated segments after the matched prefix. */
     handle: (interaction: MessageComponentInteraction, parts: string[], client: BotClient) => void | Promise<void>;
 }
@@ -92,6 +98,12 @@ export async function dispatchComponent(client: BotClient, interaction: MessageC
         const banned = await botBanReply(interaction.user.id);
         if (banned) {
             await interaction.reply({ ...banned, flags: banned.flags | MessageFlags.Ephemeral }).catch(() => {});
+            return true;
+        }
+
+        if (!component.worksWhenOff && !isModuleRunning(interaction.guildId, cog.name)) {
+            const off = EmbedFormatter.error(MODULE_OFF);
+            await interaction.reply({ ...off, flags: off.flags | MessageFlags.Ephemeral }).catch(() => {});
             return true;
         }
 

@@ -8,7 +8,7 @@ import { BiomeHuntError } from "../types";
 
 const logger = new Logger("biomehunt.services.guild-log");
 
-export type GuildLogKind = "warning" | "error" | "fake";
+export type GuildLogKind = "warning" | "error" | "fake" | "report";
 
 export interface GuildLogEntry {
     kind: GuildLogKind;
@@ -26,7 +26,7 @@ export interface GuildLogDeps {
     send(channelId: string, payload: MessageCreateOptions): Promise<void>;
 }
 
-const ACCENTS: Record<GuildLogKind, number> = { warning: 0xf0b232, error: 0xda373c, fake: 0xda373c };
+const ACCENTS: Record<GuildLogKind, number> = { warning: 0xf0b232, error: 0xda373c, fake: 0xda373c, report: 0x5865f2 };
 
 /** Dedup keys already posted this run: `guildId:dedupKey`. Lost on restart, which at worst repeats a warning once. */
 const posted = new Set<string>();

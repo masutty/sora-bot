@@ -6,6 +6,8 @@ import type { CommandDefinition } from "../types";
 interface GuardContext {
     user: User;
     member: GuildMember | null;
+    /** The subcommand being run (`"sub"` or `"group:sub"`), for `staff`. */
+    path?: string | null;
 }
 
 export async function checkGuards(ctx: GuardContext, cmd: CommandDefinition): Promise<string | null> {
@@ -17,7 +19,10 @@ export async function checkGuards(ctx: GuardContext, cmd: CommandDefinition): Pr
         return "You don't have permission to run this command!";
     }
 
-    if (cmd.adminOnly && !ctx.member?.permissions.has(PermissionFlagsBits.Administrator)) {
+    const isAdministrator = ctx.member?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
+    const isStaff = Boolean(cmd.adminOnly && !isAdministrator && ctx.member && cmd.staff?.allows(ctx.member, ctx.path ?? null));
+
+    if (cmd.adminOnly && !isAdministrator && !isStaff) {
         return "This command requires administrator permission!";
     }
 
@@ -30,7 +35,7 @@ export async function checkGuards(ctx: GuardContext, cmd: CommandDefinition): Pr
     }
 
     const requiredPerms = cmd.options?.toJSON().default_member_permissions;
-    if (requiredPerms && !ctx.member?.permissions.has(BigInt(requiredPerms))) {
+    if (requiredPerms && !isStaff && !ctx.member?.permissions.has(BigInt(requiredPerms))) {
         return "You don't have permission to use this command.";
     }
 
