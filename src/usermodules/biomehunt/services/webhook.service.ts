@@ -1,4 +1,4 @@
-import { ChannelType, type Client, type TextChannel } from "discord.js";
+import { ChannelType, type Client, RESTJSONErrorCodes, type TextChannel } from "discord.js";
 import { decrypt, encrypt } from "@/utils/crypto";
 import { Logger } from "@/utils/logging";
 import { isFlagEnabled } from "../repository/flags.repository";
@@ -19,9 +19,12 @@ const logger = new Logger("biomehunt.services.webhook");
 
 export interface MemberWebhook {
     userId: number;
+    guildId: string;
     channelId: string;
     /** `null` when another bot made the webhook: Discord doesn't show its URL. */
     url: string | null;
+    /** Someone deleted it in Discord, so the member needs a new one. */
+    gone: boolean;
     /** When it can be regenerated again - `null` when it can right now. */
     nextRegenerationAt: Date | null;
 }
@@ -34,8 +37,12 @@ export interface WebhookDeps {
     setWebhookRegeneratedAt: typeof setWebhookRegeneratedAt;
     replaceMacroWebhook: typeof replaceMacroWebhook;
     registerChannel: typeof registerChannel;
+    /** Asks Discord, not the cache: the button stays in the DMs of members who left. */
+    isMember(guildId: string, discordUserId: string): Promise<boolean>;
     /** Creates the new webhook in the macro channel, dressed like the member's Flower where the server uses them. */
     createWebhook(channelId: string, user: UserRow): Promise<{ id: string; url: string }>;
+    /** `false` only when Discord says it was deleted. */
+    webhookExists(webhookId: string): Promise<boolean>;
     /** Resolves `false` when the webhook is still there. */
     deleteWebhook(webhookId: string): Promise<boolean>;
     encrypt(text: string): string;
@@ -53,6 +60,17 @@ export function defaultWebhookDeps(client: Client): WebhookDeps {
         setWebhookRegeneratedAt,
         replaceMacroWebhook,
         registerChannel,
+        isMember: async (guildId, discordUserId) => {
+            const guild = client.guilds.cache.get(guildId);
+            if (!guild) return false;
+            return guild.members.fetch({ user: discordUserId, force: true }).then(
+                () => true,
+                (err: { code?: unknown }) => {
+                    if (err?.code === RESTJSONErrorCodes.UnknownMember) return false;
+                    throw err;
+                },
+            );
+        },
         createWebhook: async (channelId, user) => {
             const channel = await client.channels.fetch(channelId).catch(() => null);
             if (!channel || channel.type !== ChannelType.GuildText) throw new BiomeHuntError("I can't access your macro channel.");
@@ -65,6 +83,11 @@ export function defaultWebhookDeps(client: Client): WebhookDeps {
             }
             return { id: webhook.id, url: webhook.url };
         },
+        webhookExists: (webhookId) =>
+            client.fetchWebhook(webhookId).then(
+                () => true,
+                (err: { code?: unknown }) => err?.code !== UNKNOWN_WEBHOOK,
+            ),
         deleteWebhook: async (webhookId) => {
             try {
                 await (await client.fetchWebhook(webhookId)).delete();
@@ -91,16 +114,19 @@ export async function getMemberWebhook(guildId: string, discordUserId: string, d
     const user = await deps.getUserByDiscordId(guildId, discordUserId);
     const channel = user ? await deps.getMacroChannelByUserId(user.id) : null;
     if (!user || !channel) throw new BiomeHuntError("You don't have a macro channel yet. Run `/bh setup` to get one.");
+    const gone = !(await deps.webhookExists(channel.webhook_id));
     return {
         userId: user.id,
+        guildId,
         channelId: channel.channel_id,
         url: channel.webhook_url === null ? null : deps.decrypt(channel.webhook_url),
-        nextRegenerationAt: nextRegeneration(user.webhook_regenerated_at),
+        gone,
+        nextRegenerationAt: gone ? null : nextRegeneration(user.webhook_regenerated_at),
     };
 }
 
 /**
- * Replaces a member's webhook with a new one, once per cooldown. Only the channel's owner may. The
+ * Replaces a member's webhook with a new one, once per cooldown (a deleted one is replaced at any time). Only the channel's owner may. The
  * old URL stops counting as soon as the new webhook is saved; `oldRemoved` is `false` when Discord
  * refused to delete it, so it can still post in the channel.
  */
@@ -114,17 +140,23 @@ export async function regenerateWebhook(
     const channel = await deps.getMacroChannelByUserId(userId);
     if (!channel) throw new BiomeHuntError("You don't have a macro channel anymore. Run `/bh setup` to get one.");
 
-    const claim = await deps.claimWebhookRegeneration(userId, settings.webhook.regenerationCooldownS);
-    if (!claim) throw new BiomeHuntError("You already regenerated your webhook in the last 24 hours.");
+    if (!(await deps.isMember(user.guild_id, requesterDiscordId))) throw new BiomeHuntError("You're no longer in that server.");
+
+    const gone = !(await deps.webhookExists(channel.webhook_id));
+    const claim = gone ? null : await deps.claimWebhookRegeneration(userId, settings.webhook.regenerationCooldownS);
+    if (!gone && !claim) throw new BiomeHuntError("You already regenerated your webhook in the last 24 hours.");
 
     let webhook: { id: string; url: string } | null = null;
     try {
         webhook = await deps.createWebhook(channel.channel_id, user);
-        await deps.replaceMacroWebhook(userId, webhook.id, deps.encrypt(webhook.url));
+        const old = { channelId: channel.channel_id, webhookId: channel.webhook_id };
+        if (!(await deps.replaceMacroWebhook(userId, old, webhook.id, deps.encrypt(webhook.url)))) {
+            throw new BiomeHuntError("Your macro channel just changed. Run `/webhook` to see its webhook.");
+        }
     } catch (err) {
         // Nothing changed for the member, so the attempt doesn't count.
         if (webhook) await deps.deleteWebhook(webhook.id);
-        await deps.setWebhookRegeneratedAt(userId, claim.previous);
+        if (claim) await deps.setWebhookRegeneratedAt(userId, claim.previous);
         throw err;
     }
 
@@ -135,9 +167,11 @@ export async function regenerateWebhook(
 
     return {
         userId,
+        guildId: user.guild_id,
         channelId: channel.channel_id,
         url: webhook.url,
-        nextRegenerationAt: nextRegeneration(new Date()),
+        gone: false,
+        nextRegenerationAt: nextRegeneration(gone ? user.webhook_regenerated_at : new Date()),
         oldRemoved,
     };
 }

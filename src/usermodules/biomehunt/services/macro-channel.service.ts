@@ -12,13 +12,16 @@ import {
     ensureUser,
     getMacroChannelByUserId,
     getUserByDiscordId,
+    linkMacroChannel,
     lookupChannel,
     registerChannel,
     setNameBadges,
     setUserFlower,
+    unregisterChannelByUserId,
 } from "../repository/users.repository";
 import type { GuildConfigRow } from "../types";
 import { BiomeHuntError } from "../types";
+import { webhookDm } from "../views/webhook.view";
 import { initialChannelName } from "./channel-name.service";
 import { ensureFlower, recordFlowerSafe } from "./flower.service";
 import { clearLogDedup, describeDiscordError, guildLog } from "./guild-log.service";
@@ -26,9 +29,16 @@ import { createMacroCategory } from "./staff-access.service";
 
 const logger = new Logger("biomehunt.services.macro-channel");
 
+/** What a member can do in their own macro channel. */
+export const MEMBER_ACCESS = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages];
+
 export interface MacroChannelResult {
     channelId: string;
     webhookUrl: string;
+    /** The DM with the webhook didn't get through. Only for the staff: a member's own setup fails instead. */
+    dmFailed: boolean;
+    /** The channel this one took the place of. It is still in Discord. */
+    replacedChannelId: string | null;
 }
 
 /** The bot's macro channel naming convention - a linked channel keeps its own name. */
@@ -64,21 +74,11 @@ export async function forgetMacroChannel(channelId: string): Promise<void> {
     if (entry) await deleteMacroChannelOnly(entry.userId, channelId);
 }
 
-/** The DM that hands a member their new webhook. */
-export function webhookDm(channelId: string, url: string): string {
-    return (
-        `Here is your webhook for <#${channelId}>:` +
-        `\n${url}\n\n` +
-        "Paste it in your macro's webhook setting, and your finds will show up in that channel.\n" +
-        "-# Do not share this URL with anyone, nor use it for anything other than your macro.\n" +
-        "-# You can be punished for webhook misuse. If you believe that your webhook url has leaked, please contact an administrator as soon as possible.\n"
-    );
-}
-
+/** Creates a member's macro channel. `byStaff`: a channel they already have is replaced, and closed DMs don't undo it. */
 export async function provisionMacroChannel(
     guild: Guild,
     member: GuildMember,
-    opts: { dmUser?: boolean } = {},
+    opts: { dmUser?: boolean; byStaff?: boolean } = {},
 ): Promise<MacroChannelResult> {
     const dmUser = opts.dmUser ?? true;
 
@@ -89,17 +89,18 @@ export async function provisionMacroChannel(
         );
     }
 
+    let replacedChannelId: string | null = null;
     const isNew = !(await getUserByDiscordId(guild.id, member.id));
     const user = await ensureUser(guild.id, member.id);
     const existingChannel = await getMacroChannelByUserId(user.id);
     if (existingChannel && (await isChannelGone(guild, existingChannel.channel_id))) {
         // Deleted by hand while the bot was off: nothing is left to reset.
         await deleteMacroChannelOnly(user.id);
-    } else if (existingChannel) {
+    } else if (existingChannel && !opts.byStaff) {
         throw new BiomeHuntError(
             `You already have a macro channel: <#${existingChannel.channel_id}>. Run \`/webhook\` to see its webhook or get a new one.`,
         );
-    }
+    } else if (existingChannel) replacedChannelId = existingChannel.channel_id;
 
     const guildConfig = await getOrCreateGuildConfig(guild.id);
     const category = await findOrCreateCategory(guild, guildConfig, member.id);
@@ -141,7 +142,8 @@ export async function provisionMacroChannel(
     }
 
     try {
-        await createMacroChannel(user.id, channel.id, webhook.id, encrypt(webhook.url));
+        const save = replacedChannelId ? linkMacroChannel : createMacroChannel;
+        await save(user.id, channel.id, webhook.id, encrypt(webhook.url));
         if (badges) await setNameBadges(user.id, badges);
     } catch (err) {
         await webhook.delete().catch(() => {});
@@ -149,10 +151,15 @@ export async function provisionMacroChannel(
         throw err;
     }
 
+    let dmFailed = false;
+    const reason = replacedChannelId ? "moved" : opts.byStaff ? "created" : "setup";
     if (dmUser) {
         try {
-            await member.send(webhookDm(channel.id, webhook.url));
+            await member.send(webhookDm(reason, guild, { userId: user.id, channelId: channel.id, url: webhook.url }));
         } catch {
+            dmFailed = true;
+        }
+        if (dmFailed && !opts.byStaff) {
             // Only a member who just joined is removed: anyone else keeps their history.
             if (isNew) await deleteUserCascade(user.id);
             else await deleteMacroChannelOnly(user.id);
@@ -164,9 +171,10 @@ export async function provisionMacroChannel(
         }
     }
 
+    unregisterChannelByUserId(user.id);
     registerChannel(channel.id, { userId: user.id, guildId: guild.id, webhookId: webhook.id });
     clearLogDedup(guild.id, "macro-create");
-    return { channelId: channel.id, webhookUrl: webhook.url };
+    return { channelId: channel.id, webhookUrl: webhook.url, dmFailed, replacedChannelId };
 }
 
 /**
@@ -185,7 +193,7 @@ function buildMacroChannelOverwrites(category: CategoryChannel, member: GuildMem
         ...cloned,
         {
             id: member.id,
-            allow: [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, PermissionFlagsBits.SendMessages],
+            allow: MEMBER_ACCESS,
         },
     ];
 }

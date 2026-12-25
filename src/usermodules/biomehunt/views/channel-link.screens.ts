@@ -151,6 +151,13 @@ export function oldChannelWarning({ oldFailed }: LinkResult): string | null {
     return `⚠️ I couldn't ${oldFailed.action === "delete" ? "delete" : "post in"} <#${oldFailed.channelId}>.`;
 }
 
+/** The member can't see the channel they were linked to, or null. The link itself worked. */
+export function accessWarning({ noAccess, memberId, channelId }: LinkResult): string | null {
+    return noAccess
+        ? `⚠️ <@${memberId}> can't see <#${channelId}>, and I couldn't change that. Give them **View Channel** there, or give me **Manage Roles**.`
+        : null;
+}
+
 /** Shows new webhooks to the admin who clicked and nobody else, in as many messages as Discord's length limit needs. */
 export async function showWebhooks(c: Pick<HandlerContext<unknown, never>, "notify">, results: LinkResult[]): Promise<void> {
     const PER_MESSAGE = 10;

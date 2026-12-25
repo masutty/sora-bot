@@ -165,6 +165,7 @@ function fakeDeps(world: {
                         webhook: "notSent",
                         url: "https://hook",
                         oldFailed: null,
+                        noAccess: false,
                     };
                 },
             }),
@@ -349,7 +350,7 @@ test("a channel can be unlinked without deleting it, after a confirm", async () 
     await fake.emit(fake.click("manage", OWNER));
     await fake.emit(fake.click("unlinkChannel", OWNER));
     expect(calls).toEqual([]);
-    expect(text(fake.lastPayload())).toContain("The channel, its webhook and their data all stay.");
+    expect(text(fake.lastPayload())).toContain("The channel, its webhook and their data all stay, and they can still see the channel.");
     await fake.emit(fake.click("no", OWNER));
     expect(calls).toEqual([]);
     await fake.emit(fake.click("unlinkChannel", OWNER));

@@ -49,7 +49,7 @@ const channel = (channelId: string, over: Partial<ScannedChannel> = {}): Scanned
 
 const linked = (request: LinkRequest): LinkResult => {
     const { webhook } = request;
-    const base = { channelId: request.channelId, memberId: request.memberId, oldFailed: null };
+    const base = { channelId: request.channelId, memberId: request.memberId, oldFailed: null, noAccess: false };
     if (webhook.use !== "new") return { ...base, foreign: webhook.use === "existing" && !webhook.url, webhook: "same", url: null };
     return webhook.dm
         ? { ...base, foreign: false, webhook: "sent", url: null }
@@ -393,7 +393,7 @@ test("link-category: replaces the other bot's webhooks of linked channels, after
         replaced.push(channelId);
         if (channelId === "bad") throw new BiomeHuntError("No room.");
         const sent = channelId !== "closed";
-        const base = { channelId, memberId, foreign: false, oldFailed: null };
+        const base = { channelId, memberId, foreign: false, oldFailed: null, noAccess: false };
         return { ...base, webhook: sent ? "sent" : "dmFailed", url: sent ? null : "https://hook/closed" };
     };
     const { fake, click, now } = await openCategory(

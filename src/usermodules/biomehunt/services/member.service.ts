@@ -1,4 +1,4 @@
-import type { Guild, GuildMember } from "discord.js";
+import { type Guild, type GuildMember, RESTJSONErrorCodes } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { transaction } from "@/database/connection";
 import { getBadgeMeta } from "../constants/badges.constants";
@@ -34,24 +34,29 @@ function formatRewardRevertSuffix(reverted: { seedsReverted: number; xpReverted:
     return parts.length > 0 ? ` (${parts.join(", ")})` : "";
 }
 
-async function deleteDiscordChannel(client: BotClient, channelId: string): Promise<void> {
-    const channel = await client.channels.fetch(channelId).catch(() => null);
-    if (channel) await channel.delete().catch(() => {});
+/** `false` when the channel is still there. */
+async function deleteDiscordChannel(client: BotClient, channelId: string): Promise<boolean> {
+    try {
+        await (await client.channels.fetch(channelId))?.delete();
+        return true;
+    } catch (err) {
+        return (err as { code?: unknown } | null)?.code === RESTJSONErrorCodes.UnknownChannel;
+    }
 }
 
 /**
- * Starts clean: a macro channel the member already has is deleted first (channel + webhook only -
- * history/badges/quota status are untouched). Then creates a new channel+webhook, same as the member
+ * Starts clean: creates a new channel+webhook, then deletes the macro channel the member already had
+ * (history/badges/quota status are untouched). When creating it fails they keep the old one. Same as the member
  * running `/bh setup` themselves, with an optional DM. `linkChannel` is for a channel that already exists.
  */
 export async function forceSetupMember(client: BotClient, guild: Guild, member: GuildMember, dmUser: boolean): Promise<string> {
-    const user = await getUserByDiscordId(guild.id, member.id);
-    const deleted = user ? await deleteMacroChannelOnly(user.id) : null;
-    if (deleted) await deleteDiscordChannel(client, deleted.channelId);
-
-    const result = await provisionMacroChannel(guild, member, { dmUser });
-    if (dmUser) return `Setup complete for <@${member.id}>. Their webhook URL was sent to their DMs. Channel: <#${result.channelId}>`;
-    return `Setup complete for <@${member.id}>. Channel: <#${result.channelId}>\nWebhook URL (share this with them yourself, it will not be sent to them):\n${result.webhookUrl}`;
+    const result = await provisionMacroChannel(guild, member, { dmUser, byStaff: true });
+    const old = result.replacedChannelId;
+    const kept = old && !(await deleteDiscordChannel(client, old)) ? `\n⚠️ I couldn't delete <#${old}>.` : "";
+    const done = `Setup complete for <@${member.id}>. Channel: <#${result.channelId}>`;
+    if (dmUser && !result.dmFailed) return `${done}\nTheir webhook URL was sent to their DMs.${kept}`;
+    const why = result.dmFailed ? "I couldn't DM them. " : "";
+    return `${done}\n${why}They can get their webhook with \`/webhook\`, or you can send it to them:\n${result.webhookUrl}${kept}`;
 }
 
 /** Full wipe: channel, webhook, sessions, badges, quota status - everything. The user can /bh setup again as if brand new. */

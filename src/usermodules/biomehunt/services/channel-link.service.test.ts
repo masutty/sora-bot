@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import type { MessageCreateOptions } from "discord.js";
 import { type LinkDeps, type LinkRequest, linkChannel, replaceWebhook } from "./channel-link.service";
 
 const discordError = (code: number | string) => Object.assign(new Error("failed"), { code });
@@ -10,6 +11,7 @@ function setup(over: Partial<LinkDeps> = {}, hasOld = false) {
         async (...args: unknown[]) =>
             void calls.push([name, ...args].join(" "));
     const deps: LinkDeps = {
+        server: { id: "g", name: "Sol_Hunters" },
         channelProblem: () => null,
         ensureUser: async () => ({ id: 1, discord_user_id: "m" }) as never,
         currentLink: async () => (hasOld ? { channelId: "old", webhookId: "ow", encryptedUrl: "enc:ow-url" } : null),
@@ -20,10 +22,14 @@ function setup(over: Partial<LinkDeps> = {}, hasOld = false) {
         moveWebhook: rec("moveWebhook"),
         deleteWebhook: rec("deleteWebhook"),
         save: async (...args) => void calls.push(`save ${args.join(" ")}`),
-        saveWebhook: rec("saveWebhook"),
+        saveWebhook: async (userId, old, webhookId, url) => {
+            calls.push(`saveWebhook ${userId} ${old.channelId}/${old.webhookId} ${webhookId} ${url}`);
+            return true;
+        },
+        giveAccess: async () => true,
         track: (...args) => void calls.push(`track ${args.join(" ")}`),
         encrypt: (text) => `enc:${text}`,
-        dm: async (memberId, text) => void calls.push(`dm ${memberId} ${text.includes("nw-url")}`),
+        dm: async (memberId, message) => void calls.push(`dm ${memberId} ${JSON.stringify(message).includes("nw-url")}`),
         postMoved: rec("postMoved"),
         deleteChannel: rec("deleteChannel"),
         log: async () => {},
@@ -36,7 +42,15 @@ function setup(over: Partial<LinkDeps> = {}, hasOld = false) {
 
 test("a channel is linked with the webhook it has, and nothing in Discord changes", async () => {
     const { link, calls } = setup();
-    expect(await link({})).toEqual({ channelId: "new", memberId: "m", foreign: true, webhook: "same", url: null, oldFailed: null });
+    expect(await link({})).toEqual({
+        channelId: "new",
+        memberId: "m",
+        foreign: true,
+        webhook: "same",
+        url: null,
+        oldFailed: null,
+        noAccess: false,
+    });
     // The URL of another bot's webhook is unknown.
     expect(calls).toEqual(["save 1 new w ", "track 1 new w"]);
     const known = setup();
@@ -95,6 +109,18 @@ test("a problem in the old channel doesn't undo the link", async () => {
     expect(calls).toContain("track 1 new ow");
 });
 
+test("the member gets access to the channel, and the admin is told when that isn't possible", async () => {
+    const asked: string[] = [];
+    const giveAccess = async (memberId: string, channelId: string) => {
+        asked.push(`${memberId} ${channelId}`);
+        return false;
+    };
+    const { link, calls } = setup({ giveAccess });
+    expect((await link({})).noAccess).toBe(true);
+    expect(asked).toEqual(["m new"]);
+    expect(calls).toContain("track 1 new w");
+});
+
 test("a channel that can't be linked is refused before anything happens", async () => {
     const { link, calls } = setup({ channelProblem: () => "Nope." });
     await expect(link({ webhook: { use: "new", dm: true } })).rejects.toThrow("Nope.");
@@ -104,14 +130,43 @@ test("a channel that can't be linked is refused before anything happens", async 
 test("another bot's webhook is replaced in the same channel, and left where it is", async () => {
     const { deps, calls } = setup({}, true);
     expect(await replaceWebhook("m", "old", deps)).toMatchObject({ foreign: false, webhook: "sent", url: null });
-    expect(calls).toEqual(["create old", "saveWebhook 1 nw enc:nw-url", "track 1 old nw", "dm m true"]);
+    expect(calls).toEqual(["create old", "saveWebhook 1 old/ow nw enc:nw-url", "track 1 old nw", "dm m true"]);
 });
 
 test("replacing a webhook leaves nothing behind when it fails, or when the member was moved meanwhile", async () => {
     const failed = setup({ saveWebhook: () => Promise.reject(new Error("db down")) }, true);
     await expect(replaceWebhook("m", "old", failed.deps)).rejects.toThrow("db down");
     expect(failed.calls).toEqual(["create old", "deleteWebhook nw"]);
+    const raced = setup({ saveWebhook: async () => false }, true);
+    await expect(replaceWebhook("m", "old", raced.deps)).rejects.toThrow("no longer <@m>'s macro channel");
+    expect(raced.calls).toEqual(["create old", "deleteWebhook nw"]);
     const moved = setup({}, true);
     await expect(replaceWebhook("m", "other", moved.deps)).rejects.toThrow("no longer <@m>'s macro channel");
     expect(moved.calls).toEqual([]);
+});
+
+test("the DM says who did what, since the member didn't ask for it", async () => {
+    const texts: string[] = [];
+    const buttons: unknown[] = [];
+    const dm = async (_id: string, message: MessageCreateOptions) => {
+        const { embeds, components } = JSON.parse(JSON.stringify(message));
+        texts.push(embeds[0].description.split("\n").slice(0, 2).join("\n"));
+        buttons.push(
+            components[0].components.map((b: { label: string; url?: string; custom_id?: string }) => [b.label, b.url ?? b.custom_id]),
+        );
+    };
+    const fresh = { use: "new", dm: true } as const;
+    await setup({ dm }).link({ webhook: fresh });
+    await setup({ dm }, true).link({ webhook: fresh, move: "nothing" });
+    await replaceWebhook("m", "old", setup({ dm }, true).deps);
+    expect(texts).toEqual([
+        "**You got a macro channel**\nA staff member made <#new> your macro channel.",
+        "**Your macro channel changed**\nA staff member moved you to <#new>. Your old webhook is not valid anymore.",
+        "**You got a new webhook**\nA staff member made a new webhook for <#old>. Your old webhook is not valid anymore.",
+    ]);
+    // Regenerate carries the member, so it still works from an old DM.
+    expect(buttons[0]).toEqual([
+        ["From Sol_Hunters", "https://discord.com/channels/g"],
+        ["Regenerate", "biomehunt:webhook:1:ask"],
+    ]);
 });

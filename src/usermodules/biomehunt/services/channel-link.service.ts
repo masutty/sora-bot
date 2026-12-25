@@ -1,4 +1,4 @@
-import { ChannelType, ContainerBuilder, type Guild, MessageFlags, type TextChannel } from "discord.js";
+import { ChannelType, ContainerBuilder, type Guild, type MessageCreateOptions, MessageFlags, type TextChannel } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { encrypt } from "@/utils/crypto";
 import { Logger } from "@/utils/logging";
@@ -16,9 +16,10 @@ import {
     unregisterChannelByUserId,
 } from "../repository/users.repository";
 import { BiomeHuntError, type UserRow } from "../types";
+import { type WebhookDmReason, webhookDm } from "../views/webhook.view";
 import { missingPermissions } from "./channel-scan.service";
 import { ensureFlower } from "./flower.service";
-import { isChannelGone, webhookDm } from "./macro-channel.service";
+import { isChannelGone, MEMBER_ACCESS } from "./macro-channel.service";
 
 const logger = new Logger("biomehunt.services.channel-link");
 
@@ -51,6 +52,8 @@ export interface LinkResult {
     url: string | null;
     /** The old channel, when what was asked for it failed. */
     oldFailed: { channelId: string; action: OldChannelAction } | null;
+    /** They can't see the channel, and the bot couldn't change that. */
+    noAccess: boolean;
 }
 
 interface CurrentLink {
@@ -62,6 +65,7 @@ interface CurrentLink {
 
 /** The database and Discord calls, injected so tests use neither. */
 export interface LinkDeps {
+    server: { id: string; name: string };
     /** Why the channel can't be linked right now, or null. */
     channelProblem(channelId: string): string | null;
     ensureUser(memberId: string): Promise<UserRow>;
@@ -71,12 +75,14 @@ export interface LinkDeps {
     moveWebhook(webhookId: string, channelId: string): Promise<void>;
     deleteWebhook(webhookId: string): Promise<void>;
     save(userId: number, channelId: string, webhookId: string, encryptedUrl: string | null): Promise<void>;
-    /** Changes only the webhook of the channel they have. */
-    saveWebhook(userId: number, webhookId: string, encryptedUrl: string): Promise<void>;
+    /** Changes only the webhook of the channel they have. `false` when it changed meanwhile. */
+    saveWebhook(userId: number, old: { channelId: string; webhookId: string }, webhookId: string, encryptedUrl: string): Promise<boolean>;
+    /** Lets the member see and use the channel. `false` when they still can't. */
+    giveAccess(memberId: string, channelId: string): Promise<boolean>;
     /** Points the find reader at the new channel, and away from the member's old one. */
     track(userId: number, channelId: string, webhookId: string): void;
     encrypt(text: string): string;
-    dm(memberId: string, text: string): Promise<void>;
+    dm(memberId: string, message: MessageCreateOptions): Promise<void>;
     /** Tells the member in their old channel where they were moved to. */
     postMoved(oldChannelId: string, memberId: string, channelId: string, sameWebhook: boolean): Promise<void>;
     deleteChannel(channelId: string): Promise<void>;
@@ -98,7 +104,7 @@ function explain(err: unknown, channels: string[]): Error {
 }
 
 /**
- * Makes an existing channel a member's macro channel. The channel keeps its name and permissions.
+ * Makes an existing channel a member's macro channel. The channel keeps its name, and its permissions but for the member's own access.
  * The old channel is only touched after the new link is saved; when anything before that fails, the
  * webhook goes back and the member keeps what they had.
  */
@@ -141,9 +147,11 @@ export async function linkChannel(request: LinkRequest, deps: LinkDeps): Promise
     // From here on the member is linked: nothing below may fail the whole thing.
     deps.track(user.id, channelId, webhook.id);
     await deps.log(memberId);
+    const noAccess = !(await deps.giveAccess(memberId, channelId));
 
     let told: LinkResult["webhook"] = "same";
-    if (created && wanted.use === "new") told = wanted.dm ? await sendWebhook(memberId, channelId, created.url, deps) : "notSent";
+    if (created && wanted.use === "new")
+        told = wanted.dm ? await sendWebhook(old ? "moved" : "linked", user, channelId, created.url, deps) : "notSent";
 
     let oldFailed: LinkResult["oldFailed"] = null;
     if (old && request.move && request.move !== "nothing") {
@@ -164,11 +172,12 @@ export async function linkChannel(request: LinkRequest, deps: LinkDeps): Promise
         webhook: told,
         url: told === "sent" ? null : (created?.url ?? null),
         oldFailed,
+        noAccess,
     };
 }
 
-function sendWebhook(memberId: string, channelId: string, url: string, deps: LinkDeps): Promise<"sent" | "dmFailed"> {
-    return deps.dm(memberId, webhookDm(channelId, url)).then(
+function sendWebhook(reason: WebhookDmReason, user: UserRow, channelId: string, url: string, deps: LinkDeps): Promise<"sent" | "dmFailed"> {
+    return deps.dm(user.discord_user_id, webhookDm(reason, deps.server, { userId: user.id, channelId, url })).then(
         () => "sent" as const,
         () => "dmFailed" as const,
     );
@@ -177,21 +186,21 @@ function sendWebhook(memberId: string, channelId: string, url: string, deps: Lin
 /** Gives a linked member a webhook of ours, in the same channel. The other bot's stays there, but its posts stop counting. */
 export async function replaceWebhook(memberId: string, channelId: string, deps: LinkDeps): Promise<LinkResult> {
     const user = await deps.ensureUser(memberId);
-    if ((await deps.currentLink(user))?.channelId !== channelId) {
-        throw new BiomeHuntError(`<#${channelId}> is no longer <@${memberId}>'s macro channel.`);
-    }
+    const link = await deps.currentLink(user);
+    const moved = () => new BiomeHuntError(`<#${channelId}> is no longer <@${memberId}>'s macro channel.`);
+    if (link?.channelId !== channelId) throw moved();
     const created = await deps.createWebhook(channelId, user).catch((err) => {
         throw explain(err, [channelId]);
     });
     try {
-        await deps.saveWebhook(user.id, created.id, deps.encrypt(created.url));
+        if (!(await deps.saveWebhook(user.id, link, created.id, deps.encrypt(created.url)))) throw moved();
     } catch (err) {
         await deps.deleteWebhook(created.id).catch((e) => logger.error(e instanceof Error ? e : new Error(String(e))));
         throw err;
     }
     deps.track(user.id, channelId, created.id);
-    const webhook = await sendWebhook(memberId, channelId, created.url, deps);
-    return { channelId, memberId, foreign: false, webhook, url: webhook === "sent" ? null : created.url, oldFailed: null };
+    const webhook = await sendWebhook("replaced", user, channelId, created.url, deps);
+    return { channelId, memberId, foreign: false, webhook, url: webhook === "sent" ? null : created.url, oldFailed: null, noAccess: false };
 }
 
 /** "foreign": another bot made it, so it goes away with that bot. "gone": it was deleted, so it can't be moved. */
@@ -222,6 +231,7 @@ export function defaultLinkDeps(client: BotClient, guild: Guild, adminId: string
         return channel;
     };
     return {
+        server: guild,
         channelProblem: (channelId) => {
             const channel = guild.channels.cache.get(channelId);
             if (channel?.type !== ChannelType.GuildText) return "That channel no longer exists.";
@@ -249,13 +259,25 @@ export function defaultLinkDeps(client: BotClient, guild: Guild, adminId: string
         },
         save: linkMacroChannel,
         saveWebhook: replaceMacroWebhook,
+        giveAccess: async (memberId, channelId) => {
+            try {
+                const channel = await textChannel(channelId);
+                const member = await guild.members.fetch(memberId);
+                if (channel.permissionsFor(member).has(MEMBER_ACCESS)) return true;
+                await channel.permissionOverwrites.edit(member, { ViewChannel: true, ReadMessageHistory: true, SendMessages: true });
+                return true;
+            } catch (err) {
+                logger.warn(`Could not give a member access to ${channelId}`, { error: String(err) });
+                return false;
+            }
+        },
         track: (userId, channelId, webhookId) => {
             unregisterChannelByUserId(userId);
             registerChannel(channelId, { userId, guildId: guild.id, webhookId });
         },
         encrypt,
-        dm: async (memberId, text) => {
-            await (await guild.members.fetch(memberId)).send(text);
+        dm: async (memberId, message) => {
+            await (await guild.members.fetch(memberId)).send(message);
         },
         postMoved: async (oldChannelId, memberId, channelId, sameWebhook) => {
             const next = sameWebhook

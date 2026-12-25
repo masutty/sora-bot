@@ -14,6 +14,7 @@ import {
 import { macroChannelsByMember, type ScannedChannel, scanChannel } from "../services/channel-scan.service";
 import { BiomeHuntError } from "../types";
 import {
+    accessWarning,
     BLURPLE,
     failureText,
     GREEN,
@@ -77,11 +78,11 @@ const WEBHOOK_TEXT: Record<LinkResult["webhook"], string> = {
 };
 
 function resultScreen(result: LinkResult, kit: RenderKit): ContainerBuilder {
-    const warning = oldChannelWarning(result);
+    const warnings = [accessWarning(result), oldChannelWarning(result)].filter((w) => w !== null);
     const text = [
         `✅ <#${result.channelId}> is now <@${result.memberId}>'s macro channel. ${WEBHOOK_TEXT[result.webhook]}`,
         ...(result.foreign ? [KEEP_OTHER_BOT_ONE] : []),
-        ...(warning ? [warning] : []),
+        ...warnings,
     ].join("\n");
     const container = new ContainerBuilder().setAccentColor(GREEN);
     if (!result.url) return container.addTextDisplayComponents((td) => td.setContent(text));

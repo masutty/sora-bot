@@ -28,6 +28,7 @@ import { loadMerchantRegistry, seedDefaultMerchants } from "./repository/merchan
 import { loadChannelIndex } from "./repository/users.repository";
 import { processIncomingMessage } from "./services/activity.service";
 import { forgetMacroChannel, isChannelGone } from "./services/macro-channel.service";
+import { memberCameBack, memberLeft } from "./services/member-left.service";
 import { loadNormalBiome } from "./services/normal-biome.service";
 import { forgetStaffRoles, loadStaffRoles } from "./services/staff.service";
 import { syncStaffAccess } from "./services/staff-access.service";
@@ -114,7 +115,12 @@ export default defineCog({
         },
 
         async guildMemberAdd(_client, member) {
+            memberCameBack(member.guild.id, member.id);
             await regrantOnJoin(member);
+        },
+
+        async guildMemberRemove(client, member) {
+            await memberLeft(client, member.guild, member.id);
         },
 
         async messageCreate(_client, message) {

@@ -346,13 +346,18 @@ export async function setWebhookRegeneratedAt(userId: number, at: Date | null): 
     await query(`UPDATE bh_users SET webhook_regenerated_at = $2 WHERE id = $1`, [userId, at]);
 }
 
-/** Points the member's macro channel at another webhook. */
-export async function replaceMacroWebhook(userId: number, webhookId: string, encryptedWebhookUrl: string): Promise<void> {
-    await query(`UPDATE bh_user_macro_channels SET webhook_id = $2, webhook_url = $3 WHERE user_id = $1`, [
-        userId,
-        webhookId,
-        encryptedWebhookUrl,
-    ]);
+/** Points the member's macro channel at another webhook. `false` when `old` is no longer what they have: they were unlinked, moved or got another one meanwhile. */
+export async function replaceMacroWebhook(
+    userId: number,
+    old: { channelId: string; webhookId: string },
+    webhookId: string,
+    encryptedWebhookUrl: string,
+): Promise<boolean> {
+    const result = await query(
+        `UPDATE bh_user_macro_channels SET webhook_id = $4, webhook_url = $5 WHERE user_id = $1 AND channel_id = $2 AND webhook_id = $3`,
+        [userId, old.channelId, old.webhookId, webhookId, encryptedWebhookUrl],
+    );
+    return (result.rowCount ?? 0) > 0;
 }
 
 /** Reroll: swaps the user's Flower in place. Never touches the webhook's id/token/URL - callers

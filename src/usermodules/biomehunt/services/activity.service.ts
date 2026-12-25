@@ -33,6 +33,7 @@ import { RECENT_ACTIVITY_WINDOW_HOURS } from "../views/stats-builders";
 import { grantBiomeReward } from "./biome-reward.service";
 import { checkAndForward } from "./forward.service";
 import { trackMacroHealth } from "./macro-health.service";
+import { ignoreIfLeft } from "./member-left.service";
 import { recordMerchantFind } from "./merchant.service";
 import { scheduleNetworkPostSafely } from "./network-publish.service";
 import { quotaDayWindow } from "./quota.service";
@@ -98,6 +99,8 @@ export async function processIncomingMessage(message: Message): Promise<void> {
         logger.warn(`Rejected message in tracked channel ${message.channelId}: webhook id mismatch`);
         return;
     }
+
+    if (message.guild && (await ignoreIfLeft(message.client as BotClient, message.guild, entry.userId, message.channelId))) return;
 
     const inspection = inspectMessage(message);
     const { event: parsed, checkpoint } = inspection;

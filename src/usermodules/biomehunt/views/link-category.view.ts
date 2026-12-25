@@ -22,6 +22,7 @@ import {
 } from "../services/channel-link.service";
 import { macroChannelsByMember, type ScannedChannel, scanCategory } from "../services/channel-scan.service";
 import {
+    accessWarning,
     BLURPLE,
     failureText,
     GREEN,
@@ -434,6 +435,8 @@ function doneScreen(s: LinkCategoryState, kit: RenderKit): Parts {
         ),
     );
     addUnsent(container, results, kit);
+    const noAccess = results.map(accessWarning).filter((w): w is string => w !== null);
+    if (noAccess.length > 0) addBlock(container, "No access", capped(noAccess));
     const warnings = results.map(oldChannelWarning).filter((w): w is string => w !== null);
     if (warnings.length > 0) addBlock(container, "Old channels", capped(warnings));
     if (failed.length > 0) addBlock(container, "Failed", capped(failed.map((row) => `<#${row.channelId}> ${row.error}`)));

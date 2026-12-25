@@ -511,7 +511,7 @@ export function memberAdminView(
             confirm({
                 name: "biomehunt.member-unlink-channel",
                 title: `Unlink <#${channelId}> from <@${member.id}>?`,
-                body: "Finds posted there stop counting. The channel, its webhook and their data all stay.",
+                body: "Finds posted there stop counting. The channel, its webhook and their data all stay, and they can still see the channel.",
                 confirmLabel: "Unlink",
                 cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
