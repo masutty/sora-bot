@@ -17,6 +17,6 @@ test("someone else's balance names them and never pings", () => {
 });
 
 test("no profile: self gets the setup hint, others a plain note", () => {
-    expect(text(buildBalanceReply("111", true, null))).toContain("Run `/bh setup` to get started.");
+    expect(text(buildBalanceReply("111", true, null))).toContain("run `/bh setup` to get your own channel");
     expect(text(buildBalanceReply("222", false, null))).toContain("<@222> doesn't have a profile yet.");
 });

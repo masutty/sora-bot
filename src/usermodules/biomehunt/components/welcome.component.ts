@@ -9,6 +9,7 @@ import {
     PermissionFlagsBits,
     type TextChannel,
 } from "discord.js";
+import { config } from "@/config";
 import type { BotClient } from "@/core/bot-client";
 import { getGuildPrefix } from "@/database/guild.repository";
 import { addDivider, defineComponent, type RunViewOptions, runView, type ViewDefinition } from "@/define";
@@ -22,8 +23,12 @@ export const WELCOME_PREFIX = "biomehunt:welcome";
 
 const ACCENT = 0x5865f2;
 
-/** The message a server gets when the bot joins. Its buttons outlive restarts (`welcomeComponent`). */
-export function buildWelcome(botName: string) {
+/**
+ * The message a server gets when the bot joins. Its buttons outlive restarts (`welcomeComponent`).
+ * `ownerId` is who gets the feedback: the first of `OWNER_IDS`, so a self-hosted bot names its own owner.
+ */
+export function buildWelcome(botName: string, ownerId: string | undefined = config.bot.ownerIds[0]) {
+    const feedback = ownerId ? `\nFeedback, bugs or ideas? Send a message to <@${ownerId}>.` : "";
     const button = (action: string, label: string, style: ButtonStyle) =>
         new ButtonBuilder().setCustomId(`${WELCOME_PREFIX}:${action}`).setLabel(label).setStyle(style);
     const container = new ContainerBuilder()
@@ -34,7 +39,7 @@ export function buildWelcome(botName: string) {
                 .setButtonAccessory(button("about", `What can ${botName} do?`, ButtonStyle.Primary)),
         )
         .addTextDisplayComponents((td) =>
-            td.setContent("Run the setup to get started.\n-# You can also turn on other modules, like moderation and tickets."),
+            td.setContent(`Run the setup to get started.${feedback}\n-# You can also turn on other modules, like moderation and tickets.`),
         );
     addDivider(container).addActionRowComponents(
         new ActionRowBuilder<ButtonBuilder>().addComponents(
@@ -44,7 +49,12 @@ export function buildWelcome(botName: string) {
             button("delete", "Delete this message", ButtonStyle.Danger),
         ),
     );
-    return { flags: MessageFlags.IsComponentsV2 as const, components: [container], allowedMentions: NO_PINGS };
+    return {
+        flags: MessageFlags.IsComponentsV2 as const,
+        components: [container],
+        // Allowed so Discord sends the owner's name along: without it, a server they aren't in shows an unknown user.
+        allowedMentions: ownerId ? { ...NO_PINGS, users: [ownerId] } : NO_PINGS,
+    };
 }
 
 /** The private answer to "What can <bot> do?". `prefix` is the server's own. */

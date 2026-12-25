@@ -9,6 +9,7 @@ import { BiomeHuntError } from "../types";
 import { buildBalanceReply } from "../views/balance.view";
 import { openHerbariumView } from "../views/herbarium.view";
 import { openLeaderboardView } from "../views/leaderboard.view";
+import { noProfileReply } from "../views/no-profile.view";
 import { openProfileView } from "../views/profile.view";
 import { openRareFindsView } from "../views/rare-finds.view";
 import { openRerollView } from "../views/reroll.view";
@@ -65,7 +66,7 @@ async function runShop(ctx: GuildCommandContext): Promise<void> {
     const user = await getUserByDiscordId(ctx.guild.id, ctx.user.id);
     if (!user) {
         await ctx.reply({
-            ...EmbedFormatter.info("You don't have a profile yet!\n\nRun `/bh setup` to get started."),
+            ...noProfileReply(),
             allowedMentions: NO_PINGS,
         });
         return;

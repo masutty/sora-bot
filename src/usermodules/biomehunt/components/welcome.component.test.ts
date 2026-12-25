@@ -141,3 +141,10 @@ test("What can <bot> do? answers in private and keeps the message", async () => 
     expect((t.replies[0] as { flags: number }).flags & MessageFlags.Ephemeral).toBe(MessageFlags.Ephemeral);
     expect(t.deleted()).toBe(0);
 });
+
+test("the welcome names the bot's owner for feedback, mentions nobody else, and leaves the line out without one", () => {
+    const text = (ownerId: string) => JSON.stringify(buildWelcome("sora", ownerId).components.map((c) => c.toJSON()));
+    expect(text("42")).toContain("Feedback, bugs or ideas? Send a message to <@42>.");
+    expect(buildWelcome("sora", "42").allowedMentions).toEqual({ parse: [], users: ["42"] });
+    expect(text("")).not.toContain("Feedback");
+});

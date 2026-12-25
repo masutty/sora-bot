@@ -1,7 +1,7 @@
 import type { ContainerBuilder, GuildMember } from "discord.js";
 import { MessageFlags } from "discord.js";
 import { type CommandContext, paginationHandlers, paginationRow, type ReplyOptions, tabs, type ViewDefinition } from "@/define";
-import { EmbedFormatter, NO_PINGS } from "@/utils/format";
+import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { getActiveSecondsBetween, getActiveSecondsInWindow, getBiomeCounts, getRecentSessions } from "../repository/activity.repository";
 import { getUserBadges } from "../repository/badges.repository";
@@ -15,6 +15,7 @@ import { fixedQuotaProgressWindow, quotaDayWindow } from "../services/quota.serv
 import { loadRareFinds } from "../services/rare-finds.service";
 import { weekWindow } from "../services/weekly-minimum.service";
 import { settings } from "../settings";
+import { noProfileReply } from "./no-profile.view";
 import { openSessionFromTab } from "./session.view";
 import {
     buildBadgesTabContainer,
@@ -202,10 +203,7 @@ export function profileView(member: GuildMember): ViewDefinition<ProfileState, v
 export async function openProfileView(ctx: CommandContext, guildId: string, member: GuildMember, opts?: ReplyOptions): Promise<void> {
     const data = await loadProfileData(guildId, member.id);
     if (!data) {
-        await ctx.reply(
-            { ...EmbedFormatter.info("You don't have a profile yet!\n\nRun `/bh setup` to get started."), allowedMentions: NO_PINGS },
-            opts,
-        );
+        await ctx.reply({ ...noProfileReply(), allowedMentions: NO_PINGS }, opts);
         return;
     }
     await ctx.open(profileView(member), data, opts);
