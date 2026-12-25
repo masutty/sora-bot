@@ -15,9 +15,9 @@ import { type Badge, BiomeHuntError } from "../types";
 import { defaultFlagsDeps, flagsView } from "../views/flags.view";
 import { defaultForwardsDeps, forwardsView } from "../views/forwards.view";
 import { openMemberAdmin, resolveTargetMember } from "../views/member-admin.open";
-import { guideFor, setupFor } from "../views/onboarding.open";
+import { guideFor, settingsFor, setupFor } from "../views/onboarding.open";
 import { defaultQuotasDeps, loadQuotasInput, quotasView } from "../views/quotas.view";
-import { defaultSettingsDeps, loadSettingsInput, settingsView } from "../views/settings.view";
+import { loadSettingsInput } from "../views/settings.view";
 import { shopAdminView } from "../views/shop-admin.view";
 
 /**
@@ -94,7 +94,7 @@ export function parsePauseOptions(
 }
 
 /** What a moderator role may run; the rest needs an administrator. */
-const MODERATOR_SUBCOMMANDS = ["guide", "member", "pause", "unpause"];
+const MODERATOR_SUBCOMMANDS = ["guide", "help", "member", "pause", "unpause"];
 
 export default defineCommand({
     name: "admin",
@@ -107,17 +107,20 @@ export default defineCommand({
     access: STAFF_ACCESS,
     guildOnly: true,
     onMissingSubcommand: "run",
+    // The slash list already shows `guide`.
+    subcommandModes: { help: "prefix" },
     prefixNamedOnly: ["pause:invalidate_sessions_while_paused", "pause:notify", "pause:until", "pause:dismissable"],
 
     options: new SlashCommandBuilder()
         .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
         .addSubcommand((s) => s.setName("setup").setDescription("Set up macro channels, find channels and the log channel."))
         .addSubcommand((s) => s.setName("guide").setDescription("How to run the bot: getting started, daily work and troubleshooting."))
+        .addSubcommand((s) => s.setName("help").setDescription("Same as `guide`."))
         .addSubcommand((s) => s.setName("flags").setDescription("Turn optional features on or off for this server."))
         .addSubcommand((s) => s.setName("quotas").setDescription("Roles members earn by macroing, and a weekly minimum."))
         .addSubcommand((s) => s.setName("shop").setDescription("Sell roles and items for Seeds."))
         .addSubcommand((s) => s.setName("forwarding").setDescription("Where finds get posted, instantly and after a delay."))
-        .addSubcommand((s) => s.setName("settings").setDescription("Macro channels, roles, log channel, auto-delete and live counter."))
+        .addSubcommand((s) => s.setName("settings").setDescription("See and change how the bot is set up on this server."))
         .addSubcommandGroup((g) =>
             g
                 .setName("badges")
@@ -204,7 +207,7 @@ export default defineCommand({
 
         if (routeKey === "settings") {
             await ctx.defer();
-            await ctx.open(settingsView(defaultSettingsDeps(ctx.client, ctx.guild)), await loadSettingsInput(ctx.guild, ctx.user.id));
+            await ctx.open(settingsFor(ctx.client, ctx.guild), await loadSettingsInput(ctx.guild, ctx.user.id));
             return;
         }
 
@@ -228,7 +231,7 @@ export default defineCommand({
             return;
         }
 
-        if (routeKey === "guide") {
+        if (routeKey === "guide" || routeKey === "help") {
             await ctx.defer();
             await ctx.open(guideFor(ctx.client, ctx.guild), { level: staffLevel(ctx.member) ?? "mod" });
             return;

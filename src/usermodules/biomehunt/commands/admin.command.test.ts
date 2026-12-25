@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { SlashCommandBuilder } from "discord.js";
 import { prefixArgs } from "@/core/command/command-args";
+import { isAllowed } from "@/core/command/command-dispatch";
 import { fakeClient, fakeUser } from "@/core/command/fakes";
 import { deriveSubcommandSchema, PrefixArgs } from "@/core/command/prefix-args";
+import { cacheStaffRoles } from "../services/staff.service";
 import { BiomeHuntError } from "../types";
 import admin, { parsePauseOptions, untilChoices } from "./admin.command";
 
@@ -104,4 +106,25 @@ describe("!admin pause prefix form", () => {
     test("unpause takes a user", () => {
         expect(subMap.get("unpause")?.options.map((o) => o.name)).toEqual(["user"]);
     });
+});
+
+test("!admin help is the guide, for moderators too, and stays out of the slash list", () => {
+    expect([isAllowed(admin, "prefix", "help"), isAllowed(admin, "slash", "help")]).toEqual([true, false]);
+    cacheStaffRoles([{ guild_id: "g", role_id: "m", level: "mod" }]);
+    const member = { guild: { id: "g" }, permissions: { has: () => false }, roles: { cache: new Map([["m", {}]]) } } as never;
+    expect([admin.staff?.allows(member, "help"), admin.staff?.allows(member, "settings")]).toEqual([true, false]);
+    cacheStaffRoles([]);
+});
+
+test("!admin help opens the guide view", async () => {
+    const opened: unknown[] = [];
+    await admin.run?.({
+        args: { getSubcommandGroup: () => null, getSubcommand: () => "help" },
+        client: {},
+        guild: { id: "g" },
+        member: { guild: { id: "g" }, permissions: { has: () => true }, roles: { cache: new Map() } },
+        defer: async () => {},
+        open: async (view: { name: string }, input: unknown) => void opened.push([view.name, input]),
+    } as never);
+    expect(opened).toEqual([["biomehunt.guide", { level: "admin" }]]);
 });

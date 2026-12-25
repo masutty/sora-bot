@@ -9,6 +9,8 @@ import {
 } from "discord.js";
 import type { RenderKit, ViewRender } from "@/define";
 import { formatTime, NO_PINGS } from "@/utils/format";
+import { MENU_FLAGS } from "../constants/flags.constants";
+import type { FindGroupKey } from "../services/setup-finds.service";
 import type { ActivityStatus } from "../types";
 import type { Screen, SettingsState } from "./settings.view";
 
@@ -56,7 +58,7 @@ function whatItDoes(s: SettingsState): string {
         : "Unlinks them: removes the channel, keeps their data, gives the Deleted?! badge.";
 }
 
-function notReadyScreen(kit: RenderKit): Parts {
+function notReadyScreen(s: SettingsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
     container.addTextDisplayComponents((td) => td.setContent("## Settings"));
     container.addTextDisplayComponents((td) => td.setContent(NOT_READY_BLOCK));
@@ -73,7 +75,7 @@ function notReadyScreen(kit: RenderKit): Parts {
         container,
         new ActionRowBuilder<ButtonBuilder>().addComponents(
             kit.button("showAll", (b) => b.setLabel("Show all settings")),
-            kit.button("close", (b) => b.setLabel("Close")),
+            ...exitButtons(s, kit),
         ),
     ];
 }
@@ -95,24 +97,63 @@ function rolesSummary(s: SettingsState): string {
         .join("\n");
 }
 
+const FIND_LABELS: Record<FindGroupKey, string> = { rare: "Rares", merchant: "Merchants", rest: "Everything else" };
+/** Channels named per line; a server can have one per biome. */
+const MAX_CHANNELS = 3;
+
+function channelList(ids: string[]): string {
+    const more = ids.length - MAX_CHANNELS;
+    return `${ids
+        .slice(0, MAX_CHANNELS)
+        .map((id) => `<#${id}>`)
+        .join(" ")}${more > 0 ? ` and ${more} more` : ""}`;
+}
+
+function findsSummary({ summary }: SettingsState): string {
+    return summary.finds
+        .map(({ key, channelIds, blocked }) => {
+            if (blocked.length > 0) return `${FIND_LABELS[key]} ⚠️ I can't post in ${channelList(blocked)}`;
+            return `${FIND_LABELS[key]} ${channelIds.length > 0 ? channelList(channelIds) : "not posted"}`;
+        })
+        .join("\n");
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+function quotasSummary({ summary }: SettingsState): string {
+    const minimum = summary.weeklyMinimumS === null ? null : `weekly minimum \`${formatHours(summary.weeklyMinimumS)}\``;
+    const text = [summary.quotas > 0 ? plural(summary.quotas, "role") : null, minimum].filter(Boolean).join(", ");
+    return text ? text.charAt(0).toUpperCase() + text.slice(1) : "None";
+}
+
+/** The way out: back to the guide that opened this, or to the guide and closed. */
+const exitButtons = (s: SettingsState, kit: RenderKit) =>
+    s.fromGuide
+        ? [kit.button("close", (b) => b.setLabel("Back to guide"))]
+        : [kit.button("guide", (b) => b.setLabel("Guide")), kit.button("close", (b) => b.setLabel("Close"))];
+
+/** Dividers only between the groups: one per setting would pass Discord's 40 components. */
 function overviewScreen(s: SettingsState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    const edit = (key: string) => kit.button(key, (b) => b.setLabel("Edit"));
+    const add = (title: string, value: string, key: string) =>
+        addSetting(
+            container,
+            title,
+            value,
+            kit.button(key, (b) => b.setLabel("Edit")),
+        );
+    const { shop, flagsOn } = s.summary;
     container.addTextDisplayComponents((td) => td.setContent("## Settings"));
-    addSetting(
-        container,
-        "Macro channels",
-        s.categoryIds.length > 0 ? s.categoryIds.map((id) => `<#${id}>`).join(" ") : "No category picked",
-        edit("edit:channels"),
-    );
+    add("Macro channels", s.categoryIds.length > 0 ? channelList(s.categoryIds) : "No category picked", "edit:channels");
+    add("Forwarding", findsSummary(s), "menu:forwarding");
+    add("Roles", rolesSummary(s), "edit:roles");
+    add("Log channel", s.logChannelId ? `<#${s.logChannelId}>` : "Off", "edit:logs");
     divider();
-    addSetting(container, "Roles", rolesSummary(s), edit("edit:roles"));
-    divider();
-    addSetting(container, "Log channel", s.logChannelId ? `<#${s.logChannelId}>` : "Off", edit("edit:logs"));
-    divider();
-    addSetting(container, "Auto-delete", autoDeleteSummary(s), edit("edit:autodelete"));
-    divider();
-    addSetting(container, "Live counter", s.counterChannelId ? `<#${s.counterChannelId}>` : "Off", edit("edit:counter"));
+    add("Quotas", quotasSummary(s), "menu:quotas");
+    add("Shop", `${shop.open ? "Open" : "Closed"}, ${plural(shop.items, "item")}`, "menu:shop");
+    add("Flags", `${flagsOn} of ${MENU_FLAGS.length} on`, "menu:flags");
+    add("Auto-delete", autoDeleteSummary(s), "edit:autodelete");
+    add("Live counter", s.counterChannelId ? `<#${s.counterChannelId}>` : "Off", "edit:counter");
     divider();
     addSetting(
         container,
@@ -120,7 +161,7 @@ function overviewScreen(s: SettingsState, kit: RenderKit): Parts {
         "Activity times, full categories and reset.",
         kit.button("edit:advanced", (b) => b.setLabel("Open")),
     );
-    return [container, new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("close", (b) => b.setLabel("Close")))];
+    return [container, new ActionRowBuilder<ButtonBuilder>().addComponents(...exitButtons(s, kit))];
 }
 
 function advancedScreen(s: SettingsState, kit: RenderKit): Parts {
@@ -351,7 +392,7 @@ function logsScreen(s: SettingsState, kit: RenderKit): Parts {
 }
 
 function homeScreen(s: SettingsState, kit: RenderKit): Parts {
-    return isReady(s) || s.showAll ? overviewScreen(s, kit) : notReadyScreen(kit);
+    return isReady(s) || s.showAll ? overviewScreen(s, kit) : notReadyScreen(s, kit);
 }
 
 const SCREENS: Record<Screen, (s: SettingsState, kit: RenderKit) => Parts> = {
