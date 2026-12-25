@@ -10,7 +10,7 @@ import {
 import type { RenderKit, ViewRender } from "@/define";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { formatBiomeName } from "../constants/biomes.constants";
-import { type FindGroup, type FindGroupKey, groupStatus } from "../services/setup-finds.service";
+import { emptyGroups, type FindGroup, type FindGroupKey, groupStatus } from "../services/setup-finds.service";
 import { tabBiomes } from "./forwards.screens";
 import type { SetupState } from "./setup.view";
 
@@ -114,6 +114,9 @@ function findsScreen(s: SetupState, kit: RenderKit): Parts {
         container,
         row(
             kit.button("next", (b) => b.setLabel("Next").setStyle(ButtonStyle.Primary).setDisabled(nothing)),
+            kit.button("create", (b) =>
+                b.setLabel("Create them for me").setDisabled(emptyGroups(findGroups(), s.picks, s.forwards, s.customized).length === 0),
+            ),
             kit.button("skip", (b) => b.setLabel("Skip")),
             kit.button("back", (b) => b.setLabel("Back")),
         ),
@@ -138,6 +141,7 @@ function logScreen(s: SetupState, kit: RenderKit): Parts {
         container,
         row(
             kit.button("next", (b) => b.setLabel("Finish").setStyle(ButtonStyle.Primary).setDisabled(!s.logChannelId)),
+            kit.button("create", (b) => b.setLabel("Create one for me").setDisabled(s.logChannelId !== null)),
             kit.button("skip", (b) => b.setLabel("Skip")),
             kit.button("back", (b) => b.setLabel("Back")),
         ),

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
-import { type SettingsDeps, type SettingsInput, settingsView } from "./settings.view";
+import { macroRoleOptions, type SettingsDeps, type SettingsInput, settingsView } from "./settings.view";
 
 const OWNER = "owner";
 const GUILD = "g1";
@@ -56,7 +56,9 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
 });
 
 /** Fake deps that only record their calls. */
-function fakeDeps(opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?: string; reloaded?: SettingsInput } = {}) {
+function fakeDeps(
+    opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?: string; reloaded?: SettingsInput; failRole?: string } = {},
+) {
     const calls: unknown[][] = [];
     const rec =
         <T>(name: string, ret?: T) =>
@@ -80,6 +82,11 @@ function fakeDeps(opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?:
         forceCounterUpdate: rec("forceCounterUpdate", "Live counter updated."),
         resetGuildConfig: rec("resetGuildConfig"),
         saveStaffRoles: rec("saveStaffRoles"),
+        createRole: async (kind) => {
+            if (opts.failRole === kind) throw new Error("Missing Permissions");
+            calls.push(["createRole", kind]);
+            return `new-${kind}`;
+        },
         isAdministrator: async () => opts.discordAdmin ?? true,
         handOutProblem: async () => opts.refusal ?? null,
         canAssignRole: () => opts.canAssign ?? true,
@@ -383,4 +390,40 @@ test("a role its picker couldn't give is refused as a status role", async () => 
     await fake.emit(fake.click("role:active", OWNER, ["r1"]));
     expect(calls).toEqual([]);
     expect(fake.notifies.at(-1)?.content).toContain("Your highest role");
+});
+
+test("Create them for me fills only the empty staff roles, for Discord administrators", async () => {
+    const input = baseInput({ canEditStaff: true, staffRoles: { admin: ["a1"], mod: [] } });
+    const { fake, calls } = await open(input);
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("roles:create", OWNER));
+    expect(calls).toEqual([
+        ["createRole", "mod"],
+        ["saveStaffRoles", "mod", ["new-mod"]],
+    ]);
+    expect(comp(fake.lastPayload(), "roles:create").disabled).toBe(true);
+    expect(fake.notifies.at(-1)?.content).toBe("Created <@&new-mod>. The names just make them easy to find, so rename them if you like.");
+
+    const refused = await open(input, { discordAdmin: false });
+    await refused.fake.emit(refused.fake.click("edit:roles", OWNER));
+    await refused.fake.emit(refused.fake.click("roles:create", OWNER));
+    expect(refused.calls).toEqual([]);
+});
+
+test("Create them for me keeps the activity roles it made when a later one fails", async () => {
+    const { fake, calls } = await open(baseInput(), { failRole: "idle" });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("roles:create", OWNER));
+    expect(calls).toEqual([
+        ["createRole", "active"],
+        ["setGuildRoleForStatus", GUILD, "active", "new-active"],
+    ]);
+    expect(fake.notifies.at(-1)?.content).toContain("Created <@&new-active>.");
+    expect(fake.notifies.at(-1)?.content).toContain("Manage Roles");
+    expect(comp(fake.lastPayload(), "roles:create").disabled).toBe(false);
+});
+
+test("the bot's own roles carry its name and no permissions", () => {
+    expect(macroRoleOptions("sora", "mod")).toEqual({ name: "sora: Macro Moderator", permissions: [], hoist: false, mentionable: false });
+    expect(macroRoleOptions("sora", "active")).toMatchObject({ name: "sora: Macro Active", colors: { primaryColor: 0x3ba55d } });
 });

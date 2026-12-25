@@ -36,6 +36,16 @@ export function groupStatus(group: FindGroup, forwards: StoredForward[], customi
     return channels.length === targets.length ? { kind: "one", channelId: distinct[0] } : { kind: "some" };
 }
 
+/** The groups that are posted nowhere and have no channel picked. */
+export function emptyGroups(
+    groups: FindGroup[],
+    picks: Partial<Record<FindGroupKey, string>>,
+    forwards: StoredForward[],
+    customized: string[],
+): FindGroupKey[] {
+    return groups.filter((g) => !picks[g.key] && groupStatus(g, forwards, customized).kind === "none").map((g) => g.key);
+}
+
 /**
  * What the picked channels change. A group with no pick writes nothing. `overwrites` are the posts that
  * would leave a channel the admin couldn't see in the select, so it has to be confirmed.

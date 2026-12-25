@@ -194,6 +194,10 @@ function staffRoles(s: SettingsState, kit: RenderKit): ContainerBuilder {
     return container;
 }
 
+export const emptyStaffLevels = (s: SettingsState) => (["admin", "mod"] as const).filter((level) => s.staffRoles[level].length === 0);
+
+export const emptyStatuses = (s: SettingsState) => STATUSES.map((x) => x.status).filter((status) => !s.roles[status]);
+
 function rolesScreen(s: SettingsState, kit: RenderKit): Parts {
     const tab = (key: "staff" | "activity", label: string) =>
         kit.button(`roles:${key}`, (b) => b.setLabel(label).setStyle(s.rolesTab === key ? ButtonStyle.Primary : ButtonStyle.Secondary));
@@ -201,6 +205,11 @@ function rolesScreen(s: SettingsState, kit: RenderKit): Parts {
         s.rolesTab === "staff" ? staffRoles(s, kit) : activityRoles(s, kit),
         new ActionRowBuilder<ButtonBuilder>().addComponents(
             ...(s.canEditStaff ? [tab("staff", "Staff"), tab("activity", "Activity")] : []),
+            kit.button("roles:create", (b) =>
+                b
+                    .setLabel("Create them for me")
+                    .setDisabled((s.rolesTab === "staff" ? emptyStaffLevels(s) : emptyStatuses(s)).length === 0),
+            ),
             kit.button("back", (b) => b.setLabel("Back")),
         ),
     ];

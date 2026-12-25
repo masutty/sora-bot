@@ -28,7 +28,7 @@ import { sendLogTest } from "../services/guild-log.service";
 import { getStaffRoles, handOutProblem, isAdministrator, setStaffRoles } from "../services/staff.service";
 import type { ActivityStatus, FlagName, GuildRolesConfig, StaffLevel, StaffRoles } from "../types";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
-import { formatHours, renderSettings, STATUSES } from "./settings.screens";
+import { emptyStaffLevels, emptyStatuses, formatHours, renderSettings, STATUSES } from "./settings.screens";
 
 /** Defaults an empty form field falls back to - same values `resetGuildConfig` writes. */
 const DEFAULT_GAP_S = 20 * 60;
@@ -62,11 +62,37 @@ export interface SettingsDeps {
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
     /** Saves a level's staff roles, and refreshes the server's `/` list when that changes who sees it. */
     saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<void>;
+    /** Makes one of the bot's own roles and resolves with its id; throws when the bot may not. */
+    createRole(kind: MacroRole): Promise<string>;
     /** Discord's own Administrator, read now. */
     isAdministrator(userId: string): Promise<boolean>;
     reload(): Promise<Omit<SettingsInput, "canEditStaff">>;
     /** Member count per status, for the live counter preview. */
     counts(guildId: string): Promise<StatusCounts>;
+}
+
+export type MacroRole = StaffLevel | ActivityStatus;
+
+/** Named `<bot>: Macro <title>`. The activity colors match the circles on the Roles screen. */
+const MACRO_ROLES: Record<MacroRole, { title: string; color?: number }> = {
+    admin: { title: "Admin" },
+    mod: { title: "Moderator" },
+    active: { title: "Active", color: 0x3ba55d },
+    idle: { title: "Idle", color: 0xf0b232 },
+    inactive: { title: "Inactive", color: 0xda373c },
+};
+
+/** What a role the bot makes looks like: no Discord permissions, not listed apart, not mentionable. */
+export function macroRoleOptions(botName: string, kind: MacroRole) {
+    const { title, color } = MACRO_ROLES[kind];
+    return {
+        name: `${botName}: Macro ${title}`,
+        ...(color === undefined ? {} : { colors: { primaryColor: color } }),
+        // Without this Discord copies everyone's permissions.
+        permissions: [],
+        hoist: false,
+        mentionable: false,
+    };
 }
 
 export type StatusCounts = Record<ActivityStatus, number>;
@@ -159,6 +185,7 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
         saveStaffRoles: async (level, roleIds) => {
             if (await setStaffRoles(guild.id, level, roleIds)) slashSync(client).requestSync(guild.id);
         },
+        createRole: async (kind) => (await guild.roles.create(macroRoleOptions(client.user?.displayName ?? "Bot", kind))).id,
         isAdministrator: (userId) => isAdministrator(guild, userId),
         reload: () => loadGuildSettings(guild),
         counts: getGuildUserCounts,
@@ -311,6 +338,49 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     },
                 ]),
             ),
+
+            /** Fills the open tab's empty selects. Each role is saved as it's made, so a failure halfway leaves none unused. */
+            "roles:create": async (c) => {
+                const s = c.state;
+                const staff = s.rolesTab === "staff";
+                if (staff && !(await deps.isAdministrator(c.user.id))) {
+                    await c.notify("Only members with Discord's Administrator permission can change this.");
+                    return;
+                }
+                const made: string[] = [];
+                const make = async (kind: MacroRole) => {
+                    const id = await deps.createRole(kind).catch(() => null);
+                    if (id) made.push(`<@&${id}>`);
+                    return id;
+                };
+                let failed = false;
+                if (staff) {
+                    for (const level of emptyStaffLevels(s)) {
+                        const id = await make(level);
+                        failed = !id;
+                        if (!id) break;
+                        await deps.saveStaffRoles(level, [id]);
+                        s.staffRoles = { ...s.staffRoles, [level]: [id] };
+                    }
+                } else {
+                    for (const status of emptyStatuses(s)) {
+                        const id = await make(status);
+                        failed = !id;
+                        if (!id) break;
+                        await deps.setGuildRoleForStatus(s.guildId, status, id);
+                        s.roles = { ...s.roles, [status]: id };
+                    }
+                }
+                const lines = [
+                    made.length > 0
+                        ? `Created ${made.join(" ")}. The names just make them easy to find, so rename them if you like.`
+                        : null,
+                    failed
+                        ? `I couldn't create ${made.length > 0 ? "the rest" : "them"}. Give me the Manage Roles permission, or pick the roles.`
+                        : null,
+                ].filter(Boolean);
+                if (lines.length > 0) await c.notify(lines.join("\n"));
+            },
 
             categories: async (c) => {
                 const { guildId, categoryIds } = c.state;

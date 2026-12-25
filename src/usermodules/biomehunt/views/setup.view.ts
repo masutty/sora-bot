@@ -11,7 +11,7 @@ import {
     insertCategory,
     setLogChannel,
 } from "../repository/guilds.repository";
-import { changedTargets, type FindGroupKey, planFinds } from "../services/setup-finds.service";
+import { changedTargets, emptyGroups, type FindGroupKey, planFinds } from "../services/setup-finds.service";
 import type { BiomeForwardRow } from "../types";
 import { defaultForwardsDeps, type ForwardsDeps, forwardsView } from "./forwards.view";
 import { findGroups, renderSetup } from "./setup.screens";
@@ -28,6 +28,10 @@ export interface SetupDeps {
     removeCategory(categoryId: string): Promise<void>;
     /** Makes the private "Macro channels" category; throws when the bot may not. */
     createCategory(): Promise<string>;
+    /** Makes a read-only channel for each group; throws, leaving nothing behind, when the bot may not. */
+    createFindChannels(keys: FindGroupKey[]): Promise<Partial<Record<FindGroupKey, string>>>;
+    /** Makes the private log channel; throws when the bot may not. */
+    createLogChannel(): Promise<string>;
     setLogChannel(channelId: string): Promise<void>;
     forwards: ForwardsDeps;
     openRoles(c: SetupContext): Promise<void>;
@@ -50,6 +54,9 @@ export interface SetupState {
     forwards: BiomeForwardRow[];
     /** Channels picked on the Finds step and not saved yet. */
     picks: Partial<Record<FindGroupKey, string>>;
+    /** Channels made by "Create them for me", so a second press reuses them. */
+    createdFinds: Partial<Record<FindGroupKey, string>>;
+    createdLogId: string | null;
     /** Biomes and merchants changed one by one in Customize. */
     customized: string[];
     logChannelId: string | null;
@@ -82,6 +89,53 @@ async function createMacroCategory(guild: Guild): Promise<string> {
     return category.id;
 }
 
+const FIND_CHANNEL_NAMES: Record<FindGroupKey, string> = { rare: "rare-biomes", merchant: "merchants", rest: "biomes" };
+
+/** Whoever can see the server's channels can read these; only the bot posts. */
+async function createFindChannels(guild: Guild, keys: FindGroupKey[]): Promise<Partial<Record<FindGroupKey, string>>> {
+    const me = guild.members.me ?? (await guild.members.fetchMe());
+    const wanted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+    const permissionOverwrites = [
+        { id: guild.id, deny: [PermissionFlagsBits.SendMessages] },
+        { id: me.id, allow: wanted.filter((p) => me.permissions.has(p)) },
+    ];
+    const made: Array<{ delete(): Promise<unknown> }> = [];
+    try {
+        const parent = await guild.channels.create({ name: "Finds", type: ChannelType.GuildCategory, permissionOverwrites });
+        made.push(parent);
+        const ids: Partial<Record<FindGroupKey, string>> = {};
+        for (const key of keys) {
+            const channel = await guild.channels.create({
+                name: FIND_CHANNEL_NAMES[key],
+                type: ChannelType.GuildText,
+                parent: parent.id,
+                permissionOverwrites,
+            });
+            made.push(channel);
+            ids[key] = channel.id;
+        }
+        return ids;
+    } catch (err) {
+        for (const channel of made) await channel.delete().catch(() => {});
+        throw err;
+    }
+}
+
+/** Only administrators and the bot can see it. */
+async function createLogChannel(guild: Guild): Promise<string> {
+    const me = guild.members.me ?? (await guild.members.fetchMe());
+    const wanted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
+    const channel = await guild.channels.create({
+        name: "bot-logs",
+        type: ChannelType.GuildText,
+        permissionOverwrites: [
+            { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
+            { id: me.id, allow: wanted.filter((p) => me.permissions.has(p)) },
+        ],
+    });
+    return channel.id;
+}
+
 export function defaultSetupDeps(client: BotClient, guild: Guild, open: Pick<SetupDeps, "openRoles" | "openGuide">): SetupDeps {
     return {
         load: async () => {
@@ -94,6 +148,8 @@ export function defaultSetupDeps(client: BotClient, guild: Guild, open: Pick<Set
             await deleteCategory(guild.id, id);
         },
         createCategory: () => createMacroCategory(guild),
+        createFindChannels: (keys) => createFindChannels(guild, keys),
+        createLogChannel: () => createLogChannel(guild),
         setLogChannel: (id) => setLogChannel(guild.id, id),
         forwards: defaultForwardsDeps(client, guild),
         ...open,
@@ -147,6 +203,22 @@ export function setupView(deps: SetupDeps): ViewDefinition<SetupState, void, Set
         return true;
     }
 
+    /** "Create one for me", on each step. */
+    async function create(s: SetupState): Promise<void> {
+        if (s.screen === "macro") {
+            s.categoryIds = [...s.categoryIds, await deps.createCategory()];
+            s.created = true;
+        } else if (s.screen === "finds") {
+            const empty = emptyGroups(findGroups(), s.picks, s.forwards, s.customized);
+            const missing = empty.filter((key) => !s.createdFinds[key]);
+            if (missing.length > 0) s.createdFinds = { ...s.createdFinds, ...(await deps.createFindChannels(missing)) };
+            s.picks = { ...s.picks, ...Object.fromEntries(empty.map((key) => [key, s.createdFinds[key]])) };
+        } else {
+            s.createdLogId ??= await deps.createLogChannel();
+            s.logChannelId = s.createdLogId;
+        }
+    }
+
     async function finish(s: SetupState): Promise<void> {
         s.forwards = await deps.forwards.getForwards();
         const ids = [...new Set([...s.forwards.map((f) => f.channel_id), ...(s.savedLogChannelId ? [s.savedLogChannelId] : [])])];
@@ -182,6 +254,8 @@ export function setupView(deps: SetupDeps): ViewDefinition<SetupState, void, Set
                 created: false,
                 forwards: await deps.forwards.getForwards(),
                 picks: {},
+                createdFinds: {},
+                createdLogId: null,
                 customized: [],
                 logChannelId,
                 savedLogChannelId: logChannelId,
@@ -210,15 +284,12 @@ export function setupView(deps: SetupDeps): ViewDefinition<SetupState, void, Set
                 c.state.categoryIds = [...c.values];
             },
             create: async (c) => {
-                let id: string;
                 try {
-                    id = await deps.createCategory();
+                    await create(c.state);
                 } catch {
-                    await c.notify("I couldn't create it. Give me the Manage Channels permission, or pick a category.");
-                    return;
+                    const pick = c.state.screen === "macro" ? "category" : "channel";
+                    await c.notify(`I couldn't create it. Give me the Manage Channels permission, or pick a ${pick}.`);
                 }
-                c.state.categoryIds = [...c.state.categoryIds, id];
-                c.state.created = true;
             },
 
             ...Object.fromEntries(

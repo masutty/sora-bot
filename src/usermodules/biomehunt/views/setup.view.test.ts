@@ -69,6 +69,16 @@ async function open(setup: Setup = {}, input: SetupInput = {}) {
             if (setup.noCreate) throw new Error("Missing Permissions");
             return "made";
         },
+        createFindChannels: async (keys) => {
+            if (setup.noCreate) throw new Error("Missing Permissions");
+            calls.push(["createFindChannels", ...keys]);
+            return Object.fromEntries(keys.map((k) => [k, `made-${k}`]));
+        },
+        createLogChannel: async () => {
+            if (setup.noCreate) throw new Error("Missing Permissions");
+            calls.push(["createLogChannel"]);
+            return "made-log";
+        },
         setLogChannel: async (id) => void calls.push(["setLogChannel", id]),
         openRoles: async () => void calls.push(["openRoles"]),
         openGuide: async () => void calls.push(["openGuide"]),
@@ -149,6 +159,53 @@ test("Create one for me adds a private category once, and says why when it can't
     const denied = await open({ noCreate: true });
     await denied.click("create");
     expect(denied.fake.notifies.at(-1)?.content).toContain("Manage Channels");
+});
+
+test("Create them for me makes only the missing find channels, and reuses them after a Skip", async () => {
+    const t = await open({ categoryIds: ["cat1"], forwards: tabBiomes("rare").map((b) => fwd(b, "rares")) });
+    await t.click("next");
+    await t.click("group:rest", ["mine"]);
+    await t.click("create");
+    expect(t.calls).toEqual([["createFindChannels", "merchant"]]);
+    expect(comp(t.last(), "group:merchant")?.default_values?.[0]?.id).toBe("made-merchant");
+    expect(comp(t.last(), "group:rest")?.default_values?.[0]?.id).toBe("mine");
+    expect(comp(t.last(), "create")?.disabled).toBe(true);
+
+    await t.click("skip");
+    await t.click("back");
+    await t.click("create");
+    expect(t.calls).toEqual([
+        ["createFindChannels", "merchant"],
+        ["createFindChannels", "rest"],
+    ]);
+    await t.click("next");
+    const written = Object.fromEntries(t.forwardsWritten().map((c) => [c[1], c[2]]));
+    for (const m of tabBiomes("merchant")) expect(written[m]).toBe("made-merchant");
+    for (const b of tabBiomes("weather")) expect(written[b]).toBe("made-rest");
+    for (const b of tabBiomes("rare")) expect(written[b]).toBeUndefined();
+});
+
+test("Create one for me makes the log channel, saved on Finish", async () => {
+    const t = await open({ categoryIds: ["cat1"] });
+    await t.click("next");
+    await t.click("skip");
+    await t.click("create");
+    expect(comp(t.last(), "log")?.default_values?.[0]?.id).toBe("made-log");
+    expect(comp(t.last(), "create")?.disabled).toBe(true);
+    await t.click("next");
+    expect(t.calls).toEqual([["createLogChannel"], ["setLogChannel", "made-log"]]);
+});
+
+test("a refused create on the finds and log steps says why and changes nothing", async () => {
+    const t = await open({ categoryIds: ["cat1"], noCreate: true });
+    await t.click("next");
+    await t.click("create");
+    expect(t.fake.notifies.at(-1)?.content).toContain("pick a channel");
+    expect(comp(t.last(), "next")?.disabled).toBe(true);
+    await t.click("skip");
+    await t.click("create");
+    expect(t.fake.notifies).toHaveLength(2);
+    expect(t.calls).toEqual([]);
 });
 
 test("a rerun shows what is stored, changes nothing by itself and asks before moving mixed posts", async () => {
