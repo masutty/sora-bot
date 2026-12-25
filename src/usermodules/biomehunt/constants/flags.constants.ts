@@ -15,7 +15,7 @@ export type FlagDefinition = FlagDescription & { default: boolean };
 export const FLAG_DEFINITIONS: Record<FlagName, FlagDefinition> = {
     REPORT_SESSION_ON_END: {
         description: "Posts a session summary (duration + biome breakdown) in the member's macro channel when their session ends.",
-        default: false,
+        default: true,
     },
     REPORT_FAKE_FINDS: {
         description: "Posts in the member's macro channel when one of their rare finds is voted fake or denied.",
@@ -52,12 +52,12 @@ export const FLAG_DEFINITIONS: Record<FlagName, FlagDefinition> = {
     WARN_MACRO_PROBLEMS: {
         description:
             "Tells a member in their macro channel when their macro is incompatible or failing: it keeps posting, but no biome or merchant can be read.",
-        default: false,
+        default: true,
     },
     QUICK_JOIN_BUTTON: {
         description:
             "Adds a Quick Join button to forwards, which opens the server straight in the Roblox app instead of the Roblox website.",
-        default: false,
+        default: true,
     },
 };
 

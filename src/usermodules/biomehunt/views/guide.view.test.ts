@@ -71,14 +71,16 @@ test("every menu has a button somewhere, and it opens that menu", async () => {
     expect([...seen].sort()).toEqual([...GUIDE_MENUS].sort());
 });
 
+const firstLine = (p: (typeof PROBLEMS)[number]) => ("steps" in p ? p.steps : p.checks)[0];
+
 test("troubleshooting shows only the picked problem", async () => {
     const { fake, click } = await open();
     await click("tab:fix");
     expect(text(fake.lastPayload())).not.toContain("Check these");
     for (const [i, problem] of PROBLEMS.entries()) {
         await click("problem", [String(i)]);
-        expect(text(fake.lastPayload())).toContain(problem.checks[0]);
-        expect(text(fake.lastPayload())).not.toContain(PROBLEMS[(i + 1) % PROBLEMS.length].checks[0]);
+        expect(text(fake.lastPayload())).toContain(firstLine(problem));
+        expect(text(fake.lastPayload())).not.toContain(firstLine(PROBLEMS[(i + 1) % PROBLEMS.length]));
     }
 });
 

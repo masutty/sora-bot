@@ -78,13 +78,16 @@ const MOD: Entry[] = [
     { text: "**Quotas**\nWho hit each quota, and who is below the weekly minimum.", menu: "quotasToday" },
 ];
 
-export const PROBLEMS: Array<{ title: string; checks: string[]; menu?: GuideMenu; label?: string }> = [
+/** `checks` are things to look at, `steps` are what to do, in order. */
+type Problem = { title: string; menu?: GuideMenu; label?: string } & ({ checks: string[] } | { steps: string[] });
+
+export const PROBLEMS: Problem[] = [
     {
         title: "A macro isn't being read",
         checks: [
             "Their macro uses the webhook from `/webhook`.",
             "Biome notifications are on in the macro.",
-            "`WARN_MACRO_PROBLEMS` is on in Flags, so the bot warns them next time.",
+            "The bot supports their macro. With `WARN_MACRO_PROBLEMS` on in Flags, it tells them in their macro channel when it doesn't.",
         ],
         menu: "flags",
         label: "Flags",
@@ -111,16 +114,16 @@ export const PROBLEMS: Array<{ title: string; checks: string[]; menu?: GuideMenu
     },
     {
         title: "A webhook leaked",
-        checks: [
-            "The member runs `/webhook` and presses Regenerate. It works once every 24 hours.",
-            "They paste the new webhook into their macro.",
+        steps: [
+            "Ask the member to run `/webhook` and press Regenerate. The old webhook stops working.",
+            "The member pastes the new webhook into their macro.",
+            "If they can't regenerate it, an administrator opens Members, picks them, then Manage and Recreate channel. This replaces the channel and its webhook.",
         ],
     },
     {
         title: "A macro channel is gone",
-        checks: [
-            "Auto-delete may have removed it for inactivity. The time is in Settings.",
-            "After an auto-delete, the member runs `/bh setup` again.",
+        steps: [
+            "If auto-delete removed it for inactivity, the member runs `/bh setup` again. The time is in Settings.",
             "If someone deleted it by hand, an administrator opens Members, picks them, then Manage and Recreate channel.",
         ],
         menu: "settings",
@@ -173,9 +176,8 @@ function troubleshooting(s: GuideState, kit: RenderKit): ContainerBuilder {
     const problem = s.problem === null ? undefined : PROBLEMS[s.problem];
     if (!problem) return container;
     divider();
-    container.addTextDisplayComponents((td) =>
-        td.setContent(`**Check these**\n${problem.checks.map((text, i) => `${i + 1}. ${text}`).join("\n")}`),
-    );
+    const [heading, lines] = "steps" in problem ? ["What to do", problem.steps] : ["Check these", problem.checks];
+    container.addTextDisplayComponents((td) => td.setContent(`**${heading}**\n${lines.map((text, i) => `${i + 1}. ${text}`).join("\n")}`));
     const { menu, label } = problem;
     if (menu && s.level === "admin") {
         container.addActionRowComponents(
