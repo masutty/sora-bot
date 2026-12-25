@@ -427,3 +427,19 @@ test("forwardBiome: a regular biome gets casual vote buttons - no rare vote, no 
     expect(rare.openVoteCalls).toHaveLength(1);
     expect(rare.casualCalls).toHaveLength(0);
 });
+
+test("a forward channel that is gone is reported, for the instant and the delayed post", async () => {
+    const gone = {
+        channels: {
+            fetch: async () => {
+                throw Object.assign(new Error("Unknown Channel"), { code: 10003 });
+            },
+        },
+    } as unknown as Client;
+    const logged: string[] = [];
+    const log = async (_c: unknown, _g: string, entry: { body: string }) => void logged.push(entry.body);
+    await forwardBiome(gone, "g1", 1, STARTED, 5, "https://jump", { ...createFakeDeps().deps, log: log as never });
+    await sendDelayedForward(job(gone), { ...fakeDeps({ voteStatus: VoteStatus.OPEN }).deps, log: log as never });
+    expect(logged).toHaveLength(2);
+    for (const body of logged) expect(body).toContain("the channel no longer exists");
+});

@@ -46,11 +46,12 @@ afterEach(() => {
     users.unregisterChannelByUserId(7);
 });
 
-const category = (id: string, size: number, hidden = false) =>
+const category = (id: string, size: number, hidden = false, usable = true) =>
     ({
         id,
         type: ChannelType.GuildCategory,
         children: { cache: { size } },
+        permissionsFor: () => ({ has: () => usable }),
         permissionOverwrites: { cache: { filter: () => ({ map: () => [] }), get: () => ({ deny: { has: () => hidden } }) } },
     }) as never;
 
@@ -64,6 +65,7 @@ function setup(opts: { cat?: unknown; cat2?: unknown; dmFails?: boolean; fetchCo
     const guild = {
         id: "g",
         client: {},
+        members: { me: {} },
         channels: {
             cache: new Map([...(opts.cat ? [["cat", opts.cat] as const] : []), ...(opts.cat2 ? [["cat2", opts.cat2] as const] : [])]),
             fetch: async () => {
@@ -128,4 +130,22 @@ test("deleting a macro channel by hand unlinks its member; other channels don't 
     expect(calls).toEqual([]);
     await forgetMacroChannel("macro");
     expect(calls).toEqual(["channel"]);
+});
+
+test("a category the bot lost access to is skipped, and the admins are told when it's the only one", async () => {
+    spies.push(
+        spyOn(guilds, "getEnabledCategories").mockResolvedValue([{ discord_category_id: "cat" }, { discord_category_id: "cat2" }] as never),
+    );
+    const lost = category("cat", 1, true, false);
+    const t = setup({ cat: lost, cat2: category("cat2", 1) });
+    await t.run();
+    expect(t.parents).toEqual(["cat2"]);
+    // With automatic categories the bot makes one it can use.
+    await setup({ cat: lost }).run();
+    expect(made).toEqual([["Biome Hunting Macros", undefined]]);
+    made.length = 0;
+    spies.push(spyOn(guilds, "getOrCreateGuildConfig").mockResolvedValue({ auto_create_categories: false } as never));
+    await expect(setup({ cat: lost }).run()).rejects.toThrow("I can't create channels in this server's macro category");
+    expect(log.guildLog).toHaveBeenCalledTimes(1);
+    expect(made).toEqual([]);
 });
