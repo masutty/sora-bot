@@ -8,7 +8,7 @@ import { Logger } from "@/utils/logging";
 import { newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "./bot-client";
 import { describeConflicts, findConflictsWithLoaded, partitionByConflicts } from "./command/command-conflicts";
-import { routeComponent, validateComponentPrefix } from "./component/component-router";
+import { dispatchModal, routeComponent, validateComponentPrefix } from "./component/component-router";
 import { isModuleRunning, registerToggle } from "./modules/module-state";
 import { type RunningWorker, startWorker } from "./worker/worker";
 
@@ -255,8 +255,8 @@ function ensureComponentRouter(client: BotClient): void {
     if (componentRouterListening) return;
     componentRouterListening = true;
     client.on(Events.InteractionCreate, (interaction) => {
-        if (!interaction.isMessageComponent()) return;
-        void routeComponent(client, interaction);
+        if (interaction.isModalSubmit()) void dispatchModal(client, interaction);
+        if (interaction.isMessageComponent()) void routeComponent(client, interaction);
     });
 }
 

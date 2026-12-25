@@ -143,7 +143,7 @@ export function createFakeTransport(): FakeTransport {
         },
         async notify(e, content) {
             fake.log.push("notify");
-            fake.notifies.push({ e, content });
+            fake.notifies.push({ e, content: typeof content === "string" ? content : content.content });
         },
         async modal(e, spec, customId, timeoutMs, signal) {
             fake.log.push("modal");

@@ -9,7 +9,7 @@ import { getSlashHashes, saveSlashHash } from "@/database/guild-modules.reposito
 import type { CommandDefinition } from "@/types";
 import { Logger } from "@/utils/logging";
 import type { BotClient } from "../bot-client";
-import { isModuleEnabled, isToggleable } from "../modules/module-state";
+import { isModuleEnabled, isOffBotWide, isToggleable } from "../modules/module-state";
 import { buildSlashJson } from "./command-dispatch";
 
 const logger = new Logger("core.slashcommands");
@@ -18,12 +18,12 @@ export type SlashBody = NonNullable<ReturnType<typeof buildSlashJson>>;
 
 const perServer = (cmd: CommandDefinition) => cmd.cog !== undefined && isToggleable(cmd.cog);
 /** Not `isCommandEnabled`: an owner command still runs where its module is off, but isn't listed there. */
-const isListed = (cmd: CommandDefinition, guildId: string) => !cmd.cog || isModuleEnabled(guildId, cmd.cog);
+const isListed = (cmd: CommandDefinition, guildId: string) => !isOffBotWide(cmd.cog) && (!cmd.cog || isModuleEnabled(guildId, cmd.cog));
 
 /** Server commands don't exist in DMs, so a module command that works there also gets a DM-only global copy. */
 export function globalBodies(commands: CommandDefinition[]): SlashBody[] {
     return commands.flatMap((cmd) => {
-        if (perServer(cmd) && cmd.guildOnly) return [];
+        if (isOffBotWide(cmd.cog) || (perServer(cmd) && cmd.guildOnly)) return [];
         const json = buildSlashJson(cmd);
         if (!json) return [];
         return [perServer(cmd) ? { ...json, contexts: [InteractionContextType.BotDM] } : json];

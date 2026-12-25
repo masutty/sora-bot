@@ -11,6 +11,7 @@ import {
     UserSelectMenuBuilder,
 } from "discord.js";
 import type { ReplyPayload } from "../command/command-context";
+import type { Notice } from "./interaction-answers";
 
 /** What a View shows: the same body `ctx.reply` takes (embeds or ComponentsV2), never a bare string. */
 export type ViewPayload = Exclude<ReplyPayload, string>;
@@ -42,6 +43,8 @@ export interface ModalSpec {
     title: string;
     /** Markdown shown above the fields - e.g. what submitting does. A modal still needs at least one field. */
     text?: string;
+    /** How long to wait for the submit. Default config.ui.modalTimeoutMs - raise it for a form people write a lot in. */
+    timeoutMs?: number;
     fields: Array<{
         key: string;
         label: string;
@@ -99,7 +102,7 @@ export interface HandlerContext<S, R> {
      * by showing the modal) it's a follow-up that may not be seen; in `start` with no interaction
      * to answer (the root's, or a child opened from another `start`) it's a logged no-op.
      */
-    notify(content: string): Promise<void>;
+    notify(content: Notice): Promise<void>;
     /**
      * Escape hatch: the raw interaction (or typed message) that triggered the handler. In `start`
      * it's the interaction that opened the view; throws if there is none (the root's `start`).

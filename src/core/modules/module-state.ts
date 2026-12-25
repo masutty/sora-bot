@@ -10,6 +10,19 @@ const toggles = new Map<string, CogToggle>();
 /** Server -> the modules it switched, and to what. No entry means the cog's default. */
 const choices = new Map<string, Map<string, boolean>>();
 
+/** Cogs the bot owner switches for the whole bot. A cog without that switch has no entry. */
+const botWide = new Map<string, boolean>();
+
+/** `undefined` when the cog unloads. Run a slash sync after a change: it decides which commands are listed. */
+export function setBotWideSwitch(module: string, on: boolean | undefined): void {
+    if (on === undefined) botWide.delete(module);
+    else botWide.set(module, on);
+}
+
+/** Loaded and on. For a cog without the switch it is always false. */
+export const isOnBotWide = (module: string): boolean => botWide.get(module) === true;
+export const isOffBotWide = (module: string | undefined): boolean => module !== undefined && botWide.get(module) === false;
+
 export interface GuildModuleRow {
     guild_id: string;
     module: string;
@@ -51,5 +64,6 @@ export function isModuleRunning(guildId: string | null, module: string): boolean
 
 /** Bot owners' commands ignore the switch: they manage the bot, not the server. */
 export function isCommandEnabled(cmd: Pick<CommandDefinition, "cog" | "botOwnerOnly">, guildId: string | null): boolean {
+    if (isOffBotWide(cmd.cog)) return false;
     return !cmd.cog || cmd.botOwnerOnly === true || isModuleEnabled(guildId, cmd.cog);
 }

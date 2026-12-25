@@ -403,7 +403,7 @@ test("confirm: yes runs onConfirm, resolves true, and the final screen is onConf
     expect(fake.closed).toBe(1);
 });
 
-test('confirm: an onConfirm that throws shows "Error running the action!" (a UserFacingError shows its own message) and resolves false', async () => {
+test("confirm: an onConfirm that throws shows a generic failure (a UserFacingError shows its own message) and resolves false", async () => {
     const result = fake.run(
         confirmView(async () => {
             throw new Error("db down");
@@ -413,7 +413,8 @@ test('confirm: an onConfirm that throws shows "Error running the action!" (a Use
     await fake.flush();
     await fake.emit(fake.click("yes", OWNER));
     expect(await result).toBe(false);
-    expect(text()).toContain("Error running the action!");
+    expect(text()).toContain("❌");
+    expect(text()).not.toContain("db down");
     expect(logError).toHaveBeenCalled();
 
     fake = createFakeTransport();

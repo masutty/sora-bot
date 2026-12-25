@@ -137,7 +137,8 @@ export function createDiscordTransport(message: Message, opts: DiscordTransportO
                 return;
             }
             const typed = e.raw as Message;
-            const sent = await typed.reply({ content, allowedMentions: { ...NO_PINGS, repliedUser: false } }).catch(() => null);
+            const body = typeof content === "string" ? { content } : (content as { content: string; components: never[] });
+            const sent = await typed.reply({ ...body, allowedMentions: { ...NO_PINGS, repliedUser: false } }).catch(() => null);
             if (sent) setTimeout(() => void sent.delete().catch(() => {}), TEXT_NOTIFY_TTL_MS).unref?.();
         },
 

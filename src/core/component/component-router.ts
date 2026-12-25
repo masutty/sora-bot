@@ -4,11 +4,12 @@
  * handle a click; the router owns matching a click to its owner and running it in a trace - a
  * module never listens for `interactionCreate` itself for this.
  */
-import { type MessageComponentInteraction, MessageFlags } from "discord.js";
-import { EmbedFormatter } from "@/utils/format";
+import { type MessageComponentInteraction, MessageFlags, type ModalSubmitInteraction } from "discord.js";
+import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { newTraceRef, runWithTrace } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
+import { describeFailure } from "../command/failure";
 import { botBanReply } from "../moderation/bot-ban";
 import { isModuleRunning } from "../modules/module-state";
 import { answerOrphanClick, hasLiveView } from "../view/orphan-click";
@@ -41,6 +42,12 @@ export interface ComponentDefinition {
     worksWhenOff?: boolean;
     /** `parts`: the customId's `:`-separated segments after the matched prefix. */
     handle: (interaction: MessageComponentInteraction, parts: string[], client: BotClient) => void | Promise<void>;
+    /**
+     * Submits of a modal whose customId starts with this prefix. Unlike `awaitModalSubmit`, it keeps no
+     * listener per open modal and still gets a form that was open during a restart. Leave it out when
+     * the component waits for its own submits. The id comes from the client: check again who may submit.
+     */
+    handleModal?: (interaction: ModalSubmitInteraction, parts: string[], client: BotClient) => void | Promise<void>;
 }
 
 /** Declares a component - see `ComponentDefinition`. */
@@ -88,11 +95,26 @@ export function matchComponent(
  * ignored (no log, no throw). Returns whether something handled it (informational only).
  */
 export async function dispatchComponent(client: BotClient, interaction: MessageComponentInteraction): Promise<boolean> {
+    return dispatchTo(client, interaction, (component) => (parts) => component.handle(interaction, parts, client));
+}
+
+/** The same for a modal submit, for the components that declare `handleModal`. Others wait for theirs themselves. */
+export async function dispatchModal(client: BotClient, interaction: ModalSubmitInteraction): Promise<boolean> {
+    return dispatchTo(client, interaction, ({ handleModal }) => handleModal && ((parts) => handleModal(interaction, parts, client)));
+}
+
+async function dispatchTo(
+    client: BotClient,
+    interaction: MessageComponentInteraction | ModalSubmitInteraction,
+    pick: (component: ComponentDefinition) => ((parts: string[]) => void | Promise<void>) | undefined,
+): Promise<boolean> {
     for (const cog of client.cogs.values()) {
         const found = matchComponent(cog.components ?? [], interaction.customId);
         if (!found) continue;
 
         const { component, parts } = found;
+        const run = pick(component);
+        if (!run) continue;
 
         // A bot-wide ban (/bot ban) also covers buttons/selects - e.g. no Network or biome votes.
         const banned = await botBanReply(interaction.user.id);
@@ -107,9 +129,10 @@ export async function dispatchComponent(client: BotClient, interaction: MessageC
             return true;
         }
 
+        const ref = newTraceRef();
         await runWithTrace(
             {
-                ref: newTraceRef(),
+                ref,
                 command: `component:${component.prefix}`,
                 userId: interaction.user.id,
                 userTag: interaction.user.username,
@@ -117,15 +140,17 @@ export async function dispatchComponent(client: BotClient, interaction: MessageC
             },
             async () => {
                 try {
-                    await component.handle(interaction, parts, client);
+                    await run(parts);
                 } catch (err) {
-                    logger.error(err instanceof Error ? err : new Error(String(err)), { component: component.prefix });
-                    // Best-effort only, and only if `handle` never answered the interaction itself
-                    // (e.g. it deferred/replied before throwing) - a reply() on an already-answered
-                    // interaction would itself throw, on top of the original failure.
-                    if (!interaction.replied && !interaction.deferred) {
-                        await interaction.reply({ content: "Something went wrong.", flags: MessageFlags.Ephemeral }).catch(() => {});
-                    }
+                    const failure = describeFailure(err, { ref, userId: interaction.user.id, cog: cog.name });
+                    if (failure.kind !== "user")
+                        logger.error(err instanceof Error ? err : new Error(String(err)), { component: component.prefix });
+                    // Best-effort, and only if the user got no answer yet. After a defer, a follow-up fills the
+                    // pending reply, or comes on its own when only the click was deferred.
+                    if (interaction.replied) return;
+                    const { text: content, components } = failure;
+                    const answer = { content, components, flags: MessageFlags.Ephemeral as const, allowedMentions: NO_PINGS };
+                    await (interaction.deferred ? interaction.followUp(answer) : interaction.reply(answer)).catch(() => {});
                 }
             },
         );

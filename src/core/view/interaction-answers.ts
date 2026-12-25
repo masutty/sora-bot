@@ -17,6 +17,9 @@ export interface Answerable {
     deferred?: boolean;
 }
 
+/** A private answer: text, or text with buttons of a persistent component. */
+export type Notice = string | { content: string; components: object[] };
+
 /** How an interaction was answered. "updated"/"deferred": its token edits the View's message; "replied": it edits an ephemeral reply. */
 type AnswerState = "none" | "updated" | "deferred" | "replied" | "modal";
 
@@ -39,7 +42,7 @@ export interface InteractionAnswers {
     /** Unanswered → `deferUpdate`; otherwise nothing (also when a handler already answered through `c.raw`). */
     acknowledge(i: Answerable): Promise<void>;
     /** Unanswered → ephemeral `reply`; otherwise ephemeral `followUp`. */
-    notify(i: Answerable, content: string): Promise<void>;
+    notify(i: Answerable, content: Notice): Promise<void>;
     /** Shows `modal` if the interaction is unanswered; false (nothing sent) otherwise. */
     showModal(i: Answerable, modal: object): Promise<boolean>;
     /** The latest interaction whose token edits the View's message - the way to edit an ephemeral one. */
@@ -68,7 +71,11 @@ export function createInteractionAnswers(): InteractionAnswers {
     const canUpdate = (i: Answerable) => !i.isFromMessage || i.isFromMessage();
     // A handler may answer the click itself through `c.raw` (e.g. to reply with a file).
     const answeredByHandler = (i: Answerable) => i.replied === true || i.deferred === true;
-    const ephemeral = (content: string) => ({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_PINGS });
+    const ephemeral = (notice: Notice) => ({
+        ...(typeof notice === "string" ? { content: notice } : notice),
+        flags: MessageFlags.Ephemeral,
+        allowedMentions: NO_PINGS,
+    });
 
     return {
         render(i, payload, editMessage) {

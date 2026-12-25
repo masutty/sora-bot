@@ -11,6 +11,7 @@ import {
 } from "discord.js";
 import { config } from "@/config";
 import type { BotClient } from "@/core/bot-client";
+import { isOnBotWide } from "@/core/modules/module-state";
 import { getGuildPrefix } from "@/database/guild.repository";
 import { addDivider, defineComponent, type RunViewOptions, runView, type ViewDefinition } from "@/define";
 import { NO_PINGS } from "@/utils/format";
@@ -25,10 +26,11 @@ const ACCENT = 0x5865f2;
 
 /**
  * The message a server gets when the bot joins. Its buttons outlive restarts (`welcomeComponent`).
- * `ownerId` is who gets the feedback: the first of `OWNER_IDS`, so a self-hosted bot names its own owner.
+ * Without `/feedback`, `ownerId` gets it by message: the first of `OWNER_IDS`, so a self-hosted bot names its own owner.
  */
-export function buildWelcome(botName: string, ownerId: string | undefined = config.bot.ownerIds[0]) {
-    const feedback = ownerId ? `\nFeedback, bugs or ideas? Send a message to <@${ownerId}>.` : "";
+export function buildWelcome(botName: string, ownerId: string | undefined = config.bot.ownerIds[0], hasFeedback = isOnBotWide("feedback")) {
+    const contact = ownerId ? `\nFeedback, bugs or ideas? Send a message to <@${ownerId}>.` : "";
+    const feedback = hasFeedback ? "\nFound a bug or have an idea? Use `/feedback`." : contact;
     const button = (action: string, label: string, style: ButtonStyle) =>
         new ButtonBuilder().setCustomId(`${WELCOME_PREFIX}:${action}`).setLabel(label).setStyle(style);
     const container = new ContainerBuilder()

@@ -2,7 +2,7 @@ import { ActionRowBuilder, type AttachmentBuilder, type ButtonBuilder, ButtonSty
 import { EmbedFormatter } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { config } from "../../config";
-import { describeCommandError } from "../command/user-facing-error";
+import { describeViewFailure, failureNotice, failurePayload } from "../command/failure";
 import { defineView, type RenderKit, type ViewDefinition, type ViewPayload } from "./view";
 
 const logger = new Logger("core.view.confirm");
@@ -40,7 +40,7 @@ export interface ConfirmOptions {
     thumbnailAttachment?: string;
     /**
      * Runs only when the user confirms; its payload is the final screen. It may be slow (the click
-     * is acknowledged in time). A throw is logged and shown as "Error running the action!" (a
+     * is acknowledged in time). A throw is logged and shown as `describeFailure` says (a
      * UserFacingError shows its own message), and the confirm resolves `false`.
      */
     onConfirm: () => Promise<ViewPayload>;
@@ -114,14 +114,12 @@ export function confirm(opts: ConfirmOptions): ViewDefinition<ConfirmState, bool
                     c.done(true);
                     return { phase: "confirmed", payload };
                 } catch (err) {
-                    const described = describeCommandError(err);
-                    if (described.kind === "internal")
-                        logger.error(err instanceof Error ? err : new Error(String(err)), { view: opts.name });
-                    const message = described.kind === "user" ? described.message : "Error running the action!";
+                    const failure = describeViewFailure(err, c.user.id, opts.name);
+                    if (failure.kind !== "user") logger.error(err instanceof Error ? err : new Error(String(err)), { view: opts.name });
                     // As a child, the opener's next screen replaces this one - tell the user privately instead.
-                    if (c.isChild) await c.notify(message);
+                    if (c.isChild) await c.notify(failureNotice(failure));
                     c.done(false);
-                    return { phase: "failed", payload: EmbedFormatter.error(message) };
+                    return { phase: "failed", payload: failurePayload(failure) };
                 }
             },
             no: (c) => {
