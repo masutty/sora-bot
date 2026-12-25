@@ -35,10 +35,18 @@ function formatSubcommandLine(
     path: string[],
     sub: RawOption,
     useFlagStyle: boolean,
-    alias = false,
+    aliasNames: string[] = [],
 ): string {
-    const also = alias ? ` Also \`${invokeName}${sub.name}\`.` : "";
+    const also = aliasNames.length ? ` Also ${aliasNames.map((a) => `\`${invokeName}${a}\``).join(", ")}.` : "";
     return `\`${invokeName}${cmdName} ${[...path, sub.name].join(" ")}${formatArgList(sub.options, useFlagStyle)}\` - ${sub.description}${also}`;
+}
+
+/** The other top-level names `cmd.aliases` gives a subcommand. */
+function aliasesOf(cmd: CommandDefinition, subcommand: string): string[] {
+    return (cmd.aliases ?? []).flatMap((a) => {
+        if (typeof a === "string") return a === subcommand ? [a] : [];
+        return a.subcommand === subcommand ? [a.name] : [];
+    });
 }
 
 /** Who can use the command, in one sentence, or null when anyone can. */
@@ -92,7 +100,7 @@ function buildSummaryContainer(
         addDivider(container);
         const lines = [
             ...groups.map((g) => `\`${invokeName}${cmd.name} ${g.name}\` (group) - ${g.description}`),
-            ...subcommands.map((s) => formatSubcommandLine(invokeName, cmd.name, [], s, useFlagStyle, cmd.aliases?.includes(s.name))),
+            ...subcommands.map((s) => formatSubcommandLine(invokeName, cmd.name, [], s, useFlagStyle, aliasesOf(cmd, s.name))),
         ];
         container.addTextDisplayComponents((td) => td.setContent(["**Subcommands**", ...lines].join("\n")));
     } else if (plainArgs.length) {

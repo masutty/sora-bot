@@ -16,3 +16,8 @@ test("/bh registers rare-finds with an optional user", () => {
         expect.objectContaining({ name: "user", type: 6, description: "Whose rare finds to view (defaults to yourself)" }),
     ]);
 });
+
+test("/lb and /leaderboard both alias the leaderboard subcommand", () => {
+    expect(command.aliases).toContain("leaderboard");
+    expect(command.aliases).toContainEqual({ name: "lb", subcommand: "leaderboard" });
+});
