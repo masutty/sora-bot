@@ -60,13 +60,13 @@ Files rotate daily and are kept for `LOG_RETENTION_DAYS` days (default 14). Unde
 Every entry point (command, click, worker tick, cog event) gets an 8-character `ref`. Every log made "below" it, in services, repositories and views, carries that `ref`:
 
 ```
-info  [core.commands] (ref=xv6qvdt2 !bh-stats users u=masutty(1888…) g=1289…): invoked
+info  [core.commands] (ref=xv6qvdt2 !bh-stats users u=someone(1234…) g=1289…): invoked
 info  [core.commands] (ref=xv6qvdt2 …): replied in 812ms
 info  [core.view.run] (ref=xv6qvdt2.2:tab:active …): click tab:active
 info  [core.commands] (ref=xv6qvdt2 …): ok in 96230ms
 ```
 
-When a user gets an internal error, the message ends with `-# ref: xv6qvdt2`. To see everything that invocation did:
+When a user gets an internal error, the message ends with `Error ID: xv6qvdt2`. `/bot trace id:xv6qvdt2` shows that invocation's log lines. To see everything that invocation did:
 
 ```bash
 grep "ref=xv6qvdt2" logs/combined-*.log

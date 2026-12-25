@@ -358,7 +358,7 @@ in depth.
 
 ### Errors in a handler
 
-A handler that throws is not shown to the user directly: the engine logs it and leaves the View
+A handler that throws is logged, answered in private with an Error ID, and leaves the View
 open (unlike a command-level error, which ends the interaction). Prefer catching expected failures
 yourself and turning them into a new state/screen (see `confirm`'s `onConfirm` handling in §4) —
 reserve an uncaught throw for genuine bugs.
@@ -403,7 +403,7 @@ a click sets `state.tab`, mutate-or-return like a normal handler.
 `confirm({ name, title, fields, onConfirm })` — a yes/no gate: `[Confirm] [Cancel]` over a summary
 container. Resolves `true` once confirmed **and** `onConfirm` succeeded (its payload becomes the
 final screen); `false` on Cancel or if `onConfirm` throws (a `UserFacingError`'s message is shown,
-anything else logged + "Error running the action!"); `undefined` on idle expiry. `onConfirm` may be
+anything else is logged and answered with an Error ID); `undefined` on idle expiry. `onConfirm` may be
 slow — the click is acknowledged immediately, `onConfirm` runs after.
 
 ### `flow`

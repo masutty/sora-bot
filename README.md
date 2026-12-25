@@ -109,6 +109,8 @@ A full example with migrations, events, a worker, a view and a persistent button
 | [docs/creating-a-cog.md](docs/creating-a-cog.md) | Tutorial: a complete cog from scratch |
 | [docs/operations.md](docs/operations.md) | The `!bot` command, logs, `ref`, hot reload |
 | [src/core/README.md](src/core/README.md) | Framework reference: commands, views, helpers, workers, testing |
+| [DESIGN.md](DESIGN.md) | How the bot's messages look and read |
+| [SECURITY.md](SECURITY.md) | Reporting a vulnerability, and running your own bot safely |
 
 ## Architecture decisions
 
