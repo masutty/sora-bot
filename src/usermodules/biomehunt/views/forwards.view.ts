@@ -2,8 +2,9 @@ import { ButtonStyle, type Guild, PermissionFlagsBits } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
 import { EmbedFormatter } from "@/utils/format";
-import { formatBiomeName } from "../constants/biomes.constants";
+import { formatBiomeName, getBiomeFlavorText } from "../constants/biomes.constants";
 import { getDelayedForwardConfigs, removeDelayedForwardConfig } from "../repository/delayed-forwards.repository";
+import { isFlagEnabled } from "../repository/flags.repository";
 import { getForwardConfig, getForwardConfigs, removeForwardConfig, setForwardConfig } from "../repository/forwards.repository";
 import { getNetworkGuild } from "../repository/network.repository";
 import { setDelayedForward } from "../services/forward.service";
@@ -113,7 +114,17 @@ export function defaultForwardsDeps(_client: BotClient, guild: Guild): ForwardsD
                     : (await getDelayedForwardConfigs(guild.id)).find((d) => d.biome === biome);
             const channel = config ? await textChannel(config.channel_id) : null;
             if (!config || !channel) throw new Error("No channel to send the test to.");
-            await channel.send(buildTestForwardPost(biome, config.role_id, adminId));
+            await channel.send(
+                buildTestForwardPost({
+                    biome,
+                    roleId: config.role_id,
+                    adminId,
+                    jumpLink: `https://discord.com/channels/${guild.id}/${channel.id}`,
+                    delayed: mode === "delayed",
+                    flavorText: getBiomeFlavorText(biome),
+                    quickJoin: await isFlagEnabled(guild.id, "QUICK_JOIN_BUTTON"),
+                }),
+            );
         },
     };
 }

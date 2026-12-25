@@ -318,13 +318,22 @@ test("a failed test says the bot can't post", async () => {
     expect(fake.notifies.at(-1)?.content).toBe("I couldn't post in <#c1>.");
 });
 
-test("test post allows no mentions and starts with the test line", () => {
-    const post = buildTestForwardPost("GLITCHED", "r1", "admin1");
+test("the test post is the real card with a Test chip, pings nobody and takes no votes", () => {
+    const base = { biome: "GLITCHED", roleId: "r1", adminId: "admin1", jumpLink: "https://discord.com/channels/g1/c1", flavorText: null };
+    const post = buildTestForwardPost({ ...base, delayed: false, quickJoin: true });
     expect(post.allowedMentions).toEqual({ parse: [] });
     const t = text(post);
-    expect(t.split("\n")[0]).toBe("**🧪 Test - not a real find**");
-    expect(t).toContain("Pings <@&r1> on a real find.");
-    expect(t).toContain("-# Sent by <@admin1> from /admin forwarding. Nobody was pinged.");
+    expect(t).toContain("found!");
+    expect(t).toContain("<@&r1>");
+    expect(t).toContain("- Found by <@admin1>");
+    expect(t).toContain("> `🧪 Test`");
+    expect(t).not.toContain("no votes");
+    const votes = flatten(post).filter((c) => c.custom_id?.startsWith("biomehunt:vote:"));
+    expect(votes.map((v) => v.disabled)).toEqual([true, true]);
+
+    const delayed = buildTestForwardPost({ ...base, delayed: true, quickJoin: false });
+    expect(text(delayed)).toContain("> `⏳ Delayed` `🧪 Test`");
+    expect(flatten(delayed).some((c) => c.custom_id?.startsWith("biomehunt:vote:"))).toBe(false);
 });
 
 test("set for all fills the instant posts, keeps pings and doesn't ask when nothing is overwritten", async () => {
