@@ -1,9 +1,9 @@
 import { ButtonStyle, ComponentType, type User } from "discord.js";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
-import { getFailureQuip } from "@/utils/quips";
 import { config } from "../../config";
-import { describeCommandError } from "../command/user-facing-error";
+import { describeViewFailure, failureNotice, REPORT_PREFIX } from "../command/failure";
+import type { Notice } from "./interaction-answers";
 import { createRenderKit, type HandlerContext, type ModalSpec, type ViewDefinition, type ViewPayload, viewCustomId } from "./view";
 
 const logger = new Logger("core.view");
@@ -54,7 +54,7 @@ export interface ViewTransport {
     /** deferUpdate - the answer for a click the engine ignores (stale id, busy view, no handler). */
     acknowledge(e: ComponentEvent): Promise<void>;
     /** Ephemeral / short reply to whoever interacted. May be called on a click that was already answered (then it's a follow-up). */
-    notify(e: ComponentEvent | TextEvent, content: string): Promise<void>;
+    notify(e: ComponentEvent | TextEvent, content: Notice): Promise<void>;
     /**
      * Shows the modal as the answer to `e` and waits up to `timeoutMs` for its submit. The submit
      * comes back as `ack`, still unanswered - the engine answers it with the next render.
@@ -216,17 +216,18 @@ export function toJsonList(components: ViewPayload["components"]): JsonComponent
     });
 }
 
-/** A Link button opens a URL: no customId, no listener - it keeps working after the View closes. */
-const isLink = (c: JsonComponent | undefined) => c?.type === ComponentType.Button && c.style === ButtonStyle.Link;
+/** A Link button opens a URL and "Report this" is a persistent component: both work without the View. */
+const worksAlone = (c: JsonComponent | undefined) =>
+    c?.type === ComponentType.Button && (c.style === ButtonStyle.Link || String(c.custom_id ?? "").startsWith(REPORT_PREFIX));
 
 /** "strip": drops action rows (at any depth) and turns button-accessory sections into their text - Link buttons stay. */
 export function stripInteractive(list: JsonComponent[]): JsonComponent[] {
     return list.flatMap((c) => {
         if (c.type === ComponentType.ActionRow) {
-            const links = (c.components ?? []).filter(isLink);
+            const links = (c.components ?? []).filter(worksAlone);
             return links.length > 0 ? [{ ...c, components: links }] : [];
         }
-        if (c.type === ComponentType.Section && c.accessory?.type === ComponentType.Button && !isLink(c.accessory)) {
+        if (c.type === ComponentType.Section && c.accessory?.type === ComponentType.Button && !worksAlone(c.accessory)) {
             return stripInteractive(c.components ?? []);
         }
         return c.components ? [{ ...c, components: stripInteractive(c.components) }] : [c];
@@ -235,7 +236,7 @@ export function stripInteractive(list: JsonComponent[]): JsonComponent[] {
 
 /** "disable": keeps every component, with buttons/selects disabled (Link buttons untouched). */
 function disableInteractive(list: JsonComponent[]): JsonComponent[] {
-    const disable = (x: JsonComponent) => (isLink(x) ? x : { ...x, disabled: true });
+    const disable = (x: JsonComponent) => (worksAlone(x) ? x : { ...x, disabled: true });
     return list.map((c) => {
         if (c.type === ComponentType.ActionRow) return { ...c, components: (c.components ?? []).map(disable) };
         const out = { ...c };
@@ -273,6 +274,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
     let textListening = false;
     let modalCounter = 0;
     let pendingModals = 0;
+    let modalMs: number = config.ui.modalTimeoutMs;
     /** The instance whose screen is on the message - can lag behind `top()` right after a child pops. */
     let onScreen: Instance | null = null;
     /** The idle timer fired while something was running its own code - `armTimer` owes it a fresh timeout once that settles. */
@@ -304,7 +306,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
         expirePostponed = false; // a fresh timer supersedes any earlier postponement.
         const viewMs = stack[0]?.def.timeoutMs ?? config.ui.viewTimeoutMs;
         // A modal being filled in is activity: only the MODAL_EXPIRY_GRACE_MS safety net runs meanwhile.
-        const ms = pendingModals > 0 ? Math.max(viewMs, config.ui.modalTimeoutMs + MODAL_EXPIRY_GRACE_MS) : viewMs;
+        const ms = pendingModals > 0 ? Math.max(viewMs, modalMs + MODAL_EXPIRY_GRACE_MS) : viewMs;
         timer = clock.setTimeout(() => {
             if (anyRunningOwnCode()) {
                 // Don't expire out from under a running handler - `settleRun`'s caller re-arms once it's done.
@@ -589,6 +591,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                 const customId = viewCustomId(name, inst.id, `modal:${++modalCounter}`);
                 takePending(run);
                 pendingModals++;
+                modalMs = spec.timeoutMs ?? config.ui.modalTimeoutMs;
                 armTimer();
                 const controller = new AbortController();
                 run.parked++;
@@ -615,10 +618,12 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                         cancelModals.delete(cancel);
                         resolve(res);
                     };
-                    transport.modal(clicked.e, spec, customId, config.ui.modalTimeoutMs, controller.signal).then(settle, (err) => {
-                        logError(err, { view: name, phase: "modal" });
-                        settle(null);
-                    });
+                    transport
+                        .modal(clicked.e, spec, customId, spec.timeoutMs ?? config.ui.modalTimeoutMs, controller.signal)
+                        .then(settle, (err) => {
+                            logError(err, { view: name, phase: "modal" });
+                            settle(null);
+                        });
                 });
                 pendingModals--;
                 run.parked--;
@@ -683,14 +688,13 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                 return;
             }
             logError(err, { view: inst.def.name, key });
-            const described = describeCommandError(err);
             // Answer the pending interaction but keep it, in case the stale-screen redraw below needs it.
             const p = run.pending;
             if (p) markAnswered(p);
             const target = p?.e ?? (run.start ? null : run.event);
             if (target) {
                 await transport
-                    .notify(target, described.kind === "user" ? described.message : getFailureQuip())
+                    .notify(target, failureNotice(describeViewFailure(err, target.userId, inst.def.name)))
                     .catch((notifyErr) => logError(notifyErr, { view: inst.def.name }));
             }
         } finally {

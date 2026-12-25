@@ -8,6 +8,7 @@ import {
     type ComponentDefinition,
     defineComponent,
     dispatchComponent,
+    dispatchModal,
     matchComponent,
     routeComponent,
     validateComponentPrefix,
@@ -161,21 +162,27 @@ test("dispatchComponent logs (not throws) when handle rejects, and best-effort r
     expect((replies[0] as { flags?: number }).flags).toBe(MessageFlags.Ephemeral);
 });
 
-test("dispatchComponent does NOT reply when handle throws after already answering the interaction itself", async () => {
-    const vote = defineComponent({
+test("dispatchComponent answers a failure after a defer with a follow-up, and never answers twice", async () => {
+    const boom = defineComponent({
         prefix: "mycog:vote",
         handle: async () => {
-            throw new Error("boom, but only after deferring");
+            throw new Error("boom");
         },
     });
-    const client = fakeClient({ mycog: { name: "mycog", components: [vote] } });
-
-    const { interaction, replies } = fakeInteraction("mycog:vote:abc", { deferred: true });
-    const handled = await dispatchComponent(client, interaction);
-
-    expect(handled).toBe(true);
-    expect(logError).toHaveBeenCalledTimes(1);
-    expect(replies).toHaveLength(0); // already deferred - a reply() here would throw a second error
+    const client = fakeClient({ mycog: { name: "mycog", components: [boom] } });
+    for (const [state, expected] of [
+        [{ deferred: true }, 1],
+        [{ deferred: true, replied: true }, 0],
+        [{ replied: true }, 0],
+    ] as const) {
+        const { interaction, replies } = fakeInteraction("mycog:vote:abc", state);
+        const followUps: unknown[] = [];
+        Object.assign(interaction, { followUp: async (payload: unknown) => void followUps.push(payload) });
+        await dispatchComponent(client, interaction);
+        expect(replies).toHaveLength(0);
+        expect(followUps).toHaveLength(expected);
+    }
+    expect(logError).toHaveBeenCalledTimes(3);
 });
 
 function routeDeps(live: string[] = []) {
@@ -236,4 +243,20 @@ test("a cog that is off refuses its components in private, except the ones that 
     } finally {
         registerToggle("t-comp", undefined);
     }
+});
+
+test("dispatchModal runs handleModal, and leaves the modals of other components to them", async () => {
+    const seen: string[][] = [];
+    const handle = async () => {
+        throw new Error("a submit must never reach handle");
+    };
+    const client = fakeClient({
+        a: { name: "a", components: [defineComponent({ prefix: "a:own", handle })] },
+        b: { name: "b", components: [defineComponent({ prefix: "b:form", handle, handleModal: (_i, parts) => void seen.push(parts) })] },
+    });
+    const own = fakeInteraction("a:own:modal:1");
+    expect(await dispatchModal(client, own.interaction as never)).toBe(false);
+    expect(await dispatchModal(client, fakeInteraction("b:form:x:2").interaction as never)).toBe(true);
+    expect(seen).toEqual([["x", "2"]]);
+    expect(own.replies).toEqual([]);
 });

@@ -135,6 +135,7 @@ export default defineCommand({
                 sub.setName("reload").setDescription("Hot reloads the entire bot - picks up code changes in any file, no restart needed."),
             )
             .addSubcommand((sub) => sub.setName("sync").setDescription("Sync slash commands with Discord."))
+            .addSubcommand((sub) => sub.setName("feedback").setDescription("Feedback members sent, and where it goes."))
             .addSubcommand((sub) => sub.setName("status").setDescription("Show bot status."))
             .addSubcommand((sub) => sub.setName("workers").setDescription("Lists the background workers and how their last run went."))
             .addSubcommand((sub) =>
@@ -158,6 +159,7 @@ export default defineCommand({
     // Read-only diagnostics expose internals (pool target, memory, server list...) - never posted
     // publicly in a channel via prefix, only as an ephemeral slash reply.
     subcommandModes: {
+        feedback: "slash",
         db: "slash",
         "event-loop": "slash",
         uptime: "slash",
@@ -196,6 +198,19 @@ export default defineCommand({
 
         if (routeKey === "trace") {
             await runTrace(ctx);
+            return;
+        }
+
+        if (routeKey === "feedback") {
+            if (!ctx.client.cogs.has("feedback")) {
+                await ctx.reply(EmbedFormatter.error("The feedback module is not loaded. Check `DISABLED_COG_DIRS`."), {
+                    ephemeral: true,
+                });
+                return;
+            }
+            await ctx.defer({ ephemeral: true });
+            const { manageView } = await import("@/modules/feedback/views/manage.view");
+            await ctx.open(manageView(ctx.client), {}, { ephemeral: true });
             return;
         }
 

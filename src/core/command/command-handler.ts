@@ -4,18 +4,19 @@ import { getGuildPrefix } from "@/database/guild.repository";
 import type { CommandDefinition } from "@/types";
 import { Logger } from "@/utils/logging";
 import { getFailureQuip } from "@/utils/quips";
-import { errorIdLine, newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
+import { newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
 import { MODULE_OFF } from "../component/component-router";
 import { checkGuards } from "../guards";
 import { botBanReply } from "../moderation/bot-ban";
-import { isCommandEnabled } from "../modules/module-state";
+import { isCommandEnabled, isOffBotWide } from "../modules/module-state";
 import { type CommandContext, type CommandMode, createPrefixContext, createSlashContext, type ReplyPayload } from "./command-context";
 import { effectiveMode, hasSubcommands, isAllowed, selectHandler, subcommandKey } from "./command-dispatch";
 import { buildUsagePayload } from "./command-usage";
+import { describeFailure, failurePayload } from "./failure";
 import { deriveSchema, deriveSubcommandSchema, PrefixArgs, replyUserArgs, typedUser } from "./prefix-args";
 import { sendPrefixNotice } from "./prefix-notice";
-import { describeCommandError, errorReply } from "./user-facing-error";
+import { errorReply } from "./user-facing-error";
 
 const logger = new Logger("core.commandhandlers");
 /** The command log: one line when an invocation starts, one when it ends (outcome + duration). */
@@ -128,25 +129,23 @@ function usageFor(def: CommandDefinition, invokePrefix: string, group: string | 
 }
 
 /**
- * A failure after dispatch started: UserFacingError -> its message; anything else -> logged + quip
- * with the invocation id as a "ref", so a user's screenshot leads straight to the log lines.
+ * A failure after dispatch started, answered as `describeFailure` says: an unexpected one carries the
+ * invocation id, so a user's screenshot or report leads straight to the log lines.
  */
 async function reportFailure(
     err: unknown,
-    ref: string,
+    trace: TraceContext,
+    cog: string | undefined,
     argsText: string,
     reply: (payload: ReplyPayload) => Promise<unknown>,
 ): Promise<string> {
-    const view = describeCommandError(err);
-    if (view.kind === "user") {
-        // The user sees the ref, like any failure; what was parsed goes to the log under that ref,
-        // so a misparse (e.g. `biome:X` typed on prefix, which is positional) is still easy to spot.
-        await reply(errorReply(`${view.message}\n${errorIdLine(ref)}`)).catch(() => {});
-        return `user-error: ${view.message}${argsText ? ` (args: ${argsText})` : ""}`;
-    }
-    logger.error(err instanceof Error ? err : new Error(String(err)));
-    await reply(errorReply(`${getFailureQuip()}\n${errorIdLine(ref)}`)).catch(() => {});
-    return "error";
+    const failure = describeFailure(err, { ref: trace.ref, userId: trace.userId ?? "", cog });
+    if (failure.kind !== "user") logger.error(err instanceof Error ? err : new Error(String(err)));
+    await reply(failurePayload(failure)).catch(() => {});
+    if (failure.kind === "internal") return "error";
+    // What was parsed goes to the log, so a misparse (e.g. `biome:X` typed on prefix, which is
+    // positional) is easy to spot.
+    return `${failure.kind}-error: ${failure.text}${argsText ? ` (args: ${argsText})` : ""}`;
 }
 
 /** The trace of one invocation: who, where, which command path - every log line below it carries this. */
@@ -180,6 +179,7 @@ function safe<T>(fn: () => T): T | null {
  */
 async function runInvocation(
     trace: TraceContext,
+    cog: string | undefined,
     started: number,
     ctx: CommandContext,
     dispatchIt: () => Promise<void>,
@@ -193,7 +193,7 @@ async function runInvocation(
         try {
             await dispatchIt();
         } catch (err) {
-            outcome = await reportFailure(err, trace.ref, argsText ?? "", reply);
+            outcome = await reportFailure(err, trace, cog, argsText ?? "", reply);
         } finally {
             // "ok in 12ms" / "user-error: <message> (args: ...) in 12ms" / "error in 12ms"
             const [kind, ...detail] = outcome.split(": ");
@@ -247,6 +247,7 @@ export function registerCommandHandlers(client: BotClient): void {
 
         await runInvocation(
             invocationTrace(command, ctx),
+            command.cog,
             started,
             ctx,
             () =>
@@ -303,7 +304,7 @@ export function registerCommandHandlers(client: BotClient): void {
 
         // Discord's list can be behind the switch for a moment.
         if (!isCommandEnabled(command, interaction.guildId)) {
-            const off = errorReply(MODULE_OFF);
+            const off = errorReply(isOffBotWide(command.cog) ? "This command is turned off." : MODULE_OFF);
             await interaction.reply({ ...off, flags: off.flags | MessageFlags.Ephemeral });
             return;
         }
@@ -329,6 +330,7 @@ export function registerCommandHandlers(client: BotClient): void {
 
         await runInvocation(
             invocationTrace(command, ctx),
+            command.cog,
             started,
             ctx,
             () =>

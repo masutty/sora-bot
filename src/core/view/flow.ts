@@ -2,7 +2,7 @@ import { ActionRowBuilder, type ButtonBuilder, ButtonStyle } from "discord.js";
 import { EmbedFormatter } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { config } from "../../config";
-import { describeCommandError } from "../command/user-facing-error";
+import { describeViewFailure, failurePayload } from "../command/failure";
 import { defineView, type HandlerContext, type RenderKit, type ViewDefinition, type ViewPayload } from "./view";
 
 const logger = new Logger("core.view.flow");
@@ -82,20 +82,19 @@ export function flow<C>(opts: FlowOptions<C>): ViewDefinition<FlowState, "finish
                 }
                 index = result.kind === "back" ? Math.max(0, index - 1) : index + 1;
             }
-            c.state.final = await finishPayload(opts);
+            c.state.final = await finishPayload(opts, c.user.id);
             c.done("finished");
         },
     });
 }
 
-async function finishPayload<C>(opts: FlowOptions<C>): Promise<ViewPayload> {
+async function finishPayload<C>(opts: FlowOptions<C>, userId: string): Promise<ViewPayload> {
     try {
         return await opts.onFinish(opts.context);
     } catch (err) {
-        const described = describeCommandError(err);
-        if (described.kind === "user") return EmbedFormatter.error(described.message);
-        logger.error(err instanceof Error ? err : new Error(String(err)), { view: opts.name });
-        return EmbedFormatter.error("Error running the action!");
+        const failure = describeViewFailure(err, userId, opts.name);
+        if (failure.kind !== "user") logger.error(err instanceof Error ? err : new Error(String(err)), { view: opts.name });
+        return failurePayload(failure);
     }
 }
 

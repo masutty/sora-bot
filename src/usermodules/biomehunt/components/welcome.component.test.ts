@@ -143,8 +143,11 @@ test("What can <bot> do? answers in private and keeps the message", async () => 
 });
 
 test("the welcome names the bot's owner for feedback, mentions nobody else, and leaves the line out without one", () => {
-    const text = (ownerId: string) => JSON.stringify(buildWelcome("sora", ownerId).components.map((c) => c.toJSON()));
+    const text = (ownerId: string, hasFeedback = false) =>
+        JSON.stringify(buildWelcome("sora", ownerId, hasFeedback).components.map((c) => c.toJSON()));
     expect(text("42")).toContain("Feedback, bugs or ideas? Send a message to <@42>.");
     expect(buildWelcome("sora", "42").allowedMentions).toEqual({ parse: [], users: ["42"] });
     expect(text("")).not.toContain("Feedback");
+    expect(text("42", true)).toContain("Found a bug or have an idea? Use `/feedback`.");
+    expect(text("42", true)).not.toContain("<@42>");
 });

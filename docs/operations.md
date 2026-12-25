@@ -15,6 +15,7 @@ Only for users in `OWNER_IDS`. Hidden from `/help`.
 | `/bot mod unload name:<cog>` | Unloads a cog at runtime | ✅ |
 | `/bot log set level:<level> [target]` | Changes the console or file log level, no restart | ✅ |
 | `/bot log show` | Shows the current levels | ✅ |
+| `/bot feedback` | What members sent with `/feedback`: read, reply, close or block. **Settings** picks the channel it goes to. Without one it goes to the DMs of the first `OWNER_IDS`, and it can be turned off | slash |
 | `/bot ping` | WebSocket and database latency | slash |
 | `/bot memory` | Process memory and CPU | slash |
 | `/bot db` | Connection pool detail | slash |

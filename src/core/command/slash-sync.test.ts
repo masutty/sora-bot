@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { InteractionContextType } from "discord.js";
 import type { CommandDefinition } from "@/types";
 import { Logger } from "@/utils/logging";
-import { cacheModule, registerToggle, setCachedModules } from "../modules/module-state";
+import { cacheModule, registerToggle, setBotWideSwitch, setCachedModules } from "../modules/module-state";
 import { createSlashSync, devBodies, globalBodies, guildBodies, type SlashBody, tooLongToWait } from "./slash-sync";
 
 const cmd = (name: string, cog: string, extra: Partial<CommandDefinition> = {}) =>
@@ -29,6 +29,22 @@ afterEach(() => {
     registerToggle("t-on", undefined);
     registerToggle("t-off", undefined);
     setCachedModules([]);
+});
+
+test("a cog the owner switched off is listed nowhere, until it is back on", () => {
+    const all = () => [names(globalBodies(commands)), names(guildBodies(commands, "g")), names(devBodies(commands, "g"))];
+    const before = all();
+    setBotWideSwitch("t-on", false);
+    setBotWideSwitch("t-off", false);
+    try {
+        for (const list of all()) expect(list.filter((n) => commands.find((c) => c.name === n)?.cog?.startsWith("t-"))).toEqual([]);
+        setBotWideSwitch("t-on", true);
+        setBotWideSwitch("t-off", undefined);
+        expect(all()).toEqual(before);
+    } finally {
+        setBotWideSwitch("t-on", undefined);
+        setBotWideSwitch("t-off", undefined);
+    }
 });
 
 test("global: commands of always-on cogs, plus a DM-only copy of module commands that work there", () => {
