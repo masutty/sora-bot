@@ -12,6 +12,7 @@ import {
     setLogChannel,
 } from "../repository/guilds.repository";
 import { changedTargets, emptyGroups, type FindGroupKey, planFinds } from "../services/setup-finds.service";
+import { createLogChannel, createMacroCategory } from "../services/staff-access.service";
 import type { BiomeForwardRow } from "../types";
 import { defaultForwardsDeps, type ForwardsDeps, forwardsView } from "./forwards.view";
 import { findGroups, renderSetup } from "./setup.screens";
@@ -65,30 +66,6 @@ export interface SetupState {
     blocked: string[];
 }
 
-/**
- * A category only administrators, the bot and each channel's own member can see: macro channels copy
- * their category's permissions. The bot may only grant what it has itself.
- */
-async function createMacroCategory(guild: Guild): Promise<string> {
-    const me = guild.members.me ?? (await guild.members.fetchMe());
-    const wanted = [
-        PermissionFlagsBits.ViewChannel,
-        PermissionFlagsBits.SendMessages,
-        PermissionFlagsBits.ReadMessageHistory,
-        PermissionFlagsBits.ManageChannels,
-        PermissionFlagsBits.ManageWebhooks,
-    ];
-    const category = await guild.channels.create({
-        name: "Macro channels",
-        type: ChannelType.GuildCategory,
-        permissionOverwrites: [
-            { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-            { id: me.id, allow: wanted.filter((p) => me.permissions.has(p)) },
-        ],
-    });
-    return category.id;
-}
-
 const FIND_CHANNEL_NAMES: Record<FindGroupKey, string> = { rare: "rare-biomes", merchant: "merchants", rest: "biomes" };
 
 /** Whoever can see the server's channels can read these; only the bot posts. */
@@ -121,21 +98,6 @@ async function createFindChannels(guild: Guild, keys: FindGroupKey[]): Promise<P
     }
 }
 
-/** Only administrators and the bot can see it. */
-async function createLogChannel(guild: Guild): Promise<string> {
-    const me = guild.members.me ?? (await guild.members.fetchMe());
-    const wanted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
-    const channel = await guild.channels.create({
-        name: "bot-logs",
-        type: ChannelType.GuildText,
-        permissionOverwrites: [
-            { id: guild.id, deny: [PermissionFlagsBits.ViewChannel] },
-            { id: me.id, allow: wanted.filter((p) => me.permissions.has(p)) },
-        ],
-    });
-    return channel.id;
-}
-
 export function defaultSetupDeps(client: BotClient, guild: Guild, open: Pick<SetupDeps, "openRoles" | "openGuide">): SetupDeps {
     return {
         load: async () => {
@@ -147,7 +109,7 @@ export function defaultSetupDeps(client: BotClient, guild: Guild, open: Pick<Set
         removeCategory: async (id) => {
             await deleteCategory(guild.id, id);
         },
-        createCategory: () => createMacroCategory(guild),
+        createCategory: async () => (await createMacroCategory(guild)).id,
         createFindChannels: (keys) => createFindChannels(guild, keys),
         createLogChannel: () => createLogChannel(guild),
         setLogChannel: (id) => setLogChannel(guild.id, id),

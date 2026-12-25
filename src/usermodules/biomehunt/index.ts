@@ -1,3 +1,4 @@
+import type { BotClient } from "@/core/bot-client";
 import { slashSync } from "@/core/command/slash-sync";
 import { defineCog } from "@/define";
 import { Logger } from "@/utils/logging";
@@ -22,11 +23,14 @@ import { webhookComponent } from "./components/webhook.component";
 import { sendWelcome, welcomeComponent } from "./components/welcome.component";
 import { BIOMEHUNT_SCHEMA, HERBARIUM_BACKFILL, INFINITY_BADGE_BACKFILL, PAUSE_BACKFILL } from "./migrations";
 import { loadBiomeRegistry, seedDefaultBiomes } from "./repository/biomes.repository";
+import { forgetActivityRole, forgetChannel, getGuildsWithoutStaffAccess, getSettingsChannels } from "./repository/guilds.repository";
 import { loadMerchantRegistry, seedDefaultMerchants } from "./repository/merchants.repository";
 import { loadChannelIndex } from "./repository/users.repository";
 import { processIncomingMessage } from "./services/activity.service";
+import { forgetMacroChannel, isChannelGone } from "./services/macro-channel.service";
 import { loadNormalBiome } from "./services/normal-biome.service";
 import { forgetStaffRoles, loadStaffRoles } from "./services/staff.service";
+import { syncStaffAccess } from "./services/staff-access.service";
 import { channelNameWorker } from "./workers/channel-name.worker";
 import { counterWorker } from "./workers/counter.worker";
 import { networkDailyWorker } from "./workers/network-daily.worker";
@@ -39,6 +43,22 @@ import { voteCloseWorker } from "./workers/vote-close.worker";
 import { weeklyMinimumWorker } from "./workers/weekly-minimum.worker";
 
 const logger = new Logger("biomehunt");
+
+/** What Discord changed, or an older version didn't do, while the bot was off. */
+async function catchUp(client: BotClient): Promise<void> {
+    for (const { guild_id, channel_id } of await getSettingsChannels()) {
+        const guild = client.guilds.cache.get(guild_id);
+        if (!guild?.available) continue;
+        if (await isChannelGone(guild, channel_id)) await forgetChannel(guild_id, channel_id);
+    }
+    for (const guildId of await getGuildsWithoutStaffAccess()) {
+        const guild = client.guilds.cache.get(guildId);
+        if (!guild?.available) continue;
+        await syncStaffAccess(guild)
+            .then(({ rest }) => rest)
+            .catch((err) => logger.error(err instanceof Error ? err : new Error(String(err)), { guild: guildId }));
+    }
+}
 
 export default defineCog({
     name: "biomehunt",
@@ -84,6 +104,13 @@ export default defineCog({
 
         async roleDelete(client, role) {
             if (await forgetStaffRoles(role.guild.id, (id) => id === role.id)) slashSync(client).requestSync(role.guild.id);
+            await forgetActivityRole(role.guild.id, role.id);
+        },
+
+        async channelDelete(_client, channel) {
+            if (channel.isDMBased()) return;
+            await forgetChannel(channel.guild.id, channel.id);
+            await forgetMacroChannel(channel.id);
         },
 
         async guildMemberAdd(_client, member) {
@@ -104,6 +131,8 @@ export default defineCog({
     async onReady(client) {
         // Staff roles deleted while the bot was off.
         for (const guild of client.guilds.cache.values()) {
+            // An outage: its roles aren't loaded, which is not the same as deleted.
+            if (!guild.available) continue;
             if (await forgetStaffRoles(guild.id, (id) => !guild.roles.cache.has(id))) slashSync(client).requestSync(guild.id);
         }
 
@@ -116,6 +145,9 @@ export default defineCog({
 
         logger.info("Loading channel index...");
         await loadChannelIndex();
+
+        // In the background: neither may delay the workers or stop the module from starting.
+        void catchUp(client).catch((err) => logger.error(err instanceof Error ? err : new Error(String(err))));
 
         logger.info("Biome Hunt ready.");
     },

@@ -1,6 +1,7 @@
 import { ContainerBuilder, MessageFlags } from "discord.js";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
 import { getLevelForXp } from "../constants/levels.constants";
+import { noProfileReply } from "./no-profile.view";
 
 export interface Balance {
     seeds: number;
@@ -13,9 +14,7 @@ export interface Balance {
  */
 export function buildBalanceReply(targetId: string, isSelf: boolean, balance: Balance | null): FormattedReply {
     if (!balance) {
-        const reply = isSelf
-            ? EmbedFormatter.info("You don't have a profile yet!\n\nRun `/bh setup` to get started.")
-            : EmbedFormatter.info(`<@${targetId}> doesn't have a profile yet.`);
+        const reply = isSelf ? noProfileReply() : EmbedFormatter.info(`<@${targetId}> doesn't have a profile yet.`);
         return { ...reply, allowedMentions: NO_PINGS };
     }
 

@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
-import { macroRoleOptions, type SettingsDeps, type SettingsInput, settingsView } from "./settings.view";
+import { macroRoleOptions, SETTINGS_MENUS, type SettingsDeps, type SettingsInput, settingsView } from "./settings.view";
 
 const OWNER = "owner";
 const GUILD = "g1";
 
-type Json = { custom_id?: string; label?: string; disabled?: boolean; content?: string; components?: Json[]; accessory?: Json };
+type Json = {
+    type?: number;
+    custom_id?: string;
+    label?: string;
+    disabled?: boolean;
+    content?: string;
+    components?: Json[];
+    accessory?: Json;
+};
 
 function flatten(payload: ViewPayload): Json[] {
     const out: Json[] = [];
@@ -48,6 +56,7 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
     logChannelId: null,
     roles: { active: null, idle: null, inactive: null },
     categoryIds: ["cat1"],
+    summary: { finds: [], quotas: 0, weeklyMinimumS: null, shop: { open: false, items: 0 }, flagsOn: 3 },
     autoDelete: false,
     clearProfileOnAutoDelete: false,
     staffRoles: { admin: [], mod: [] },
@@ -57,7 +66,14 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
 
 /** Fake deps that only record their calls. */
 function fakeDeps(
-    opts: { canAssign?: boolean; discordAdmin?: boolean; refusal?: string; reloaded?: SettingsInput; failRole?: string } = {},
+    opts: {
+        canAssign?: boolean;
+        discordAdmin?: boolean;
+        refusal?: string;
+        reloaded?: SettingsInput;
+        failRole?: string;
+        hidden?: string[];
+    } = {},
 ) {
     const calls: unknown[][] = [];
     const rec =
@@ -81,7 +97,9 @@ function fakeDeps(
         sendLogTest: rec("sendLogTest", "Test posted in <#c9>."),
         forceCounterUpdate: rec("forceCounterUpdate", "Live counter updated."),
         resetGuildConfig: rec("resetGuildConfig"),
-        saveStaffRoles: rec("saveStaffRoles"),
+        openMenu: async (menu) => void calls.push(["openMenu", menu]),
+        openGuide: async () => void calls.push(["openGuide"]),
+        saveStaffRoles: rec("saveStaffRoles", opts.hidden ?? []),
         createRole: async (kind) => {
             if (opts.failRole === kind) throw new Error("Missing Permissions");
             calls.push(["createRole", kind]);
@@ -426,4 +444,52 @@ test("Create them for me keeps the activity roles it made when a later one fails
 test("the bot's own roles carry its name and no permissions", () => {
     expect(macroRoleOptions("sora", "mod")).toEqual({ name: "sora: Macro Moderator", permissions: [], hoist: false, mentionable: false });
     expect(macroRoleOptions("sora", "active")).toMatchObject({ name: "sora: Macro Active", colors: { primaryColor: 0x3ba55d } });
+});
+
+test("a channel the staff roles couldn't be let into is named, and the roles stay saved", async () => {
+    const { fake, calls } = await open(baseInput({ canEditStaff: true }), { hidden: ["c1"] });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("staff:mod", OWNER, ["m1"]));
+    expect(calls).toEqual([["saveStaffRoles", "mod", ["m1"]]]);
+    expect(fake.notifies.at(-1)?.content).toContain("I couldn't change who sees <#c1>.");
+});
+
+test("the overview shows what the other menus have set, warns about blocked channels, and fits 40 components", async () => {
+    const { fake } = await open(
+        baseInput({
+            summary: {
+                finds: [
+                    { key: "rare", channelIds: ["c1", "c2"], blocked: ["c2"] },
+                    { key: "merchant", channelIds: ["a", "b", "c", "d", "e"], blocked: [] },
+                    { key: "rest", channelIds: [], blocked: [] },
+                ],
+                quotas: 1,
+                weeklyMinimumS: 36000,
+                shop: { open: true, items: 5 },
+                flagsOn: 3,
+            },
+        }),
+    );
+    const t = text(fake.lastPayload());
+    expect(t).toContain("Rares ⚠️ I can't post in <#c2>\nMerchants <#a> <#b> <#c> and 2 more\nEverything else not posted");
+    expect(t).toContain("**Quotas**\n1 role, weekly minimum `10h`");
+    expect(t).toContain("**Shop**\nOpen, 5 items");
+    expect(t).toContain("**Flags**\n3 of ");
+    expect(flatten(fake.lastPayload()).filter((c) => c.type !== undefined).length).toBeLessThanOrEqual(40);
+});
+
+test("another menu opens on the same message, and its changes show on return", async () => {
+    const after = baseInput({ summary: { ...baseInput().summary, shop: { open: true, items: 1 } } });
+    const { fake, calls } = await open(baseInput(), { reloaded: after });
+    for (const menu of SETTINGS_MENUS) await fake.emit(fake.click(`menu:${menu}`, OWNER));
+    expect(calls).toEqual(SETTINGS_MENUS.map((menu) => ["openMenu", menu]));
+    expect(text(fake.lastPayload())).toContain("**Shop**\nOpen, 1 item");
+    await fake.emit(fake.click("guide", OWNER));
+    expect(calls.at(-1)).toEqual(["openGuide"]);
+});
+
+test("opened from the guide, it only goes back there", async () => {
+    const { fake } = await open(baseInput({ fromGuide: true }));
+    expect(comp(fake.lastPayload(), "close").label).toBe("Back to guide");
+    expect(flatten(fake.lastPayload()).some((c) => c.custom_id?.endsWith(":guide"))).toBe(false);
 });

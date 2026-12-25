@@ -11,9 +11,9 @@ import { defineView, type HandlerContext, type RenderKit, type ViewDefinition, t
 import { NO_PINGS } from "@/utils/format";
 import type { StaffLevel } from "../types";
 
-export type GuideTab = "start" | "admin" | "mod" | "fix";
+export type GuideTab = "start" | "mod" | "fix";
 /** The menus the guide's buttons open. */
-export const GUIDE_MENUS = ["setup", "forwarding", "roles", "quotas", "settings", "flags", "shop", "review", "quotasToday"] as const;
+export const GUIDE_MENUS = ["setup", "forwarding", "settings", "flags", "review", "quotasToday"] as const;
 export type GuideMenu = (typeof GUIDE_MENUS)[number];
 
 export type GuideContext = HandlerContext<GuideState, void>;
@@ -28,6 +28,8 @@ export interface GuideDeps {
 export interface GuideInput {
     /** A moderator only gets the Moderators and Troubleshooting tabs, without the buttons to admin menus. */
     level: StaffLevel;
+    /** Opened from Settings: closing it, or its Settings button, goes back there. */
+    fromSettings?: boolean;
 }
 
 export interface GuideState extends GuideInput {
@@ -47,7 +49,6 @@ interface Entry {
 
 const TABS: Array<{ key: GuideTab; label: string }> = [
     { key: "start", label: "Getting started" },
-    { key: "admin", label: "Administrators" },
     { key: "mod", label: "Moderators" },
     { key: "fix", label: "Troubleshooting" },
 ];
@@ -62,15 +63,7 @@ const START: Entry[] = [
     { text: "**2. Test a forward**\nOpen a biome and press Send a test.", menu: "forwarding", label: "Forwarding" },
     { text: "**3. Bring in a member**\nThey run `/bh setup` and get a channel, plus its webhook by DM." },
     { text: "**4. Connect their macro**\nThey paste the webhook into the macro. `/webhook` shows it again." },
-];
-
-const ADMIN: Entry[] = [
-    { text: "**Forwarding**\nWhere finds get posted, who gets pinged, and delayed posts.", menu: "forwarding" },
-    { text: "**Roles**\nStaff, and a role for active, idle and inactive members.", menu: "roles" },
-    { text: "**Quotas**\nRoles members earn by macroing, and a weekly minimum.", menu: "quotas" },
-    { text: "**Settings**\nMacro channels, log channel, auto-delete and live counter.", menu: "settings" },
-    { text: "**Flags**\nOptional features, like macro warnings and Seeds.", menu: "flags" },
-    { text: "**Shop**\nSell roles for Seeds.", menu: "shop" },
+    { text: "**5. Set up the rest**\nStaff, quotas, the shop and optional features.", menu: "settings", label: "Settings" },
 ];
 
 const MOD: Entry[] = [
@@ -197,7 +190,6 @@ function membersScreen(kit: RenderKit): Parts {
 
 function tabContainer(s: GuideState, kit: RenderKit): ContainerBuilder {
     if (s.tab === "start") return entriesContainer("Getting started", START, kit).container;
-    if (s.tab === "admin") return entriesContainer("Administrators", ADMIN, kit).container;
     if (s.tab === "fix") return troubleshooting(s, kit);
     const { container, divider } = entriesContainer("Moderators", MOD, kit);
     divider();
@@ -220,17 +212,23 @@ function render(s: GuideState, kit: RenderKit): ViewRender {
                           b.setLabel(t.label).setStyle(t.key === s.tab ? ButtonStyle.Primary : ButtonStyle.Secondary),
                       ),
                   ),
-                  kit.button("close", (b) => b.setLabel("Close")),
+                  kit.button("close", (b) => b.setLabel(s.fromSettings ? "Back to settings" : "Close")),
               ),
           ];
     return { flags: MessageFlags.IsComponentsV2, components, allowedMentions: NO_PINGS };
 }
 
-/** `/admin guide`: how to run the bot, by role. Its buttons open the real menus on the same message. */
+/** `/admin guide`: the first steps, a moderator's work and troubleshooting. What the server has set is in Settings. */
 export function guideView(deps: GuideDeps): ViewDefinition<GuideState, void, GuideInput> {
     return defineView<GuideState, void, GuideInput>({
         name: "biomehunt.guide",
-        initial: ({ level }) => ({ level, tab: level === "admin" ? "start" : "mod", pickingMember: false, problem: null }),
+        initial: ({ level, fromSettings }) => ({
+            level,
+            fromSettings,
+            tab: level === "admin" ? "start" : "mod",
+            pickingMember: false,
+            problem: null,
+        }),
         render,
         on: {
             ...Object.fromEntries(
@@ -241,7 +239,12 @@ export function guideView(deps: GuideDeps): ViewDefinition<GuideState, void, Gui
                     },
                 ]),
             ),
-            ...Object.fromEntries(GUIDE_MENUS.map((menu) => [`menu:${menu}`, (c: GuideContext) => deps.openMenu(menu, c)])),
+            ...Object.fromEntries(
+                GUIDE_MENUS.map((menu) => [
+                    `menu:${menu}`,
+                    (c: GuideContext) => (menu === "settings" && c.state.fromSettings ? c.done() : deps.openMenu(menu, c)),
+                ]),
+            ),
             problem: (c) => {
                 c.state.problem = Number(c.values[0]);
             },
@@ -260,18 +263,30 @@ export function guideView(deps: GuideDeps): ViewDefinition<GuideState, void, Gui
 }
 
 /**
- * `view` with a "Back to guide" button under every screen, for menus that have no way out of their own
+ * `view` with a button back to the menu that opened it under every screen, for menus that have no way out of their own
  * (as a command's root they just expire).
  */
-export function withGuideBack<S, R, I>(view: ViewDefinition<S, R, I>): ViewDefinition<S, R | undefined, I> {
+export function withBack<S, R, I>(view: ViewDefinition<S, R, I>, label: string): ViewDefinition<S, R | undefined, I> {
     const base = view as unknown as ViewDefinition<S, R | undefined, I>;
     return {
         ...base,
         render: (state, kit) => {
             const screen = base.render(state, kit);
-            const back = new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("toGuide", (b) => b.setLabel("Back to guide")));
+            const back = new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("toOpener", (b) => b.setLabel(label)));
             return { ...screen, components: [...(screen.components ?? []), back] };
         },
-        on: { ...base.on, toGuide: (c) => c.done(undefined) },
+        on: { ...base.on, toOpener: (c) => c.done(undefined) },
+    };
+}
+
+/** `view` with its own Close button labelled for where it leads, for menus opened from another one. */
+export function closeAs<S, R, I>(view: ViewDefinition<S, R, I>, label: string): ViewDefinition<S, R, I> {
+    return {
+        ...view,
+        render: (state, kit) =>
+            view.render(state, {
+                ...kit,
+                button: (key, build) => kit.button(key, (b) => (key === "close" ? (build?.(b) ?? b).setLabel(label) : (build?.(b) ?? b))),
+            }),
     };
 }

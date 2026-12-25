@@ -61,3 +61,10 @@ test("getChannelNameCandidates reads the flag per guild", async () => {
     ]);
     expect(calls[0].sql).toContain("RARE_COUNT_IN_CHANNEL_NAME");
 });
+
+test("a new macro channel restarts the auto-delete clock", async () => {
+    calls.length = 0;
+    rows = [{}];
+    await repo.createMacroChannel(7, "c", "w", "url");
+    expect(calls[0].sql).toContain("auto_delete_clock_from = NOW()");
+});

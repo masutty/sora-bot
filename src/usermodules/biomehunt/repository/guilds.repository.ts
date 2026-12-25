@@ -137,6 +137,57 @@ export async function getEnabledCategories(guildId: string): Promise<GuildCatego
     return result.rows;
 }
 
+/** Forgets a channel deleted in Discord, wherever the settings use it. */
+export async function forgetChannel(guildId: string, channelId: string): Promise<void> {
+    await query(`DELETE FROM bh_guild_categories WHERE guild_id = $1 AND discord_category_id = $2`, [guildId, channelId]);
+    await query(
+        `UPDATE bh_guilds
+         SET log_channel_id = NULLIF(log_channel_id, $2),
+             counter_message_id = CASE WHEN counter_channel_id = $2 THEN NULL ELSE counter_message_id END,
+             counter_channel_id = NULLIF(counter_channel_id, $2),
+             updated_at = NOW()
+         WHERE guild_id = $1 AND $2 IN (log_channel_id, counter_channel_id)`,
+        [guildId, channelId],
+    );
+    invalidate(guildId);
+}
+
+/** Every channel the settings of any server use, for finding those deleted while the bot was off. */
+export async function getSettingsChannels(): Promise<Array<{ guild_id: string; channel_id: string }>> {
+    const result = await query<{ guild_id: string; channel_id: string }>(
+        `SELECT guild_id, discord_category_id AS channel_id FROM bh_guild_categories
+         UNION SELECT guild_id, log_channel_id FROM bh_guilds WHERE log_channel_id IS NOT NULL
+         UNION SELECT guild_id, counter_channel_id FROM bh_guilds WHERE counter_channel_id IS NOT NULL`,
+    );
+    return result.rows;
+}
+
+/** Forgets an activity role deleted in Discord. */
+export async function forgetActivityRole(guildId: string, roleId: string): Promise<void> {
+    await query(
+        `UPDATE bh_guild_roles
+         SET active_role_id = NULLIF(active_role_id, $2), idle_role_id = NULLIF(idle_role_id, $2),
+             inactive_role_id = NULLIF(inactive_role_id, $2)
+         WHERE guild_id = $1 AND $2 IN (active_role_id, idle_role_id, inactive_role_id)`,
+        [guildId, roleId],
+    );
+    invalidate(guildId);
+}
+
+/** `done` false makes the next start try again. */
+export async function markStaffAccess(guildId: string, done: boolean): Promise<void> {
+    await query(`UPDATE bh_guilds SET staff_access_synced_at = CASE WHEN $2::boolean THEN NOW() END WHERE guild_id = $1`, [guildId, done]);
+}
+
+/** Servers whose staff roles may still miss access to the channels the bot made: picked before it gave any, or it failed. */
+export async function getGuildsWithoutStaffAccess(): Promise<string[]> {
+    const result = await query<{ guild_id: string }>(
+        `SELECT guild_id FROM bh_guilds g
+         WHERE staff_access_synced_at IS NULL AND EXISTS (SELECT 1 FROM bh_guild_staff_roles s WHERE s.guild_id = g.guild_id)`,
+    );
+    return result.rows.map((r) => r.guild_id);
+}
+
 export async function getGuildRoles(guildId: string): Promise<GuildRolesConfig> {
     const cached = rolesCache.get(guildId);
     if (cached) return cached;

@@ -1,10 +1,11 @@
 import { ContainerBuilder, MessageFlags } from "discord.js";
 import { type CommandContext, defineView, paginationHandlers, paginationRow, type ViewDefinition, type ViewPayload } from "@/define";
-import { EmbedFormatter, NO_PINGS, unix } from "@/utils/format";
+import { NO_PINGS, unix } from "@/utils/format";
 import { getSessionsCovering } from "../repository/activity.repository";
 import { getUserByDiscordId } from "../repository/users.repository";
 import { formatFindLine, loadRareFinds } from "../services/rare-finds.service";
 import type { ActivitySessionRow, RareFind } from "../types";
+import { noProfileReply } from "./no-profile.view";
 
 export const RARE_FINDS_PER_PAGE = 10;
 
@@ -82,7 +83,7 @@ export async function openRareFindsView(ctx: CommandContext, guildId: string, me
     const user = await getUserByDiscordId(guildId, member.id);
     if (!user) {
         await ctx.reply({
-            ...EmbedFormatter.info("You don't have a profile yet!\n\nRun `/bh setup` to get started."),
+            ...noProfileReply(),
             allowedMentions: NO_PINGS,
         });
         return;

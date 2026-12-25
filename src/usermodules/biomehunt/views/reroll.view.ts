@@ -20,6 +20,7 @@ import { getMacroChannelByUserId, getUserByDiscordId } from "../repository/users
 import { applyFlowerToWebhook, drawRandomFlower } from "../services/flower.service";
 import { settings } from "../settings";
 import { BiomeHuntError } from "../types";
+import { noProfileReply } from "./no-profile.view";
 
 const logger = new Logger("biomehunt.views.reroll");
 
@@ -404,7 +405,7 @@ export async function openRerollView(ctx: CommandContext, client: BotClient, gui
 
         const user = await getUserByDiscordId(guildId, discordUserId);
         if (!user) {
-            await ctx.reply(EmbedFormatter.info("You don't have a profile yet!\n\nRun `/bh setup` to get started."));
+            await ctx.reply(noProfileReply());
             return;
         }
         if (user.seeds < REROLL_COST) {

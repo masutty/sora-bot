@@ -4,7 +4,7 @@ import { slashSync } from "@/core/command/slash-sync";
 import { defineView, type HandlerContext, type ViewDefinition } from "@/define";
 import { parseDuration } from "@/utils/duration";
 
-import { FLAG_DEFINITIONS } from "../constants/flags.constants";
+import { FLAG_DEFINITIONS, MENU_FLAGS } from "../constants/flags.constants";
 import { getGuildFlags, setGuildFlag } from "../repository/flags.repository";
 import {
     clearCounterChannel,
@@ -22,13 +22,19 @@ import {
     updateCounterChannel,
     updateThresholds,
 } from "../repository/guilds.repository";
+import { getQuotaRolesForGuild } from "../repository/quota-roles.repository";
 import { getGuildUserCounts } from "../repository/users.repository";
+import { getWeeklyMinimum } from "../repository/weekly-minimum.repository";
 import { forceCounterUpdate } from "../services/guild-config.service";
 import { sendLogTest } from "../services/guild-log.service";
+import type { FindGroupKey } from "../services/setup-finds.service";
 import { getStaffRoles, handOutProblem, isAdministrator, setStaffRoles } from "../services/staff.service";
+import { syncStaffAccess } from "../services/staff-access.service";
 import type { ActivityStatus, FlagName, GuildRolesConfig, StaffLevel, StaffRoles } from "../types";
+import { defaultForwardsDeps } from "./forwards.view";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
 import { emptyStaffLevels, emptyStatuses, formatHours, renderSettings, STATUSES } from "./settings.screens";
+import { findGroups } from "./setup.screens";
 
 /** Defaults an empty form field falls back to - same values `resetGuildConfig` writes. */
 const DEFAULT_GAP_S = 20 * 60;
@@ -36,7 +42,7 @@ const DEFAULT_IDLE_S = 30 * 60;
 const DEFAULT_INACTIVE_S = 24 * 3600;
 
 /** What the View needs that would otherwise be a DB/Discord call, injected so its tests never hit any of them. */
-export interface SettingsDeps {
+export interface SettingsDeps extends SettingsLinks {
     updateThresholds(guildId: string, gapS: number, idleS: number, inactiveS: number): Promise<void>;
     setGuildRoleForStatus(guildId: string, status: ActivityStatus, roleId: string | null): Promise<void>;
     insertCategory(guildId: string, categoryId: string): Promise<void>;
@@ -60,8 +66,11 @@ export interface SettingsDeps {
     roleDanger?(roleId: string): string | null;
     /** Why this person can't have the bot hand out this role, or null. */
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
-    /** Saves a level's staff roles, and refreshes the server's `/` list when that changes who sees it. */
-    saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<void>;
+    /**
+     * Saves a level's staff roles, refreshes the server's `/` list when that changes who sees it, and lets them see
+     * the private channels the bot made. Resolves with the channels where that failed.
+     */
+    saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<string[]>;
     /** Makes one of the bot's own roles and resolves with its id; throws when the bot may not. */
     createRole(kind: MacroRole): Promise<string>;
     /** Discord's own Administrator, read now. */
@@ -69,6 +78,26 @@ export interface SettingsDeps {
     reload(): Promise<Omit<SettingsInput, "canEditStaff">>;
     /** Member count per status, for the live counter preview. */
     counts(guildId: string): Promise<StatusCounts>;
+}
+
+/** The menus Settings opens besides its own screens. */
+export const SETTINGS_MENUS = ["forwarding", "quotas", "shop", "flags"] as const;
+export type SettingsMenu = (typeof SETTINGS_MENUS)[number];
+
+/** Opens another menu on the same message; resolves when the admin comes back. */
+export interface SettingsLinks {
+    openMenu(menu: SettingsMenu, c: SettingsContext): Promise<void>;
+    openGuide(c: SettingsContext): Promise<void>;
+}
+
+/** What the other menus have set, for their lines on the overview. */
+export interface SettingsSummary {
+    /** Where each group of finds is posted, and which of those channels the bot can't post in. */
+    finds: Array<{ key: FindGroupKey; channelIds: string[]; blocked: string[] }>;
+    quotas: number;
+    weeklyMinimumS: number | null;
+    shop: { open: boolean; items: number };
+    flagsOn: number;
 }
 
 export type MacroRole = StaffLevel | ActivityStatus;
@@ -95,6 +124,8 @@ export function macroRoleOptions(botName: string, kind: MacroRole) {
     };
 }
 
+export type SettingsContext = HandlerContext<SettingsState, void>;
+
 export type StatusCounts = Record<ActivityStatus, number>;
 
 export interface SettingsInput {
@@ -108,10 +139,13 @@ export interface SettingsInput {
     logChannelId: string | null;
     roles: GuildRolesConfig;
     categoryIds: string[];
+    summary: SettingsSummary;
     autoDelete: boolean;
     clearProfileOnAutoDelete: boolean;
     /** Opens on the Roles screen, and its Back ends the view - for opening it as a child. */
     rolesOnly?: boolean;
+    /** Opened from the guide: closing it goes back there. */
+    fromGuide?: boolean;
     staffRoles: StaffRoles;
     /** Has Discord's Administrator: only they see and change the staff roles. */
     canEditStaff: boolean;
@@ -135,6 +169,33 @@ export async function loadSettingsInput(guild: Guild, userId: string): Promise<S
     return { ...settings, guildId, canEditStaff };
 }
 
+async function loadSummary(guild: Guild, flags: Record<FlagName, boolean>): Promise<SettingsSummary> {
+    // Lazy, like the shop menu: the shop repository loads only when it is needed.
+    const { getShop, listLiveItems } = await import("../repository/shop.repository");
+    const forwards = defaultForwardsDeps(guild.client as BotClient, guild);
+    const [rows, quotas, minimum, shop, items] = await Promise.all([
+        forwards.getForwards(),
+        getQuotaRolesForGuild(guild.id),
+        getWeeklyMinimum(guild.id),
+        getShop(guild.id),
+        listLiveItems(guild.id),
+    ]);
+    const groups = findGroups().map(({ key, targets }) => ({
+        key,
+        channelIds: [...new Set(rows.filter((f) => targets.includes(f.biome)).map((f) => f.channel_id))],
+    }));
+    const used = [...new Set(groups.flatMap((g) => g.channelIds))];
+    const ok = await Promise.all(used.map((id) => forwards.canPost(id)));
+    const blocked = used.filter((_, i) => !ok[i]);
+    return {
+        finds: groups.map((g) => ({ ...g, blocked: g.channelIds.filter((id) => blocked.includes(id)) })),
+        quotas: quotas.length,
+        weeklyMinimumS: minimum?.target_seconds ?? null,
+        shop: { open: shop?.open ?? false, items: items.length },
+        flagsOn: MENU_FLAGS.filter((flag) => flags[flag]).length,
+    };
+}
+
 async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "canEditStaff">> {
     const guildId = guild.id;
     const [config, roles, categories, flags] = await Promise.all([
@@ -144,6 +205,7 @@ async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "can
         getGuildFlags(guildId),
     ]);
     const staff = getStaffRoles(guildId);
+    const role = (id: string | null) => (id && guild.roles.cache.has(id) ? id : null);
     const existing = (ids: string[]) => ids.filter((id) => guild.roles.cache.has(id));
     return {
         guildId,
@@ -154,8 +216,9 @@ async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "can
         autoCreateCategories: config.auto_create_categories,
         counterChannelId: config.counter_channel_id,
         logChannelId: config.log_channel_id,
-        roles,
+        roles: { active: role(roles.active), idle: role(roles.idle), inactive: role(roles.inactive) },
         categoryIds: categories.map((c) => c.discord_category_id),
+        summary: await loadSummary(guild, flags),
         autoDelete: flags.AUTO_DELETE_ENABLED,
         clearProfileOnAutoDelete: flags.CLEAR_PROFILE_ON_AUTODELETE,
         // A role deleted in Discord drops out here, and for good on the next save.
@@ -163,8 +226,9 @@ async function loadGuildSettings(guild: Guild): Promise<Omit<SettingsInput, "can
     };
 }
 
-export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDeps {
+export function defaultSettingsDeps(client: BotClient, guild: Guild, links: SettingsLinks): SettingsDeps {
     return {
+        ...links,
         updateThresholds,
         setGuildRoleForStatus,
         insertCategory,
@@ -183,7 +247,13 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
         handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
         saveStaffRoles: async (level, roleIds) => {
+            const before = getStaffRoles(guild.id)[level];
             if (await setStaffRoles(guild.id, level, roleIds)) slashSync(client).requestSync(guild.id);
+            const { failed } = await syncStaffAccess(
+                guild,
+                before.filter((id) => !roleIds.includes(id)),
+            );
+            return failed;
         },
         createRole: async (kind) => (await guild.roles.create(macroRoleOptions(client.user?.displayName ?? "Bot", kind))).id,
         isAdministrator: (userId) => isAdministrator(guild, userId),
@@ -192,7 +262,12 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild): SettingsDe
     };
 }
 
-type Ctx = HandlerContext<SettingsState, void>;
+type Ctx = SettingsContext;
+
+const accessProblem = (channelIds: string[]) =>
+    channelIds.length === 0
+        ? null
+        : `I couldn't change who sees ${channelIds.map((id) => `<#${id}>`).join(" ")}. Give me the Manage Roles permission, or change it there yourself.`;
 
 /** Seconds of a form field, the default when it's empty, or `undefined` when it's invalid. */
 function fieldSeconds(raw: string | undefined, unit: "m" | "h", fallback: number): number | undefined {
@@ -228,6 +303,20 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
             back: (c) => {
                 if (c.state.rolesOnly) c.done();
                 else c.state.screen = "home";
+            },
+            // Back from another menu: what it changed shows on the overview.
+            ...Object.fromEntries(
+                SETTINGS_MENUS.map((menu) => [
+                    `menu:${menu}`,
+                    async (c: Ctx) => {
+                        await deps.openMenu(menu, c);
+                        Object.assign(c.state, await deps.reload());
+                    },
+                ]),
+            ),
+            guide: async (c) => {
+                await deps.openGuide(c);
+                Object.assign(c.state, await deps.reload());
             },
             "edit:advanced": goTo("advanced"),
             "edit:roles": goTo("roles"),
@@ -333,8 +422,9 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                             await c.notify("That role is everyone. Pick another one.");
                             return;
                         }
-                        await deps.saveStaffRoles(level, c.values);
+                        const problem = accessProblem(await deps.saveStaffRoles(level, c.values));
                         c.state.staffRoles = { ...c.state.staffRoles, [level]: [...c.values] };
+                        if (problem) await c.notify(problem);
                     },
                 ]),
             ),
@@ -354,12 +444,13 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     return id;
                 };
                 let failed = false;
+                const hidden = new Set<string>();
                 if (staff) {
                     for (const level of emptyStaffLevels(s)) {
                         const id = await make(level);
                         failed = !id;
                         if (!id) break;
-                        await deps.saveStaffRoles(level, [id]);
+                        for (const channelId of await deps.saveStaffRoles(level, [id])) hidden.add(channelId);
                         s.staffRoles = { ...s.staffRoles, [level]: [id] };
                     }
                 } else {
@@ -378,6 +469,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     failed
                         ? `I couldn't create ${made.length > 0 ? "the rest" : "them"}. Give me the Manage Roles permission, or pick the roles.`
                         : null,
+                    accessProblem([...hidden]),
                 ].filter(Boolean);
                 if (lines.length > 0) await c.notify(lines.join("\n"));
             },

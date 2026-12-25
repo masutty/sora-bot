@@ -268,6 +268,7 @@ export async function setNameBadges(userId: number, badges: string): Promise<voi
     await query(`UPDATE bh_user_macro_channels SET name_badges = $2, name_renamed_at = NOW() WHERE user_id = $1`, [userId, badges]);
 }
 
+/** Also restarts the auto-delete clock: a member who comes back after a long time would lose the new channel at once. */
 export async function createMacroChannel(
     userId: number,
     channelId: string,
@@ -275,7 +276,8 @@ export async function createMacroChannel(
     encryptedWebhookUrl: string,
 ): Promise<UserMacroChannelRow> {
     const result = await query<UserMacroChannelRow>(
-        `INSERT INTO bh_user_macro_channels (user_id, channel_id, webhook_id, webhook_url)
+        `WITH clock AS (UPDATE bh_users SET auto_delete_clock_from = NOW() WHERE id = $1)
+         INSERT INTO bh_user_macro_channels (user_id, channel_id, webhook_id, webhook_url)
          VALUES ($1, $2, $3, $4)
          RETURNING *`,
         [userId, channelId, webhookId, encryptedWebhookUrl],

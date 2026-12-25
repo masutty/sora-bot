@@ -200,7 +200,15 @@ async function sendLiveForward(
     now: Date,
     deps: ForwardServiceDeps,
 ): Promise<string | null> {
-    const channel = await client.channels.fetch(forward.channel_id).catch(() => null);
+    let channel: Awaited<ReturnType<Client["channels"]["fetch"]>>;
+    try {
+        channel = await client.channels.fetch(forward.channel_id);
+    } catch (err) {
+        // Deleted, or hidden from the bot: without this the find would vanish with no word to the admins.
+        logger.error(err instanceof Error ? err : new Error(String(err)), { guildId, biome });
+        await deps.log(client, guildId, forwardFailure(biome, stats.finderDiscordId ?? null, forward.channel_id, err));
+        return null;
+    }
     if (!channel || channel.isDMBased() || !channel.isTextBased()) return null;
 
     const dryRun = eventId === null;
@@ -229,6 +237,7 @@ async function sendLiveForward(
             flags: MessageFlags.IsComponentsV2,
             allowedMentions: forwardMentions(forward.role_id, dryRun),
         });
+        clearLogDedup(guildId, `forward:${forward.channel_id}`);
         if (casualId) {
             await deps.openCasualVote({
                 id: casualId,
@@ -260,7 +269,6 @@ async function sendLiveForward(
             ...stats,
             closesAt,
         });
-        clearLogDedup(guildId, `forward:${forward.channel_id}`);
         return voteId;
     } catch (err) {
         logger.error(err instanceof Error ? err : new Error(String(err)), { guildId, biome });
@@ -354,7 +362,7 @@ export async function sendDelayedForward(job: DelayedForwardJob, deps: DelayedFo
             return;
         }
 
-        const channel = await job.client.channels.fetch(job.config.channel_id).catch(() => null);
+        const channel = await job.client.channels.fetch(job.config.channel_id);
         if (!channel || channel.isDMBased() || !channel.isTextBased()) return;
 
         const container = buildForwardContainer({

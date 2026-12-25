@@ -8,6 +8,7 @@ import { getHerbarium } from "../repository/flowers.repository";
 import { getUserByDiscordId } from "../repository/users.repository";
 import { applyFlowerToWebhook } from "../services/flower.service";
 import { BiomeHuntError, type UserFlowerRow } from "../types";
+import { NO_PROFILE } from "./no-profile.view";
 import { flowerAttachment, isRerollActive } from "./reroll.view";
 
 /** Container accent when the member has no Flower. */
@@ -173,9 +174,7 @@ export async function openHerbariumView(
     const own = member.id === viewerId;
     const user = await getUserByDiscordId(guildId, member.id);
     if (!user) {
-        const text = own
-            ? "You don't have a profile yet!\n\nRun `/bh setup` to get started."
-            : `<@${member.id}> doesn't have a profile yet.`;
+        const text = own ? NO_PROFILE : `<@${member.id}> doesn't have a profile yet.`;
         await ctx.reply({ ...EmbedFormatter.info(text), allowedMentions: NO_PINGS });
         return;
     }

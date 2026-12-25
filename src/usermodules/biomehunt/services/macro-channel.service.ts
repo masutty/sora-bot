@@ -1,5 +1,5 @@
 import type { CategoryChannel, Guild, GuildMember, OverwriteResolvable, TextChannel, Webhook } from "discord.js";
-import { ChannelType, PermissionFlagsBits } from "discord.js";
+import { ChannelType, PermissionFlagsBits, RESTJSONErrorCodes } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { encrypt } from "@/utils/crypto";
 import { Logger } from "@/utils/logging";
@@ -7,9 +7,11 @@ import { isFlagEnabled } from "../repository/flags.repository";
 import { getEnabledCategories, getOrCreateGuildConfig, insertCategory, isGuildReady } from "../repository/guilds.repository";
 import {
     createMacroChannel,
+    deleteMacroChannelOnly,
     deleteUserCascade,
     ensureUser,
     getMacroChannelByUserId,
+    getUserByDiscordId,
     lookupChannel,
     registerChannel,
     setNameBadges,
@@ -20,6 +22,7 @@ import { BiomeHuntError } from "../types";
 import { initialChannelName } from "./channel-name.service";
 import { ensureFlower, recordFlowerSafe } from "./flower.service";
 import { clearLogDedup, describeDiscordError, guildLog } from "./guild-log.service";
+import { createMacroCategory } from "./staff-access.service";
 
 const logger = new Logger("biomehunt.services.macro-channel");
 
@@ -46,6 +49,21 @@ function logMacroCreateFailure(guild: Guild, memberId: string, err: unknown, per
     });
 }
 
+/** True only when Discord says the channel doesn't exist: missing from the cache isn't proof. */
+export async function isChannelGone(guild: Guild, channelId: string): Promise<boolean> {
+    if (guild.channels.cache.has(channelId)) return false;
+    return guild.channels.fetch(channelId).then(
+        () => false,
+        (err: { code?: unknown }) => err?.code === RESTJSONErrorCodes.UnknownChannel,
+    );
+}
+
+/** A macro channel deleted by hand counts as an unlink: the member keeps their history and can run `/bh setup` again. */
+export async function forgetMacroChannel(channelId: string): Promise<void> {
+    const entry = lookupChannel(channelId);
+    if (entry) await deleteMacroChannelOnly(entry.userId);
+}
+
 export async function provisionMacroChannel(
     guild: Guild,
     member: GuildMember,
@@ -60,16 +78,20 @@ export async function provisionMacroChannel(
         );
     }
 
+    const isNew = !(await getUserByDiscordId(guild.id, member.id));
     const user = await ensureUser(guild.id, member.id);
     const existingChannel = await getMacroChannelByUserId(user.id);
-    if (existingChannel) {
+    if (existingChannel && (await isChannelGone(guild, existingChannel.channel_id))) {
+        // Deleted by hand while the bot was off: nothing is left to reset.
+        await deleteMacroChannelOnly(user.id);
+    } else if (existingChannel) {
         throw new BiomeHuntError(
-            "It seems that you already have a macro channel set up. Ask an administrator to reset it if you need to regenerate it.",
+            `You already have a macro channel: <#${existingChannel.channel_id}>. Run \`/webhook\` to see its webhook or get a new one.`,
         );
     }
 
     const guildConfig = await getOrCreateGuildConfig(guild.id);
-    const category = await findOrCreateCategory(guild, guildConfig);
+    const category = await findOrCreateCategory(guild, guildConfig, member.id);
 
     const { name, badges } = await initialChannelName(
         await isFlagEnabled(guild.id, "RARE_COUNT_IN_CHANNEL_NAME"),
@@ -121,11 +143,14 @@ export async function provisionMacroChannel(
             await member.send(
                 `Here is your webhook for <#${channel.id}>:` +
                     `\n${webhook.url}\n\n` +
+                    "Paste it in your macro's webhook setting, and your finds will show up in that channel.\n" +
                     "-# Do not share this URL with anyone, nor use it for anything other than your macro.\n" +
                     "-# You can be punished for webhook misuse. If you believe that your webhook url has leaked, please contact an administrator as soon as possible.\n",
             );
         } catch {
-            await deleteUserCascade(user.id);
+            // Only a member who just joined is removed: anyone else keeps their history.
+            if (isNew) await deleteUserCascade(user.id);
+            else await deleteMacroChannelOnly(user.id);
             await webhook.delete().catch(() => {});
             await channel.delete().catch(() => {});
             throw new BiomeHuntError(
@@ -228,21 +253,43 @@ function buildMacroChannelOverwrites(category: CategoryChannel, member: GuildMem
     ];
 }
 
-async function findOrCreateCategory(guild: Guild, guildConfig: GuildConfigRow) {
+async function findOrCreateCategory(guild: Guild, guildConfig: GuildConfigRow, memberId: string): Promise<CategoryChannel> {
     const enabled = await getEnabledCategories(guild.id);
 
-    for (const cat of enabled) {
-        const discordCategory = guild.channels.cache.get(cat.discord_category_id);
-        if (discordCategory?.type === ChannelType.GuildCategory && discordCategory.children.cache.size < 50) {
-            return discordCategory;
-        }
+    const categories = enabled
+        .map((cat) => guild.channels.cache.get(cat.discord_category_id))
+        .filter((c): c is CategoryChannel => c?.type === ChannelType.GuildCategory);
+    // A bot that was removed and invited again lost its own permissions in the private channels it made.
+    const me = guild.members.me ?? (await guild.members.fetchMe());
+    const usable = (c: CategoryChannel) => c.permissionsFor(me).has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels]);
+    const withSpace = categories.filter((c) => c.children.cache.size < 50);
+    const free = withSpace.find(usable);
+    if (free) return free;
+
+    if (withSpace.length > 0 && !guildConfig.auto_create_categories) {
+        await guildLog(guild.client as BotClient, guild.id, {
+            kind: "warning",
+            title: "⚠️ Couldn't create a macro channel",
+            body: `For <@${memberId}>: give the bot **View Channel** and **Manage Channels** in ${withSpace.map((c) => `<#${c.id}>`).join(" ")}, or pick another category in \`/admin settings\`.`,
+            dedupKey: "macro-create",
+        });
+        throw new BiomeHuntError("I can't create channels in this server's macro category. Please contact an administrator.");
     }
 
     if (!guildConfig.auto_create_categories) {
         throw new BiomeHuntError("There's no space available for a new macro channel right now. Please contact an administrator.");
     }
 
-    const newCategory = await guild.channels.create({ name: "Biome Hunting Macros", type: ChannelType.GuildCategory });
-    await insertCategory(guild.id, newCategory.id);
-    return newCategory;
+    try {
+        // Older categories made here were visible to everyone: copy a hidden one if there is any. A copy of
+        // one the bot can't use would lock it out of the new one too.
+        const sources = categories.filter(usable);
+        const hidden = sources.find((c) => c.permissionOverwrites.cache.get(guild.id)?.deny.has(PermissionFlagsBits.ViewChannel));
+        const category = await createMacroCategory(guild, "Biome Hunting Macros", hidden ?? sources.at(-1));
+        await insertCategory(guild.id, category.id);
+        return category;
+    } catch (err) {
+        await logMacroCreateFailure(guild, memberId, err, "Manage Channels");
+        throw err;
+    }
 }
