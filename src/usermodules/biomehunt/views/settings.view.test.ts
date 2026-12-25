@@ -481,11 +481,17 @@ test("the overview shows what the other menus have set, warns about blocked chan
 test("another menu opens on the same message, and its changes show on return", async () => {
     const after = baseInput({ summary: { ...baseInput().summary, shop: { open: true, items: 1 } } });
     const { fake, calls } = await open(baseInput(), { reloaded: after });
-    for (const menu of SETTINGS_MENUS) await fake.emit(fake.click(`menu:${menu}`, OWNER));
-    expect(calls).toEqual(SETTINGS_MENUS.map((menu) => ["openMenu", menu]));
+    const onOverview = SETTINGS_MENUS.filter((menu) => menu !== "linkCategory");
+    for (const menu of onOverview) await fake.emit(fake.click(`menu:${menu}`, OWNER));
+    expect(calls).toEqual(onOverview.map((menu) => ["openMenu", menu]));
     expect(text(fake.lastPayload())).toContain("**Shop**\nOpen, 1 item");
     await fake.emit(fake.click("guide", OWNER));
     expect(calls.at(-1)).toEqual(["openGuide"]);
+    // Linking existing channels sits with the macro channels.
+    await fake.emit(fake.click("edit:channels", OWNER));
+    await fake.emit(fake.click("menu:linkCategory", OWNER));
+    expect(calls.at(-1)).toEqual(["openMenu", "linkCategory"]);
+    expect(text(fake.lastPayload())).toContain("## Macro channels");
 });
 
 test("opened from the guide, it only goes back there", async () => {

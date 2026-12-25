@@ -81,7 +81,7 @@ export interface SettingsDeps extends SettingsLinks {
 }
 
 /** The menus Settings opens besides its own screens. */
-export const SETTINGS_MENUS = ["forwarding", "quotas", "shop", "flags"] as const;
+export const SETTINGS_MENUS = ["forwarding", "quotas", "shop", "flags", "linkCategory"] as const;
 export type SettingsMenu = (typeof SETTINGS_MENUS)[number];
 
 /** Opens another menu on the same message; resolves when the admin comes back. */

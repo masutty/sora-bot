@@ -7,6 +7,7 @@ import type { PauseRow } from "../repository/pauses.repository";
 import type { ResetTotals } from "../services/member.service";
 import { buildMemberQuality } from "../services/member-quality.service";
 import { type ActivitySessionRow, type MemberLogRow, type NetworkPostRow, type RareFind, type UserRow, VoteStatus } from "../types";
+import { linkChannelView } from "./link-channel.view";
 import { qualityEventText } from "./member-admin.screens";
 import { type MemberAdminDeps, type MemberAdminSnapshot, memberAdminView } from "./member-admin.view";
 import type { ProfileData } from "./stats-builders";
@@ -142,10 +143,35 @@ function fakeDeps(world: {
         unpause: rec("unpause"),
         grant: rec("grant"),
         setup: rec("setup", "Setup complete."),
-        adopt: rec("adopt", "Adopted."),
+        linkChannel: () =>
+            linkChannelView({
+                scan: async (channelId) => ({
+                    channelId,
+                    missing: [],
+                    webhooks: [{ id: "w", name: "Macro", createdAt: new Date(0), url: null }],
+                    webhookId: "w",
+                    suggestedMemberId: null,
+                    linkedTo: null,
+                    linkedForeign: false,
+                }),
+                currentChannel: async () => null,
+                currentWebhook: async () => "ours" as const,
+                link: async (request) => {
+                    calls.push(["link", request]);
+                    return {
+                        channelId: request.channelId,
+                        memberId: request.memberId,
+                        foreign: false,
+                        webhook: "notSent",
+                        url: "https://hook",
+                        oldFailed: null,
+                        noAccess: false,
+                    };
+                },
+            }),
         stillInGuild: async () => world.present ?? true,
-        channelName: () => "truebnuy-old",
         unlink: rec("unlink"),
+        unlinkChannel: rec("unlinkChannel"),
         resetPreview: async () => world.preview ?? PREVIEW,
         reset: rec("reset", PREVIEW),
         deleteEverything: rec("deleteEverything"),
@@ -319,15 +345,29 @@ test("recreate asks DM or not, and cancel does nothing", async () => {
     expect(fake.notifies.at(-1)?.content).toBe("Setup complete.");
 });
 
-test("existing channel: pick, then the webhook form", async () => {
+test("a channel can be unlinked without deleting it, after a confirm", async () => {
+    const { fake, calls } = await open();
+    await fake.emit(fake.click("manage", OWNER));
+    await fake.emit(fake.click("unlinkChannel", OWNER));
+    expect(calls).toEqual([]);
+    expect(text(fake.lastPayload())).toContain("The channel, its webhook and their data all stay, and they can still see the channel.");
+    await fake.emit(fake.click("no", OWNER));
+    expect(calls).toEqual([]);
+    await fake.emit(fake.click("unlinkChannel", OWNER));
+    await fake.emit(fake.click("yes", OWNER));
+    expect(calls).toEqual([["unlinkChannel"]]);
+});
+
+test("existing channel: picking it asks about the new webhook, then links it", async () => {
     const { fake, calls } = await open();
     await fake.emit(fake.click("manage", OWNER));
     await fake.emit(fake.click("existing", OWNER));
-    const ack = fake.modalSubmit(OWNER);
-    fake.modalResult = async () => ({ values: { url: " https://discord.com/api/webhooks/1/x " }, ack });
     await fake.emit(fake.click("existingChannel", OWNER, ["c9"]));
-    expect(fake.modals.at(-1)?.spec.title).toBe("Webhook for #truebnuy-old");
-    expect(calls).toEqual([["adopt", "c9", "https://discord.com/api/webhooks/1/x"]]);
+    await fake.emit(fake.click("createOnly", OWNER));
+    expect(calls).toEqual([["link", { channelId: "c9", memberId: "u1", webhook: { use: "new", dm: false }, move: null }]]);
+    expect(text(fake.lastPayload())).toContain("✅ <#c9> is now <@u1>'s macro channel. They can get the new webhook with `/webhook`.");
+    await fake.emit(fake.click("back", OWNER));
+    expect(labels(fake.lastPayload())).toContain("Profile");
 });
 
 test("no-profile screen has the three setup buttons", async () => {
@@ -450,7 +490,7 @@ test("danger zone lists the three actions with their short lines", async () => {
     const { fake } = await open();
     await fake.emit(fake.click("danger", OWNER));
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Unlink member**\n-# Removes the channel, keeps the data.");
+    expect(t).toContain("**Unlink member**\n-# Deletes the channel, keeps the data.");
     expect(t).toContain("**Reset member**\n-# Wipes their progress, keeps the channel.");
     expect(t).toContain("**Delete everything**\n-# Removes their whole profile.");
 });

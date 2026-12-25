@@ -132,10 +132,11 @@ export interface CommandDefinitionBase {
     /**
      * Subcommands that also exist as top-level commands: `aliases: ["balance"]` on `/bh` adds
      * `/balance` (and `!balance`), with the subcommand's options, running this command's `run` as
-     * `/bh balance` would. Plain subcommands only. The alias inherits this command's guards and
-     * category, stays out of the help list, and the help shows it next to the subcommand.
+     * `/bh balance` would. `{ name: "bal", subcommand: "balance" }` registers it under another name.
+     * Plain subcommands only. The alias inherits this command's guards and category, stays out of the
+     * help list, and the help shows it next to the subcommand.
      */
-    aliases?: string[];
+    aliases?: Array<string | { name: string; subcommand: string }>;
 
     /**
      * Prefix invoked with no or an unknown subcommand: "usage" (default) replies with the

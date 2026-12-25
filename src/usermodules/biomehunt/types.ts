@@ -95,7 +95,8 @@ export interface UserMacroChannelRow {
     user_id: number;
     channel_id: string;
     webhook_id: string;
-    webhook_url: string;
+    /** Encrypted. `null`: another bot made the webhook, and Discord only shows the URL to its maker. */
+    webhook_url: string | null;
     created_at: Date;
     name_badges: string;
     name_renamed_at: Date | null;

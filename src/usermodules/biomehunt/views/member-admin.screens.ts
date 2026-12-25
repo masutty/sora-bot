@@ -447,6 +447,7 @@ function channelScreen(s: MemberAdminState, kit: RenderKit): Parts {
         buttonRow(
             kit.button("recreate", (b) => b.setLabel(channel ? "Recreate channel" : "Create channel")),
             kit.button("existing", (b) => b.setLabel("Use an existing channel")),
+            ...(channel ? [kit.button("unlinkChannel", (b) => b.setLabel("Unlink, keep the channel"))] : []),
         ),
         buttonRow(kit.button("back", (b) => b.setLabel("Back"))),
     ];
@@ -474,7 +475,7 @@ function dangerScreen(kit: RenderKit, hasChannel: boolean): Parts {
     container.addTextDisplayComponents((td) => td.setContent("## Danger zone"));
     addRow(
         container,
-        "**Unlink member**\n-# Removes the channel, keeps the data.",
+        "**Unlink member**\n-# Deletes the channel, keeps the data.",
         kit.button("unlink", (b) => b.setLabel("Unlink").setStyle(ButtonStyle.Danger).setDisabled(!hasChannel)),
     );
     divider();

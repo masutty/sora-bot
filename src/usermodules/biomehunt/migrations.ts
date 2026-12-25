@@ -95,6 +95,9 @@ CREATE TABLE IF NOT EXISTS bh_user_macro_channels (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+/* A linked channel can use a webhook another bot made, whose URL Discord doesn't show. */
+ALTER TABLE bh_user_macro_channels ALTER COLUMN webhook_url DROP NOT NULL;
+
 /* One-time carry-over from the old per-channel Flower column into bh_users.flower above - the
    ADD/UPDATE/DROP trio here is safe to keep running (idempotent): on a fresh install the ADD
    creates an empty column with no rows to migrate, on an upgraded install it migrates existing

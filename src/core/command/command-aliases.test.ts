@@ -71,6 +71,30 @@ describe("aliasCommands", () => {
         expect(() => aliasCommands(def({ aliases: ["nope"] }))).toThrow('alias "nope" matches no subcommand');
     });
 
+    test("a { name, subcommand } alias registers under its name and runs as the subcommand", async () => {
+        const seen: Array<string | null> = [];
+        const [plain, short] = aliasCommands(
+            def({
+                aliases: ["balance", { name: "bal", subcommand: "balance" }],
+                subcommandModes: { balance: "slash" },
+                run: async (ctx: CommandContext) => {
+                    seen.push(ctx.args.getSubcommand());
+                },
+            } as Partial<CommandDefinition>),
+        );
+        expect(plain.name).toBe("balance");
+        expect(short).toMatchObject({ name: "bal", description: "View your Seeds.", modes: "slash" });
+        const json = buildSlashJson(short) as { name: string; options: Array<{ name: string }> };
+        expect([json.name, json.options.map((o) => o.name)]).toEqual(["bal", ["user"]]);
+        const args = { getSubcommand: () => null } as unknown as CommandArgs;
+        await (short.run as (ctx: CommandContext) => Promise<void>)({ args } as CommandContext);
+        expect(seen).toEqual(["balance"]);
+    });
+
+    test("a { name, subcommand } alias that names no subcommand fails loudly", () => {
+        expect(() => aliasCommands(def({ aliases: [{ name: "bal", subcommand: "nope" }] }))).toThrow('alias "bal" matches no subcommand');
+    });
+
     test("a command without run can't have aliases", () => {
         expect(() => aliasCommands(def({ run: undefined, executeAsSlash: async () => {} }))).toThrow("aliases need `run`");
     });
@@ -79,5 +103,12 @@ describe("aliasCommands", () => {
 test("the parent's help names the alias next to its subcommand", () => {
     const payload = JSON.stringify(buildHelpContainer("/", def(), [], false, "slash")?.toJSON());
     expect(payload).toContain("`/bh balance [user]` - View your Seeds. Also `/balance`.");
+    expect(payload).toContain("`/bh setup` - Set up.");
+});
+
+test("the parent's help lists every alias of a subcommand", () => {
+    const aliased = def({ aliases: ["balance", { name: "bal", subcommand: "balance" }] });
+    const payload = JSON.stringify(buildHelpContainer("/", aliased, [], false, "slash")?.toJSON());
+    expect(payload).toContain("View your Seeds. Also `/balance`, `/bal`.");
     expect(payload).toContain("`/bh setup` - Set up.");
 });

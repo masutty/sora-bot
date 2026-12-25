@@ -5,6 +5,7 @@ import * as guilds from "../repository/guilds.repository";
 import * as users from "../repository/users.repository";
 import * as log from "./guild-log.service";
 import { forgetMacroChannel, provisionMacroChannel } from "./macro-channel.service";
+import { forceSetupMember } from "./member.service";
 import * as access from "./staff-access.service";
 
 /* Spies, not mock.module: bun shares one module registry across test files. */
@@ -57,13 +58,15 @@ const category = (id: string, size: number, hidden = false, usable = true) =>
 
 function setup(opts: { cat?: unknown; cat2?: unknown; dmFails?: boolean; fetchCode?: number } = {}) {
     const parents: string[] = [];
+    const deleted: string[] = [];
     const channel = {
         id: "made",
         createWebhook: async () => ({ id: "w", url: "https://discord.com/api/webhooks/1/x", delete: async () => {} }),
-        delete: async () => {},
+        delete: async () => void deleted.push("made"),
     };
     const guild = {
         id: "g",
+        name: "Server",
         client: {},
         members: { me: {} },
         channels: {
@@ -77,12 +80,51 @@ function setup(opts: { cat?: unknown; cat2?: unknown; dmFails?: boolean; fetchCo
             },
         },
     };
-    const send = async () => {
+    const sent: string[] = [];
+    const send = async (message: unknown) => {
         if (opts.dmFails) throw new Error("Cannot send messages to this user");
+        sent.push(JSON.stringify(message));
     };
     const run = () => provisionMacroChannel(guild as never, { id: "u", user: { username: "u" }, send } as never);
-    return { run, parents };
+    const recreate = () => {
+        const client = { channels: { fetch: async (id: string) => ({ delete: async () => void deleted.push(id) }) } };
+        return forceSetupMember(client as never, guild as never, { id: "u", user: { username: "u" }, send } as never, true);
+    };
+    return { run, recreate, parents, deleted, guild, sent };
 }
+
+/** A member with a macro channel that still exists. */
+function withChannel(guild: { channels: { cache: Map<string, unknown> } }) {
+    guild.channels.cache.set("before", {});
+    spies.push(spyOn(users, "getMacroChannelByUserId").mockResolvedValue({ channel_id: "before" } as never));
+    const link = spyOn(users, "linkMacroChannel").mockResolvedValue(undefined);
+    spies.push(link);
+    return link;
+}
+
+test("recreating a channel deletes the old one only after the new one works", async () => {
+    const t = setup({ cat: category("cat", 1) });
+    const link = withChannel(t.guild);
+    expect(await t.recreate()).toContain("sent to their DMs");
+    expect(link).toHaveBeenCalledTimes(1);
+    expect(t.sent[0]).toContain("Your old webhook is not valid anymore.");
+    expect(t.deleted).toEqual(["before"]);
+
+    const failed = setup({ cat: category("cat", 1) });
+    withChannel(failed.guild);
+    failed.guild.channels.create = async () => Promise.reject(new Error("no permission"));
+    await expect(failed.recreate()).rejects.toThrow("no permission");
+    expect(failed.deleted).toEqual([]);
+});
+
+test("closed DMs don't undo a channel the staff made, and the staff gets the webhook", async () => {
+    const t = setup({ cat: category("cat", 1), dmFails: true });
+    withChannel(t.guild);
+    const text = await t.recreate();
+    expect(text).toContain("I couldn't DM them");
+    expect(text).toContain("https://discord.com/api/webhooks/1/x");
+    expect(t.deleted).toEqual(["before"]);
+});
 
 test("a failed DM keeps the history of a member who was already here", async () => {
     await expect(setup({ cat: category("cat", 1), dmFails: true }).run()).rejects.toThrow("couldn't send you a DM");

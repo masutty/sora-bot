@@ -92,7 +92,17 @@ export default defineCommand({
     category: CommandCategory.UTILITY,
     showOnHelp: true,
     guildOnly: true,
-    aliases: ["profile", "reroll", "balance", "session", "rare-finds", "herbarium", "shop", "leaderboard"],
+    aliases: [
+        "profile",
+        "reroll",
+        "balance",
+        "session",
+        "rare-finds",
+        "herbarium",
+        "shop",
+        "leaderboard",
+        { name: "lb", subcommand: "leaderboard" },
+    ],
 
     options: new SlashCommandBuilder()
         .addSubcommand((sub) => sub.setName("setup").setDescription("Set up your hunt macro channel."))

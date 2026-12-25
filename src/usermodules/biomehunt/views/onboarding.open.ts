@@ -6,6 +6,7 @@ import { staffLevelOf } from "../services/staff.service";
 import { defaultFlagsDeps, flagsView } from "./flags.view";
 import { defaultForwardsDeps, forwardsView } from "./forwards.view";
 import { closeAs, type GuideInput, type GuideMenu, type GuideState, guideView, MODERATOR_MENUS, withBack } from "./guide.view";
+import { defaultLinkCategoryDeps, linkCategoryView } from "./link-category.view";
 import { defaultMemberAdminDeps, memberAdminView } from "./member-admin.view";
 import { loadQuotaStatsInput } from "./quota-report.open";
 import { quotaStatsView } from "./quota-report.view";
@@ -101,6 +102,7 @@ const MENUS: Record<GuideMenu | SettingsMenu, (client: BotClient, guild: Guild, 
         const { defaultShopAdminDeps } = await import("../services/shop-admin-deps.service");
         return c.open(closeAs(shopAdminView(defaultShopAdminDeps(client, guild)), back), undefined);
     },
+    linkCategory: (client, guild, c, back) => c.open(linkCategoryView(defaultLinkCategoryDeps(client, guild, c.user.id)), { back }),
     review: (client, guild, c, back) =>
         c.open(withBack(reviewQueueFor(client, guild, c.user.id), back), { guildId: guild.id, viewerId: c.user.id }),
     quotasToday: async (_client, guild, c, back) => c.open(withBack(quotaStatsView, back), await loadQuotaStatsInput(guild)),

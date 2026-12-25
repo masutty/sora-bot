@@ -146,14 +146,18 @@ export async function deleteUserCascade(userId: number): Promise<{ channelId: st
     return row ? { channelId: row.channel_id, webhookId: row.webhook_id } : null;
 }
 
-/** Removes only the macro channel/webhook DB row, keeping the user's row (and all their history/badges/quota state) intact. */
-export async function deleteMacroChannelOnly(userId: number): Promise<{ channelId: string; webhookId: string } | null> {
+/**
+ * Removes only the macro channel/webhook DB row, keeping the user's row (and all their history/badges/quota state) intact.
+ * With `channelId`, only while that is still their channel: they may have been moved to another one.
+ */
+export async function deleteMacroChannelOnly(userId: number, channelId?: string): Promise<{ channelId: string; webhookId: string } | null> {
     const result = await query<{ channel_id: string; webhook_id: string }>(
-        `DELETE FROM bh_user_macro_channels WHERE user_id = $1 RETURNING channel_id, webhook_id`,
-        [userId],
+        `DELETE FROM bh_user_macro_channels WHERE user_id = $1 AND ($2::text IS NULL OR channel_id = $2) RETURNING channel_id, webhook_id`,
+        [userId, channelId ?? null],
     );
-    unregisterChannelByUserId(userId);
     const row = result.rows[0];
+    if (channelId !== undefined && !row) channelIndex.delete(channelId);
+    else unregisterChannelByUserId(userId);
     return row ? { channelId: row.channel_id, webhookId: row.webhook_id } : null;
 }
 
@@ -285,6 +289,39 @@ export async function createMacroChannel(
     return result.rows[0];
 }
 
+/** Makes this the member's macro channel, in place of the one they had. Restarts the auto-delete clock, like `createMacroChannel`. */
+export async function linkMacroChannel(
+    userId: number,
+    channelId: string,
+    webhookId: string,
+    encryptedWebhookUrl: string | null,
+): Promise<void> {
+    await query(
+        `WITH clock AS (UPDATE bh_users SET auto_delete_clock_from = NOW() WHERE id = $1)
+         INSERT INTO bh_user_macro_channels (user_id, channel_id, webhook_id, webhook_url)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (user_id) DO UPDATE SET channel_id = EXCLUDED.channel_id, webhook_id = EXCLUDED.webhook_id,
+             webhook_url = EXCLUDED.webhook_url, created_at = NOW(), name_badges = DEFAULT, name_renamed_at = NULL`,
+        [userId, channelId, webhookId, encryptedWebhookUrl],
+    );
+}
+
+export interface GuildMacroChannel {
+    discord_user_id: string;
+    channel_id: string;
+    /** Its webhook was made by another bot: Discord deletes it when that bot leaves the server. */
+    foreign_webhook: boolean;
+}
+
+/** Every macro channel of a server, with its member. */
+export async function getGuildMacroChannels(guildId: string): Promise<GuildMacroChannel[]> {
+    const result = await query<GuildMacroChannel>(
+        `SELECT u.discord_user_id, c.channel_id, c.webhook_url IS NULL AS foreign_webhook FROM bh_user_macro_channels c JOIN bh_users u ON u.id = c.user_id WHERE u.guild_id = $1`,
+        [guildId],
+    );
+    return result.rows;
+}
+
 export async function getMacroChannelByUserId(userId: number): Promise<UserMacroChannelRow | null> {
     const result = await query<UserMacroChannelRow>(`SELECT * FROM bh_user_macro_channels WHERE user_id = $1`, [userId]);
     return result.rows[0] ?? null;
@@ -309,13 +346,18 @@ export async function setWebhookRegeneratedAt(userId: number, at: Date | null): 
     await query(`UPDATE bh_users SET webhook_regenerated_at = $2 WHERE id = $1`, [userId, at]);
 }
 
-/** Points the member's macro channel at another webhook. */
-export async function replaceMacroWebhook(userId: number, webhookId: string, encryptedWebhookUrl: string): Promise<void> {
-    await query(`UPDATE bh_user_macro_channels SET webhook_id = $2, webhook_url = $3 WHERE user_id = $1`, [
-        userId,
-        webhookId,
-        encryptedWebhookUrl,
-    ]);
+/** Points the member's macro channel at another webhook. `false` when `old` is no longer what they have: they were unlinked, moved or got another one meanwhile. */
+export async function replaceMacroWebhook(
+    userId: number,
+    old: { channelId: string; webhookId: string },
+    webhookId: string,
+    encryptedWebhookUrl: string,
+): Promise<boolean> {
+    const result = await query(
+        `UPDATE bh_user_macro_channels SET webhook_id = $4, webhook_url = $5 WHERE user_id = $1 AND channel_id = $2 AND webhook_id = $3`,
+        [userId, old.channelId, old.webhookId, webhookId, encryptedWebhookUrl],
+    );
+    return (result.rowCount ?? 0) > 0;
 }
 
 /** Reroll: swaps the user's Flower in place. Never touches the webhook's id/token/URL - callers

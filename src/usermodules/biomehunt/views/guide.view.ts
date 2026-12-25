@@ -58,12 +58,13 @@ export const MODERATOR_MENUS: GuideMenu[] = ["review", "quotasToday"];
 
 const tabsFor = (level: StaffLevel) => (level === "admin" ? TABS : TABS.filter((t) => t.key === "mod" || t.key === "fix"));
 
+// Escaped: Discord reads a plain "1." as a list, and leaves a gap below it.
 const START: Entry[] = [
-    { text: "**1. Run the setup**\nPick the macro, find and log channels.", menu: "setup", label: "Setup" },
-    { text: "**2. Test a forward**\nOpen a biome and press Send a test.", menu: "forwarding", label: "Forwarding" },
-    { text: "**3. Bring in a member**\nThey run `/bh setup` and get a channel, plus its webhook by DM." },
-    { text: "**4. Connect their macro**\nThey paste the webhook into the macro. `/webhook` shows it again." },
-    { text: "**5. Set up the rest**\nStaff, quotas, the shop and optional features.", menu: "settings", label: "Settings" },
+    { text: "**1\\. Run the setup**\nPick the macro, find and log channels.", menu: "setup", label: "Setup" },
+    { text: "**2\\. Test a forward**\nOpen a biome and press Send a test.", menu: "forwarding", label: "Forwarding" },
+    { text: "**3\\. Bring in a member**\nThey run `/bh setup` and get a channel, plus its webhook by DM." },
+    { text: "**4\\. Connect their macro**\nThey paste the webhook into the macro. `/webhook` shows it again." },
+    { text: "**5\\. Set up the rest**\nStaff, quotas, the shop and optional features.", menu: "settings", label: "Settings" },
 ];
 
 const MOD: Entry[] = [
