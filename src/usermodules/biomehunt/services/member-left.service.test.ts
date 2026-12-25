@@ -16,7 +16,7 @@ beforeEach(() => {
         spyOn(users, "getUserById").mockResolvedValue({ id: 1, discord_user_id: "m" } as never),
         spyOn(users, "getUserByDiscordId").mockResolvedValue({ id: 1 } as never),
         spyOn(users, "getMacroChannelByUserId").mockResolvedValue({ channel_id: "c" } as never),
-        spyOn(log, "guildLog").mockImplementation(async (_client, _guild, entry) => void logs.push(entry.body)),
+        spyOn(log, "guildLog").mockImplementation(async (_client, _guild, entry) => void logs.push(`${entry.title}\n${entry.body}`)),
     ];
 });
 afterEach(() => {
@@ -47,7 +47,7 @@ test("finds of a member who left are ignored, and reported once", async () => {
     await memberLeft(client, g.value, "m");
     expect(g.fetches()).toBe(1);
     expect(logs).toHaveLength(1);
-    expect(logs[0]).toContain("<@m> (some\\_one) left the server. Their channel is <#c>");
+    expect(logs[0]).toStartWith("👋 some\\_one left the server\nTheir macro in <#c> no longer counts.");
     expect(posts).toBe(1);
 });
 

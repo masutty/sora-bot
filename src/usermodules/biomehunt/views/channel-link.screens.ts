@@ -59,7 +59,7 @@ export function moveScreen(
     const container = new ContainerBuilder().setAccentColor(move.old === "delete" ? RED : YELLOW);
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `### Move <@${memberId}> to <#${channelId}>?\nTheir finds stop counting in <#${oldChannelId}> and start counting here.`,
+            `### Move <@${memberId}> to <#${channelId}>?\nTheir macro stops counting in <#${oldChannelId}> and starts counting here.`,
         ),
     );
     if (move.current === "gone") {

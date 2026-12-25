@@ -76,7 +76,7 @@ export type WebhookDmReason = "setup" | "created" | "linked" | "moved" | "replac
 const OLD_INVALID = "Your old webhook is not valid anymore.";
 
 const DM_REASONS: Record<WebhookDmReason, { title: string; text: (channel: string) => string }> = {
-    setup: { title: "Your macro channel is ready", text: (channel) => `Your finds will show up in ${channel}.` },
+    setup: { title: "Your macro channel is ready", text: (channel) => `Your macro will post in ${channel}.` },
     created: { title: "You got a macro channel", text: (channel) => `A staff member created ${channel} for you.` },
     linked: { title: "You got a macro channel", text: (channel) => `A staff member made ${channel} your macro channel.` },
     moved: { title: "Your macro channel changed", text: (channel) => `A staff member moved you to ${channel}. ${OLD_INVALID}` },

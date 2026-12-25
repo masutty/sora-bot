@@ -22,20 +22,19 @@ async function report(client: BotClient, guild: Guild, discordUserId: string, ch
     left.add(key(guild.id, discordUserId));
     // Discord often can't show a mention of someone who left.
     const name = await client.users.fetch(discordUserId).then(
-        (user) => ` (${escapeMarkdown(user.username)})`,
-        () => "",
+        (user) => escapeMarkdown(user.username),
+        () => "A member",
     );
-    const who = `<@${discordUserId}>${name}`;
-    const next = "Finds posted there don't count unless they come back. Delete the channel if you no longer need it.";
+    const title = `👋 ${name} left the server`;
     await guildLog(client, guild.id, {
         kind: "warning",
-        title: "👋 A member with a macro channel left",
-        body: `${who} left the server. Their channel is <#${channelId}>. ${next}`,
+        title,
+        body: `Their macro in <#${channelId}> no longer counts. You can delete the channel, or keep it in case they come back.`,
     });
     try {
         const channel = await guild.channels.fetch(channelId);
         if (!channel?.isSendable()) return;
-        const text = `${who} left the server. ${next.replace("posted there", "posted here")}`;
+        const text = `**${title}**\nTheir macro no longer counts. You can delete this channel, or keep it in case they come back.`;
         await channel.send({
             flags: MessageFlags.IsComponentsV2,
             components: [new ContainerBuilder().setAccentColor(0xf0b232).addTextDisplayComponents((td) => td.setContent(text))],

@@ -384,7 +384,7 @@ test("link-category: makes a new webhook for everyone by default, with or withou
         { use: "new", dm: true },
         { use: "new", dm: true },
     ]);
-    expect(now()).toContain("Their finds count here once they paste the new webhook in their macro.");
+    expect(now()).toContain("Their macros count here once they paste the new webhook.");
 });
 
 test("link-category: replaces the other bot's webhooks of linked channels, after a confirm", async () => {

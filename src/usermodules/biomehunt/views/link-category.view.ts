@@ -300,7 +300,7 @@ function replaceScreen(s: LinkCategoryState, kit: RenderKit): Parts {
     const container = new ContainerBuilder().setAccentColor(YELLOW);
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `### Make ${plural(rows.length, "new webhook")}?\n${mentions(rows.flatMap((r) => r.linkedTo ?? []))} get them by DM. Their finds stop counting until they paste the new one in their macro.`,
+            `### Make ${plural(rows.length, "new webhook")}?\n${mentions(rows.flatMap((r) => r.linkedTo ?? []))} get them by DM. Their macros stop counting until they paste the new one.`,
         ),
     );
     return [
@@ -356,7 +356,9 @@ const exitRow = (s: LinkCategoryState, kit: RenderKit) =>
 function editScreen(s: LinkCategoryState, row: LinkRow, kit: RenderKit): Parts {
     const container = new ContainerBuilder().setAccentColor(BLURPLE);
     container.addTextDisplayComponents((td) =>
-        td.setContent(`### <#${row.channelId}>\nWhose channel is this? Every find posted here will count for the member you choose.`),
+        td.setContent(
+            `### <#${row.channelId}>\nWhose channel is this? Everything the macro posts here will count for the member you choose.`,
+        ),
     );
     container.addActionRowComponents(
         kit.row(
@@ -417,8 +419,8 @@ function movingScreen(row: LinkRow, move: MoveChoice, memberId: string, oldChann
 
 function doneText(results: LinkResult[]): string {
     if (results.some((r) => r.foreign)) return KEEP_OTHER_BOT;
-    if (results.some((r) => r.webhook !== "same")) return "Their finds count here once they paste the new webhook in their macro.";
-    return "Finds in these channels count here from now on.";
+    if (results.some((r) => r.webhook !== "same")) return "Their macros count here once they paste the new webhook.";
+    return "Macros in these channels count from now on.";
 }
 
 function doneScreen(s: LinkCategoryState, kit: RenderKit): Parts {
