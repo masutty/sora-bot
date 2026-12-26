@@ -137,12 +137,13 @@ describe("runSticky", () => {
         await expect(runSticky(t.ctx, t.deps)).rejects.toThrow("This channel has no sticky.");
     });
 
-    test("list replies with the list text and no components", async () => {
+    test("list replies with the list text and nothing to click", async () => {
         const t = setup({ sub: "list", stickies: [row("c1")] });
         await runSticky(t.ctx, t.deps);
-        const reply = t.replies[0] as { content: string; components?: unknown };
-        expect(reply.content).toContain("**Stickies (1/5)**");
-        expect(reply.content).toContain("- <#c1>\n> All messages, 1 hour");
-        expect(reply.components).toBeUndefined();
+        const { components } = t.replies[0] as { components: { toJSON(): { components: { content: string }[] } }[] };
+        expect(components).toHaveLength(1);
+        const text = components[0]?.toJSON().components[0]?.content;
+        expect(text).toContain("**Stickies (1/5)**");
+        expect(text).toContain("- <#c1>\n> All messages, 1 hour");
     });
 });

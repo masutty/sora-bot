@@ -305,7 +305,8 @@ export function registerCommandHandlers(client: BotClient): void {
         const command = client.commands.get(interaction.commandName);
         const menu = interaction.isUserContextMenuCommand() ? "user" : interaction.isMessageContextMenuCommand() ? "message" : undefined;
         if (!command || command.contextMenu !== menu) {
-            await interaction.reply({ content: "Unknown command.", ephemeral: true });
+            const unknown = errorReply("Unknown command.");
+            await interaction.reply({ ...unknown, flags: unknown.flags | MessageFlags.Ephemeral });
             return;
         }
 
@@ -349,7 +350,7 @@ export function registerCommandHandlers(client: BotClient): void {
                             client,
                         ),
                     noHandler: async () => {
-                        await interaction.reply({ content: "This command is not available as a slash command.", ephemeral: true });
+                        await reply(errorReply("This command is not available as a slash command."));
                     },
                 }),
             reply,

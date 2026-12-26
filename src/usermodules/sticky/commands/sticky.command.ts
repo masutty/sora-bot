@@ -156,7 +156,7 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
         }
         case "list": {
             await ctx.defer({ ephemeral: true });
-            await ctx.reply({ content: listText(await service.overview(ctx.guild.id)), allowedMentions: NO_PINGS });
+            await ctx.reply({ ...EmbedFormatter.plain(listText(await service.overview(ctx.guild.id))), allowedMentions: NO_PINGS });
             return;
         }
         default: {

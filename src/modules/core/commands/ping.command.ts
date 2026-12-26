@@ -1,6 +1,7 @@
-import { EmbedBuilder } from "discord.js";
+import { ContainerBuilder, MessageFlags } from "discord.js";
 import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
+import { EmbedFormatter } from "@/utils/format";
 
 export default defineCommand({
     name: "ping",
@@ -9,18 +10,15 @@ export default defineCommand({
     showOnHelp: true,
 
     async run(ctx) {
-        const sent = await ctx.reply({ content: "Calculating..." });
+        const sent = await ctx.reply(EmbedFormatter.plain("Calculating..."));
         const roundtrip = sent.createdTimestamp - ctx.createdTimestamp;
-        await ctx.editReply({
-            content: "",
-            embeds: [buildEmbed(roundtrip, ctx.client.ws.ping)],
-        });
+        await ctx.editReply(buildPong(roundtrip, ctx.client.ws.ping));
     },
 });
 
-function buildEmbed(roundtrip: number, ws: number): EmbedBuilder {
-    return new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle("🏓 Pong!")
-        .addFields({ name: "Roundtrip", value: `${roundtrip}ms`, inline: true }, { name: "WebSocket", value: `${ws}ms`, inline: true });
+function buildPong(roundtrip: number, ws: number) {
+    const container = new ContainerBuilder()
+        .setAccentColor(0x5865f2)
+        .addTextDisplayComponents((td) => td.setContent(`### 🏓 Pong!\n- **Roundtrip:** ${roundtrip}ms\n- **WebSocket:** ${ws}ms`));
+    return { components: [container], flags: MessageFlags.IsComponentsV2 as const };
 }

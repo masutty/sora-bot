@@ -42,7 +42,8 @@ test("a bare call and list open the panel; list with a member opens that member"
 test("grant replies, or asks to make the role a vanity role first", async () => {
     const t = setup("grant", { member: "u", role: "r" });
     await runVanity(t.ctx, t.deps);
-    expect(t.replies).toEqual([{ content: "Granted <@&r>.", allowedMentions: { parse: [] } }]);
+    expect(t.replies).toMatchObject([{ allowedMentions: { parse: [] } }]);
+    expect(JSON.stringify(t.replies)).toContain("Granted <@&r>.");
     const ask = setup("grant", { member: "u", role: "r" }, { vanity: false });
     await runVanity(ask.ctx, ask.deps);
     expect(ask.opened[0]?.start).toEqual({ screen: "makeAsk", roleId: "r", userIds: ["u"] });

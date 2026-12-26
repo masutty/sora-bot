@@ -1,6 +1,7 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { defineCommand } from "@/define";
+import { defineCommand, UserFacingError } from "@/define";
 import { CommandCategory } from "@/types";
+import { EmbedFormatter } from "@/utils/format";
 import { invalidatePrefixCache, updateGuildPrefix } from "../../../database/guild.repository";
 
 export default defineCommand({
@@ -17,13 +18,14 @@ export default defineCommand({
 
     async run(ctx) {
         const newPrefix = ctx.args.getString("prefix")?.trim();
-        if (!newPrefix || !/^[^\s]{1,5}$/.test(newPrefix)) {
-            await ctx.reply("❌ Invalid prefix (1-5 characters, no spaces).", { ephemeral: true });
+        if (!newPrefix) {
+            await ctx.replyUsage();
             return;
         }
+        if (!/^\S{1,5}$/.test(newPrefix)) throw new UserFacingError("Invalid prefix (1-5 characters, no spaces).");
 
         await updateGuildPrefix(ctx.guild.id, newPrefix);
         invalidatePrefixCache(ctx.guild.id);
-        await ctx.reply(`✅ Prefix updated to \`${newPrefix}\``);
+        await ctx.reply(EmbedFormatter.success(`Prefix updated to \`${newPrefix}\`.`));
     },
 });
