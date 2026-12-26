@@ -2,7 +2,7 @@ import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { GuildCommandContext } from "@/core/command/command-context";
 import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
-import { NO_PINGS } from "@/utils/format";
+import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { createPanelDeps } from "../services/panel-deps";
 import type { VanityService } from "../services/vanity.service";
 import { VanityError } from "../types";
@@ -35,7 +35,7 @@ export async function runVanity(ctx: GuildCommandContext, deps: VanityCommandDep
             const roleId = await idOf(ctx.args.getRole("role"));
             const result = await deps.service.grant({ guildId, by: ctx.user.id, userIds: [userId], roleId });
             if (result.kind === "notVanity") return openPanel(ctx, deps, { screen: "makeAsk", roleId, userIds: [userId] });
-            await ctx.reply({ content: result.text, allowedMentions: NO_PINGS });
+            await ctx.reply({ ...EmbedFormatter.plain(result.text), allowedMentions: NO_PINGS });
             return;
         }
         case "revoke": {
@@ -44,7 +44,7 @@ export async function runVanity(ctx: GuildCommandContext, deps: VanityCommandDep
             const result = await deps.service.revoke({ guildId, by: ctx.user.id, userIds: [userId], roleId });
             if (result.holding.length)
                 return openPanel(ctx, deps, { screen: "revokeAsk", roleId, userIds: result.holding, text: result.text });
-            await ctx.reply({ content: result.text, allowedMentions: NO_PINGS });
+            await ctx.reply({ ...EmbedFormatter.plain(result.text), allowedMentions: NO_PINGS });
             return;
         }
         default: {

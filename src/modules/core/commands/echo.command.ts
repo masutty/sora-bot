@@ -1,6 +1,7 @@
 import { SlashCommandBuilder } from "discord.js";
 import { defineCommand } from "@/define";
 import { CommandCategory } from "@/types";
+import { EmbedFormatter } from "@/utils/format";
 
 export default defineCommand({
     name: "echo",
@@ -17,7 +18,7 @@ export default defineCommand({
         // Required on slash, so only a bare prefix `echo` ever reaches the empty case.
         const echoMessage = ctx.args.getString("message");
         if (!echoMessage) {
-            await ctx.reply("...What am I supposed to say?");
+            await ctx.reply(EmbedFormatter.plain("...What am I supposed to say?"));
             return;
         }
         await ctx.reply({ content: echoMessage });
