@@ -1,4 +1,4 @@
-import { type ChatInputCommandInteraction, Events, type GuildMember, type Message, MessageFlags } from "discord.js";
+import { type ChatInputCommandInteraction, Events, type Message, MessageFlags } from "discord.js";
 import { config } from "@/config";
 import { getGuildPrefix } from "@/database/guild.repository";
 import type { CommandDefinition } from "@/types";
@@ -10,7 +10,14 @@ import { MODULE_OFF } from "../component/component-router";
 import { checkGuards } from "../guards";
 import { botBanReply } from "../moderation/bot-ban";
 import { isCommandEnabled, isOffBotWide } from "../modules/module-state";
-import { type CommandContext, type CommandMode, createPrefixContext, createSlashContext, type ReplyPayload } from "./command-context";
+import {
+    type CommandContext,
+    type CommandMode,
+    cachedMember,
+    createPrefixContext,
+    createSlashContext,
+    type ReplyPayload,
+} from "./command-context";
 import { effectiveMode, hasSubcommands, isAllowed, selectHandler, subcommandKey } from "./command-dispatch";
 import { buildUsagePayload } from "./command-usage";
 import { describeFailure, failurePayload } from "./failure";
@@ -279,7 +286,7 @@ export function registerCommandHandlers(client: BotClient): void {
             const path = command.staff
                 ? subcommandKey(interaction.options.getSubcommandGroup(false), interaction.options.getSubcommand(false))
                 : null;
-            const member = (interaction.member as GuildMember | null) ?? null;
+            const member = cachedMember(interaction.member);
             if ((await checkGuards({ user: interaction.user, member, path }, command)) !== null) {
                 await interaction.respond([]);
                 return;

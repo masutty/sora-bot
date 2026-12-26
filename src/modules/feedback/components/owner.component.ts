@@ -1,13 +1,13 @@
 import { type Client, MessageFlags } from "discord.js";
 import { config } from "@/config";
 import { defineComponent, type RunViewOptions, runView } from "@/define";
+import { parseId } from "@/utils/text";
 import { OWNER_PREFIX } from "../constants";
 import { getThread } from "../repository/feedback.repository";
 import { type FeedbackService, feedbackService } from "../services/feedback.service";
 import { accepted, doneForm, FAILED, privately, readText, refused, replyForm } from "../services/form";
 import { closeFeedback, sendReply } from "../services/owner-actions";
 import { blockNotice, NOT_FOUND } from "../services/owner-notice";
-import { parseId } from "../services/text";
 import { manageView } from "../views/manage.view";
 
 export interface OwnerDeps {

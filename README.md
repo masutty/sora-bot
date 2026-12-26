@@ -67,7 +67,7 @@ src/
 ├── core/             # The framework: commands, views, workers, components, cog loader
 ├── database/         # pg pool, query(), transaction(), migrations
 ├── utils/            # Logger, trace, cache, formatting
-├── modules/          # Native cogs (core, bot_internals). Loaded first
+├── modules/          # Native cogs (core, bot_internals, feedback, time). Loaded first
 └── usermodules/      # Project cogs (biomehunt, tests, ...)
 ```
 

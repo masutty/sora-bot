@@ -1,13 +1,13 @@
 import { ComponentType, MessageFlags, type ModalSubmitInteraction, TextInputStyle } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
+import { clip, quote, tidy } from "@/utils/text";
 import { getBuildInfo, versionLabel } from "@/utils/version";
 import { MEMBER_PREFIX, TEXT_FIELD } from "../constants";
 import type { SendRefusal } from "../repository/feedback.repository";
 import { settings } from "../settings";
 import { FEEDBACK_TYPES, isFeedbackType, type NewFeedback } from "../types";
 import type { Upload } from "./images";
-import { clip, quote, tidy } from "./text";
 
 const TYPE_FIELD = "type";
 const IMAGES_FIELD = "images";

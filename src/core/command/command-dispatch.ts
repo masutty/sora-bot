@@ -1,5 +1,6 @@
 import {
     ApplicationCommandType,
+    ApplicationIntegrationType,
     InteractionContextType,
     PermissionFlagsBits,
     type RESTPostAPIChatInputApplicationCommandsJSONBody,
@@ -127,5 +128,9 @@ export function buildSlashJson(
         }
     }
     if (def.guildOnly) json.contexts = [InteractionContextType.Guild];
+    if (def.userInstall) {
+        json.integration_types = [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall];
+        json.contexts = [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel];
+    }
     return json;
 }

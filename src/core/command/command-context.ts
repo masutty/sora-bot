@@ -97,6 +97,11 @@ function withEphemeral(body: BaseMessageOptions & { flags?: number }, ephemeral:
     return { ...body, flags: (body.flags ?? 0) | MessageFlags.Ephemeral };
 }
 
+/** In a server without the bot, Discord sends plain member data (its permissions are text), which no guard can read. */
+export function cachedMember(member: ChatInputCommandInteraction["member"]): GuildMember | null {
+    return member && typeof member.permissions !== "string" ? (member as GuildMember) : null;
+}
+
 export function createSlashContext(interaction: ChatInputCommandInteraction, client: BotClient, deps: ContextDeps = {}): CommandContext {
     // editReply doesn't flip interaction.replied, so "the deferred response was already filled" needs its own flag.
     let filledDeferred = false;
@@ -107,7 +112,7 @@ export function createSlashContext(interaction: ChatInputCommandInteraction, cli
         client,
         user: interaction.user,
         guild: interaction.guild,
-        member: (interaction.member as GuildMember | null) ?? null,
+        member: cachedMember(interaction.member),
         args: slashArgs(interaction),
         invokePrefix: "/",
         createdTimestamp: interaction.createdTimestamp,

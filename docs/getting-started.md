@@ -18,6 +18,8 @@ From zero to the bot answering in your server.
    - **Server Members Intent**
    - **Message Content Intent**
 
+5. Under **Installation**, check **User Install** next to **Guild Install**, with the `applications.commands` scope. It lets people add `/time`, `/remindme` and `/reminders` to their account and use them anywhere.
+
 > [!WARNING]
 > Without both privileged intents the bot can't connect (login fails with `Used disallowed intents`). **Message Content** is what makes prefix commands (`!ping`) work.
 

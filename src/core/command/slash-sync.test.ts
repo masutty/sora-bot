@@ -55,6 +55,14 @@ test("global: commands of always-on cogs, plus a DM-only copy of module commands
     expect(body.find((b) => b.name === "help")?.contexts).toBeUndefined();
 });
 
+test("only a userInstall command is offered to accounts, and it is always global", () => {
+    const body = globalBodies([...commands, cmd("time", "core", { userInstall: true })]);
+    expect(body.find((b) => b.name === "time")).toMatchObject({ integration_types: [0, 1], contexts: [0, 1, 2] });
+    for (const b of body.filter((b) => b.name !== "time")) expect(b.integration_types).toEqual([0]);
+    expect(names(devBodies([cmd("time", "core", { userInstall: true })], "g"))).toEqual([]);
+    expect(guildBodies(commands, "g").every((b) => !("integration_types" in b))).toBe(true);
+});
+
 test("a server gets only the modules it has on, without contexts", () => {
     expect(names(guildBodies(commands, "g"))).toEqual(["bh"]);
     cacheModule("g", "t-off", true);
@@ -76,6 +84,7 @@ function setup(over: { guilds?: string[]; dev?: string; fails?: string[] } = {})
         guildIds: () => over.guilds ?? ["a", "b"],
         devGuildId: over.dev,
         putGlobal: async (body) => void sent.push({ to: "global", names: names(body) }),
+        addGlobal: async (body) => void sent.push({ to: "added", names: names(body) }),
         async putGuild(id, body) {
             if (over.fails?.includes(id)) throw new Error("Missing Access");
             sent.push({ to: id, names: names(body) });
@@ -139,5 +148,6 @@ test("in development only the development server is touched", async () => {
     const { sync, sent } = setup({ dev: "a" });
     await sync.syncAll();
     await sync.syncGuild("b");
-    expect(sent.map((s) => s.to)).toEqual(["a"]);
+    expect(sent.map((s) => s.to)).toEqual(["a", "added"]);
+    expect(sent[1]?.names).toEqual([]);
 });

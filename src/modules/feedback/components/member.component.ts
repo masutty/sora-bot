@@ -1,6 +1,7 @@
 import { type Client, MessageFlags } from "discord.js";
 import { isOnBotWide } from "@/core/modules/module-state";
 import { defineComponent, type RunViewOptions, runView } from "@/define";
+import { parseId } from "@/utils/text";
 import { MEMBER_PREFIX } from "../constants";
 import { getThread, type ReplyRefusal, sendRefusal } from "../repository/feedback.repository";
 import { type FeedbackService, feedbackService } from "../services/feedback.service";
@@ -18,7 +19,6 @@ import {
     replyForm,
 } from "../services/form";
 import { NOT_FOUND } from "../services/owner-notice";
-import { parseId } from "../services/text";
 import { settings } from "../settings";
 import { conversationView } from "../views/conversation.view";
 
