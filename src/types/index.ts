@@ -130,6 +130,13 @@ export interface CommandDefinitionBase {
     subcommandModes?: Record<string, CommandModes>;
 
     /**
+     * People can add the command to their account and use it anywhere: servers without the bot, DMs and
+     * groups. There `ctx.guild` and `ctx.member` are null and the bot sees nothing but the interaction.
+     * Global commands only, so the cog must have no `toggle`. The app needs "User Install" turned on.
+     */
+    userInstall?: boolean;
+
+    /**
      * Subcommands that also exist as top-level commands: `aliases: ["balance"]` on `/bh` adds
      * `/balance` (and `!balance`), with the subcommand's options, running this command's `run` as
      * `/bh balance` would. `{ name: "bal", subcommand: "balance" }` registers it under another name.

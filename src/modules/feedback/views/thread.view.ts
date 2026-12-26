@@ -2,8 +2,8 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, TextDisplayBuilder } from "discord.js";
 import { addDivider } from "@/define";
 import { NO_PINGS, unix, userMention } from "@/utils/format";
+import { clip, plainName, quote, safe } from "@/utils/text";
 import { MEMBER_PREFIX, OWNER_PREFIX } from "../constants";
-import { clip, plainName, quote, safe } from "../services/text";
 import { settings } from "../settings";
 import { FEEDBACK_TYPES, type FeedbackRow, type MessageRow, type Thread } from "../types";
 

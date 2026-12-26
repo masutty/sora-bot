@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { parseId, plainName, quote, safe, tidy } from "@/utils/text";
 import { flatten, labels, message, textOf, thread } from "../feedback.test-utils";
-import { parseId, plainName, quote, safe, tidy } from "../services/text";
 import { settings } from "../settings";
 import { buildCard, buildDm, buildMemberPage, buildOwnerPage, memberPages, ownerPages } from "./thread.view";
 

@@ -3,8 +3,8 @@ import { type ChatInputCommandInteraction, type Message, MessageFlags } from "di
 import { config } from "@/config";
 import { createFakeTransport } from "../view/fake-transport";
 import { defineView } from "../view/view";
-import { createPrefixContext, createSlashContext } from "./command-context";
-import { fakeClient, fakeGuild, fakeInteractionOptions, fakeUser } from "./fakes";
+import { cachedMember, createPrefixContext, createSlashContext } from "./command-context";
+import { fakeClient, fakeGuild, fakeInteractionOptions, fakeMember, fakeUser } from "./fakes";
 import { PrefixArgs } from "./prefix-args";
 
 type Call = [method: string, arg?: unknown];
@@ -264,4 +264,12 @@ test("onFirstReply fires once, after the first reply is sent (the command log's 
     await ctx.reply("a");
     await ctx.reply("b");
     expect(fired).toBe(1);
+});
+
+test("member data of a server without the bot is not a member: guards read its permissions", () => {
+    const raw = { permissions: "2147483647", user: { id: "1" } };
+    expect(cachedMember(raw as never)).toBeNull();
+    expect(cachedMember(null)).toBeNull();
+    const member = fakeMember("1");
+    expect(cachedMember(member)).toBe(member);
 });

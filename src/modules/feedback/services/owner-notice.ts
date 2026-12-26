@@ -1,6 +1,6 @@
 import { userMention } from "@/utils/format";
+import { quote } from "@/utils/text";
 import type { OwnerReplyResult } from "./feedback.service";
-import { quote } from "./text";
 
 export const NOT_FOUND = "This feedback doesn't exist anymore.";
 

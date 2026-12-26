@@ -140,6 +140,10 @@ subcommand, and `modes`/`subcommandModes`. After `run` returns or throws: a thro
   same per-subcommand, keyed `"sub"`, `"group"` (every sub in it) or `"group:sub"` (most specific
   wins); a `"prefix"` subcommand is stripped from slash registration, a `"slash"` one answers a
   prefix caller with "only available as a slash command".
+- **`userInstall: true`** — people can add the command to their account and use it anywhere: servers
+  without the bot, DMs and groups. There `ctx.guild` and `ctx.member` are `null`, and the bot can only
+  answer the interaction. The command is always registered globally, so its cog must have no `toggle`.
+  Every other command is offered to servers only.
 - **`onMissingSubcommand`** (default `"usage"`) — a prefix call with no/unknown subcommand
   replies with the usage and never calls `run`. `"run"` calls `run` anyway, with
   `ctx.args.getSubcommand() === null` (and `getSubcommandGroup()` set for a bare group).

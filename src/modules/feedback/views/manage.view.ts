@@ -1,12 +1,12 @@
 import { ButtonStyle, type Client, ContainerBuilder, MessageFlags } from "discord.js";
 import { addDivider, addItems, defineView, type HandlerContext, paginationHandlers, paginationRow, type RenderKit } from "@/define";
 import { cut, NO_PINGS, userMention } from "@/utils/format";
+import { clip, safe, tidy } from "@/utils/text";
 import { TEXT_FIELD } from "../constants";
 import * as repository from "../repository/feedback.repository";
 import { type FeedbackService, feedbackService } from "../services/feedback.service";
 import { closeFeedback, sendReply } from "../services/owner-actions";
 import { blockNotice, NOT_FOUND } from "../services/owner-notice";
-import { clip, safe, tidy } from "../services/text";
 import { settings } from "../settings";
 import { type FeedbackRow, type FeedbackType, isFeedbackType, type ListFilter, type Thread } from "../types";
 import { deliveryView } from "./delivery.view";

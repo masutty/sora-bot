@@ -3,7 +3,7 @@
  * modules it has on, owner ones included, so a module that is off leaves nothing in its `/` list.
  */
 import { createHash } from "node:crypto";
-import { InteractionContextType, REST, Routes } from "discord.js";
+import { ApplicationIntegrationType, InteractionContextType, REST, Routes } from "discord.js";
 import { config } from "@/config";
 import { getSlashHashes, saveSlashHash } from "@/database/guild-modules.repository";
 import type { CommandDefinition } from "@/types";
@@ -26,7 +26,10 @@ export function globalBodies(commands: CommandDefinition[]): SlashBody[] {
         if (isOffBotWide(cmd.cog) || (perServer(cmd) && cmd.guildOnly)) return [];
         const json = buildSlashJson(cmd);
         if (!json) return [];
-        return [perServer(cmd) ? { ...json, contexts: [InteractionContextType.BotDM] } : json];
+        if (cmd.userInstall && !perServer(cmd)) return [json];
+        // Said out loud: without it, an app with "User Install" on offers every command to accounts too.
+        const body = { ...json, integration_types: [ApplicationIntegrationType.GuildInstall] };
+        return [perServer(cmd) ? { ...body, contexts: [InteractionContextType.BotDM] } : body];
     });
 }
 
@@ -34,8 +37,8 @@ function forServer(commands: CommandDefinition[], guildId: string): SlashBody[] 
     return commands.flatMap((cmd) => {
         const json = buildSlashJson(cmd);
         if (!json) return [];
-        // Discord accepts `contexts` on global commands only.
-        const { contexts: _contexts, ...body } = json;
+        // Discord accepts these two on global commands only.
+        const { contexts: _contexts, integration_types: _installs, ...body } = json;
         // Discord would hide it from the server's staff roles; the guard refuses everyone else.
         if (cmd.staff?.openIn(guildId)) delete body.default_member_permissions;
         return [body as SlashBody];
@@ -49,10 +52,10 @@ export function guildBodies(commands: CommandDefinition[], guildId: string): Sla
     );
 }
 
-/** Everything the development server shows: global commands are left alone there. */
+/** Everything the development server shows, but the commands people add to their account: those only exist globally. */
 export function devBodies(commands: CommandDefinition[], guildId: string): SlashBody[] {
     return forServer(
-        commands.filter((cmd) => isListed(cmd, guildId)),
+        commands.filter((cmd) => isListed(cmd, guildId) && !cmd.userInstall),
         guildId,
     );
 }
@@ -63,6 +66,8 @@ export interface SlashSyncDeps {
     /** Development: the only server that gets commands. */
     devGuildId: string | undefined;
     putGlobal(body: SlashBody[]): Promise<void>;
+    /** Development: adds or updates these, and leaves the other global commands alone. */
+    addGlobal(body: SlashBody[]): Promise<void>;
     putGuild(guildId: string, body: SlashBody[]): Promise<void>;
     loadHashes(): Promise<Map<string, string>>;
     saveHash(guildId: string, hash: string): Promise<void>;
@@ -125,7 +130,9 @@ export function createSlashSync(deps: SlashSyncDeps): SlashSync {
                 }
             }
             // Last, so a command that moves from global to per server is never missing in between.
-            if (!deps.devGuildId) {
+            if (deps.devGuildId) {
+                await deps.addGlobal(globalBodies(deps.commands().filter((cmd) => cmd.userInstall)));
+            } else {
                 const body = globalBodies(deps.commands());
                 await deps.putGlobal(body);
                 logger.info(`${body.length} commands registered globally.`);
@@ -158,6 +165,9 @@ export function slashSync(client: BotClient): SlashSync {
             guildIds: () => [...client.guilds.cache.keys()],
             devGuildId: config.bot.env === "development" ? process.env.DEV_GUILD_ID || undefined : undefined,
             putGlobal: async (body) => void (await rest.put(Routes.applicationCommands(clientId), { body })),
+            addGlobal: async (body) => {
+                for (const one of body) await rest.post(Routes.applicationCommands(clientId), { body: one });
+            },
             putGuild: async (guildId, body) => void (await rest.put(Routes.applicationGuildCommands(clientId, guildId), { body })),
             loadHashes: getSlashHashes,
             saveHash: saveSlashHash,
