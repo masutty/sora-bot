@@ -33,7 +33,8 @@ export function modulesView(rows: ModuleRow[], deps: ModulesDeps): ViewDefinitio
             const items = rows.map((row) => {
                 const on = state[row.name];
                 return {
-                    text: `**${row.title ?? row.name}**`,
+                    // The buttons go away when the menu expires, so the text shows the state too.
+                    text: `\`${on ? "✅" : "❌"}\` **${row.title ?? row.name}**`,
                     note: `-# ${row.description}`,
                     button: kit.button(`toggle:${row.name}`, (b) =>
                         b.setLabel(on ? "On" : "Off").setStyle(on ? ButtonStyle.Success : ButtonStyle.Secondary),
