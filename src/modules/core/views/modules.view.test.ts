@@ -28,9 +28,13 @@ test("a click switches the module and redraws its button", async () => {
     void fake.run(modulesView(moduleRows(cogs), deps), undefined, "admin");
     await fake.flush();
     const labels = () => [...JSON.stringify(fake.lastPayload().components).matchAll(/"label":"(On|Off)"/g)].map((m) => m[1]);
+    const text = () => JSON.stringify(fake.lastPayload().components);
     expect(labels()).toEqual(["On", "Off", "Off"]);
+    expect(text()).toContain("`✅` **Biome hunting**");
+    expect(text()).toContain("`❌` **Make**");
     await fake.emit(fake.click("toggle:make", "admin"));
     expect(labels()).toEqual(["On", "On", "Off"]);
+    expect(text()).toContain("`✅` **Make**");
     await fake.emit(fake.click("toggle:biomehunt", "admin"));
     expect(labels()).toEqual(["Off", "On", "Off"]);
     expect(calls).toEqual([
