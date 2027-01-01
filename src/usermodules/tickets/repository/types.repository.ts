@@ -31,12 +31,12 @@ export async function getType(id: number): Promise<TypeRow | null> {
     return result.rows[0] ?? null;
 }
 
-/** Inserts at the end of the guild's list. */
+/** Inserts at the end of the guild's list. Without the casts PostgreSQL reads $1 as two types and refuses the query. */
 export async function insertType(guildId: string, data: NewType): Promise<TypeRow> {
     const result = await query<TypeRow>(
         `INSERT INTO tk_types (guild_id, position, name, emoji, description, color, enabled, staff_role_ids, category_id,
                                author_perms, questions, welcome_message, mention_mode, mention_role_ids)
-         VALUES ($1, COALESCE((SELECT MAX(position) + 1 FROM tk_types WHERE guild_id = $1), 0),
+         VALUES ($1::text, COALESCE((SELECT MAX(position) + 1 FROM tk_types WHERE guild_id = $1::text), 0),
                  $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          RETURNING *`,
         [

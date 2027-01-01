@@ -11,9 +11,10 @@ export async function listTemplates(guildId: string): Promise<WarnTemplate[]> {
 /** Adds (`number` null, takes the next free number) or replaces a template. */
 export async function saveTemplate(guildId: string, template: { number: number | null; name: string; text: string }): Promise<void> {
     if (template.number === null) {
+        // Without the casts PostgreSQL reads $1 as two types and refuses the query.
         await query(
             `INSERT INTO mod_warn_templates (guild_id, number, name, text)
-             SELECT $1, COALESCE(MAX(number), 0) + 1, $2, $3 FROM mod_warn_templates WHERE guild_id = $1`,
+             SELECT $1::text, COALESCE(MAX(number), 0) + 1, $2, $3 FROM mod_warn_templates WHERE guild_id = $1::text`,
             [guildId, template.name, template.text],
         );
         return;
