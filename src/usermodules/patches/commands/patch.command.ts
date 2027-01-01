@@ -1,5 +1,5 @@
 import { SlashCommandBuilder } from "discord.js";
-import { type CommandContext, defineCommand } from "@/define";
+import { type CommandContext, defineCommand, ownerGuard } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { applyPatch, defaultPatchDeps, PATCHES, type PatchDeps } from "../services/patches.service";
@@ -23,7 +23,7 @@ export function buildPatchOptions() {
 export async function runPatch(ctx: CommandContext, deps: PatchDeps): Promise<void> {
     const name = ctx.args.getString("patch");
     if (!name) {
-        await ctx.open(patchesView(deps), undefined, { ephemeral: true });
+        await ctx.open({ ...patchesView(deps), allowed: ownerGuard }, undefined, { ephemeral: true });
         return;
     }
     await ctx.defer({ ephemeral: true });

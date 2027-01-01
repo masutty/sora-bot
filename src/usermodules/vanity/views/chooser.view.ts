@@ -39,7 +39,7 @@ export function chooserView(deps: ChooserDeps) {
         initial: (input) => ({ ...input, page: 0, note: null }),
         render: (s, kit) => {
             const container = new ContainerBuilder().setAccentColor(ACCENT);
-            container.addTextDisplayComponents((td) => td.setContent("**Vanity roles**"));
+            container.addTextDisplayComponents((td) => td.setContent("## Vanity roles"));
             if (s.unreachable.length) container.addTextDisplayComponents((td) => td.setContent(unreachableLine(s.unreachable)));
             const page = pageRoles(s);
             if (page.length > 0)
@@ -61,10 +61,15 @@ export function chooserView(deps: ChooserDeps) {
             const pages = pagesOf(s);
             return {
                 flags: MessageFlags.IsComponentsV2,
-                components: pages > 1 ? [container, paginationRow(kit, s.page, pages)] : [container],
+                components: [
+                    container,
+                    ...(pages > 1 ? [paginationRow(kit, s.page, pages)] : []),
+                    kit.row(kit.button("close", (b) => b.setLabel("Close"))),
+                ],
             };
         },
         on: {
+            close: (c) => c.done(),
             ...paginationHandlers<ChooserState>({ pages: pagesOf }),
             roles: async (c) => {
                 const ids = pageRoles(c.state).map((r) => r.id);

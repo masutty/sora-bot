@@ -8,12 +8,14 @@ import { newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
 import { MODULE_OFF } from "../component/component-router";
 import { checkGuards } from "../guards";
+import { commandCooldown, cooldownText, slowDownText, takeCommandSlot, takeCooldown } from "../limits/cooldown";
 import { botBanReply } from "../moderation/bot-ban";
 import { isCommandEnabled, isOffBotWide } from "../modules/module-state";
 import {
     type CommandContext,
     type CommandMode,
     cachedMember,
+    canAnswerIn,
     createPrefixContext,
     createSlashContext,
     type ReplyPayload,
@@ -71,6 +73,9 @@ async function withReplyUser(command: CommandDefinition, message: Message, raw: 
 
 const GUILD_ONLY = "This command only works in a server.";
 
+/** What someone who isn't a bot owner gets for a bot owner's command: the same as for a name that doesn't exist. */
+const isUnknownTo = (def: CommandDefinition, userId: string) => def.botOwnerOnly === true && !config.bot.ownerIds.includes(userId);
+
 /** Everything after "the command was found" - identical for both modes, driven by command-dispatch's pure rules. */
 async function dispatch(
     def: CommandDefinition,
@@ -117,6 +122,17 @@ async function dispatch(
                 : `a prefix command: \`${ctx.guild ? await getGuildPrefix(ctx.guild.id) : config.bot.defaultPrefix}${path}\``;
         await ctx.reply(errorReply(`This command is only available as ${where}.`), { ephemeral: true });
         return;
+    }
+
+    // Last, so a use that was refused above costs nothing.
+    const rule = commandCooldown(def, key);
+    if (rule) {
+        const verdict = takeCooldown(rule, { userId: ctx.user.id, guildId: ctx.guild?.id });
+        if (!verdict.ok) {
+            // Prefix hears it once. An interaction always needs an answer.
+            if (mode === "slash" || verdict.first) await ctx.reply(errorReply(cooldownText(rule, verdict.waitMs)), { ephemeral: true });
+            return;
+        }
     }
 
     const handler = selectHandler(def, mode);
@@ -224,11 +240,22 @@ export function registerCommandHandlers(client: BotClient): void {
 
         const command = client.commands.get(commandName.toLowerCase());
         if (!command) return;
+        if (isUnknownTo(command, message.author.id)) return;
         // Silent, like an unknown name: another bot may own this command here.
         if (!isCommandEnabled(command, message.guild.id)) return;
         // A slash-only command (or a context-menu entry) doesn't exist on prefix at all - ignored like an unknown name.
         if (effectiveMode(command, null) === "slash") return;
         if (selectHandler(command, "prefix").kind === "none") return; // Command doesn't support prefix
+
+        // Before anything that asks Discord or the database, and also for a command that is then refused: that answer costs the same.
+        const slot = takeCommandSlot(message.author.id);
+        if (!slot.ok) {
+            if (!slot.first || !canAnswerIn(message)) return;
+            await createPrefixContext(message, new PrefixArgs([], [], message.guild, client), client, prefix)
+                .reply(errorReply(slowDownText(slot.waitMs)), { ephemeral: true, ttlMs: config.ui.slowDownNoticeMs })
+                .catch(() => {});
+            return;
+        }
 
         const rawArgs = await withReplyUser(command, message, typedArgs);
         const namedOnly = new Set(command.prefixNamedOnly);
@@ -242,7 +269,7 @@ export function registerCommandHandlers(client: BotClient): void {
                 guildId: guild.id,
                 prefix,
                 command: command.name,
-                send: async (payload) => channel.isSendable() && (await channel.send(payload)),
+                send: async (payload) => channel.isSendable() && canAnswerIn(message) && (await channel.send(payload)),
             });
         const ctx: CommandContext = createPrefixContext(message, args, client, prefix, {
             onFirstReply: () => {
@@ -304,7 +331,7 @@ export function registerCommandHandlers(client: BotClient): void {
 
         const command = client.commands.get(interaction.commandName);
         const menu = interaction.isUserContextMenuCommand() ? "user" : interaction.isMessageContextMenuCommand() ? "message" : undefined;
-        if (!command || command.contextMenu !== menu) {
+        if (!command || command.contextMenu !== menu || isUnknownTo(command, interaction.user.id)) {
             const unknown = errorReply("Unknown command.");
             await interaction.reply({ ...unknown, flags: unknown.flags | MessageFlags.Ephemeral });
             return;
@@ -314,6 +341,13 @@ export function registerCommandHandlers(client: BotClient): void {
         if (!isCommandEnabled(command, interaction.guildId)) {
             const off = errorReply(isOffBotWide(command.cog) ? "This command is turned off." : MODULE_OFF);
             await interaction.reply({ ...off, flags: off.flags | MessageFlags.Ephemeral });
+            return;
+        }
+
+        const slot = takeCommandSlot(interaction.user.id);
+        if (!slot.ok) {
+            const slow = errorReply(slowDownText(slot.waitMs));
+            await interaction.reply({ ...slow, flags: slow.flags | MessageFlags.Ephemeral }).catch(() => {});
             return;
         }
 

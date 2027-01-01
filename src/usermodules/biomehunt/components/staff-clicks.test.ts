@@ -6,7 +6,6 @@ import type { ShopDeps } from "../services/shop.service";
 import { cacheStaffRoles } from "../services/staff.service";
 import { VoteStatus } from "../types";
 import { guideFor } from "../views/onboarding.open";
-import { purchaseCardView } from "../views/shop-purchase.view";
 import { biomeVoteComponent } from "./biome-vote.component";
 import { pauseNoticeComponent } from "./pause-notice.component";
 import { shopManageComponent } from "./shop-manage.component";
@@ -74,25 +73,6 @@ test("a moderator can't manage purchases or use the welcome buttons", async () =
     const welcome = click(["m"]);
     await welcomeComponent().handle(welcome.interaction, ["setup"], client);
     expect(JSON.stringify(welcome.said)).toContain("Only administrators");
-
-    const purchase = {
-        code: "K7Q2MX",
-        kind: "manual",
-        status: "pending",
-        created_at: new Date(),
-        buyer_discord_id: "b",
-        item_name: "x",
-        price: 1,
-    };
-    const fake = createFakeViewTransport();
-    void fake.run(
-        purchaseCardView({ getPurchaseByCode: async () => purchase } as never),
-        { guildId: "g", code: "K7Q2MX", fromMenu: false },
-        "u",
-    );
-    await fake.flush();
-    await fake.emit({ ...fake.click("deliver", "u"), raw: click(["m"]).interaction });
-    expect(fake.notifies.at(-1)?.content).toContain("Only admins");
 });
 
 test("an open guide checks access again on every menu", async () => {
@@ -112,8 +92,8 @@ test("an open guide checks access again on every menu", async () => {
     await fake.flush();
     await fake.emit(fake.click("menu:setup", "u"));
     expect(fake.notifies).toHaveLength(1);
-    roles = [];
     await fake.emit(fake.click("tab:mod", "u"));
+    roles = [];
     await fake.emit(fake.click("menu:review", "u"));
     expect(fake.notifies).toHaveLength(2);
     expect(fake.notifies.at(-1)?.content).toContain("no longer have access");

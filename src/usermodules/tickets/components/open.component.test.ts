@@ -1,9 +1,12 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
 import { MessageFlags, TextDisplayBuilder } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { cooldownStore } from "@/core/limits/cooldown-store";
 import type { OpenInput, OpenResult } from "../services/ticket.service";
 import type { Question, TypeRow } from "../types";
 import { type OpenComponentDeps, openComponent, pickComponent } from "./open.component";
+
+beforeEach(() => cooldownStore.clear());
 
 const question = (label: string, extra: Partial<Question> = {}): Question => ({ label, required: true, long: false, ...extra });
 const type = (extra: Partial<TypeRow> = {}) =>
@@ -11,7 +14,16 @@ const type = (extra: Partial<TypeRow> = {}) =>
 
 const text = (arg: unknown) => JSON.stringify((arg as { components: { toJSON(): unknown }[] }).components.map((c) => c.toJSON()));
 
-function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: boolean; panel?: boolean; editFails?: boolean } = {}) {
+function setup(
+    opts: {
+        type?: TypeRow | null;
+        result?: OpenResult;
+        submit?: boolean;
+        panel?: boolean;
+        editFails?: boolean;
+        updateFails?: boolean;
+    } = {},
+) {
     const calls: [string, unknown][] = [];
     const opened: OpenInput[] = [];
     const panelComponents = [new TextDisplayBuilder().setContent("PANEL")];
@@ -22,8 +34,13 @@ function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: bool
             opened.push(input);
             return opts.result ?? { ok: true, channelId: "chan", ticketId: 1, number: 7 };
         },
+        waitForModal: async () => (opts.submit === false ? null : (submit as never)),
     };
     const rec = (name: string) => async (arg?: unknown) => void calls.push([name, arg]);
+    const update = (name: string) => async (arg: unknown) => {
+        calls.push([name, arg]);
+        if (opts.updateFails) throw new Error("Invalid Form Body");
+    };
     const submit = {
         customId: "",
         user: { id: "u" },
@@ -32,7 +49,7 @@ function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: bool
         deferReply: rec("submit.deferReply"),
         editReply: rec("submit.editReply"),
         followUp: rec("submit.followUp"),
-        update: rec("submit.update"),
+        update: update("submit.update"),
         deferUpdate: rec("submit.deferUpdate"),
     };
     const interaction = {
@@ -43,7 +60,7 @@ function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: bool
         isButton: () => true,
         isStringSelectMenu: () => true,
         reply: rec("reply"),
-        update: rec("update"),
+        update: update("update"),
         deferUpdate: rec("deferUpdate"),
         deferReply: rec("deferReply"),
         editReply: rec("editReply"),
@@ -58,7 +75,6 @@ function setup(opts: { type?: TypeRow | null; result?: OpenResult; submit?: bool
             submit.customId = m.custom_id;
             calls.push(["showModal", m]);
         },
-        awaitModalSubmit: async () => (opts.submit === false ? Promise.reject(new Error("timeout")) : submit),
     };
     return { deps, interaction, calls, opened, panelComponents };
 }
@@ -148,4 +164,40 @@ test("a button with a form does not touch the panel message", async () => {
     const { deps, interaction, calls } = setup({ type: type({ questions: [question("What")] }) });
     await openComponent(deps).handle(interaction as never, ["5", "3"], {} as BotClient);
     expect(names(calls)).not.toContain("message.edit");
+});
+
+test("a panel Discord refuses to take back still opens the ticket, with or without a form", async () => {
+    for (const questions of [[], [question("What")]]) {
+        const { deps, interaction, calls, opened } = setup({ type: type({ questions }), updateFails: true });
+        await pickComponent(deps).handle(interaction as never, ["5"], {} as BotClient);
+        expect(
+            names(calls)
+                .slice(-3)
+                .map((n) => n.replace("submit.", "")),
+        ).toEqual(["update", "deferUpdate", "followUp"]);
+        expect(opened).toHaveLength(1);
+    }
+});
+
+test("the button and the select share one cooldown, and a select over it is still reset", async () => {
+    cooldownStore.clear();
+    const button = setup();
+    for (let i = 0; i < 2; i++) await openComponent(button.deps).handle(button.interaction as never, ["5", "3"], {} as BotClient);
+    const select = setup();
+    await pickComponent(select.deps).handle(select.interaction as never, ["5"], {} as BotClient);
+    expect([button.opened.length, select.opened.length]).toEqual([2, 0]);
+    expect(names(select.calls)).toEqual(["update", "followUp"]);
+    expect(text(select.calls[1][1])).toContain("You just used this. Try again in");
+});
+
+test("a dismissed form costs nothing, and over the limit no form opens", async () => {
+    cooldownStore.clear();
+    const asks = { type: type({ questions: [question("Invoice")] }) };
+    const dismissed = setup({ ...asks, submit: false });
+    for (let i = 0; i < 4; i++) await openComponent(dismissed.deps).handle(dismissed.interaction as never, ["5", "3"], {} as BotClient);
+    expect(names(dismissed.calls).filter((n) => n === "showModal")).toHaveLength(4);
+    const sent = setup(asks);
+    for (let i = 0; i < 3; i++) await openComponent(sent.deps).handle(sent.interaction as never, ["5", "3"], {} as BotClient);
+    expect(sent.opened).toHaveLength(2);
+    expect(names(sent.calls).filter((n) => n === "showModal")).toHaveLength(2);
 });

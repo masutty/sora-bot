@@ -1,5 +1,4 @@
 import { query } from "@/database/connection";
-import { settings } from "../settings";
 import type { GuildRow, LogEvent } from "../types";
 import { buildSet } from "./sql";
 
@@ -42,6 +41,16 @@ export async function getGuild(guildId: string): Promise<GuildRow> {
     return result.rows[0] ?? defaultGuild(guildId);
 }
 
+/** Every role that is ticket staff here: Ticket Admins, server staff, and the staff of each type, turned off or not. */
+export async function listStaffRoleIds(guildId: string): Promise<string[]> {
+    const result = await query<{ role_id: string }>(
+        `SELECT unnest(admin_role_ids || staff_role_ids) AS role_id FROM tk_guilds WHERE guild_id = $1
+         UNION SELECT unnest(staff_role_ids) FROM tk_types WHERE guild_id = $1`,
+        [guildId],
+    );
+    return result.rows.map((row) => row.role_id);
+}
+
 /** True once a row exists, i.e. an admin saved settings or ran setup. */
 export async function isGuildConfigured(guildId: string): Promise<boolean> {
     const result = await query(`SELECT 1 FROM tk_guilds WHERE guild_id = $1`, [guildId]);
@@ -74,5 +83,3 @@ export async function allocateNumber(guildId: string): Promise<number> {
     );
     return (result.rows[0] as { number: number }).number;
 }
-
-export const clampMaxOpen = (n: number): number => Math.min(Math.max(Math.trunc(n), 1), settings.maxOpenPerUserCap);

@@ -9,7 +9,7 @@ export const REWARD_BY_CATEGORY: Record<Exclude<BiomeCategory, "admin">, { seeds
 };
 
 /** Cumulative XP required to REACH level `n` (n=1 is the starting level, requires 0 XP). Quadratic: early levels come fast, later ones stretch out. Pure/derived - there is no stored `level` column anywhere. */
-export function xpForLevel(n: number): number {
+function xpForLevel(n: number): number {
     if (n <= 1) return 0;
     return 50 * (n - 1) * (n - 1);
 }

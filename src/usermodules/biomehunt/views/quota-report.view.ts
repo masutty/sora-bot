@@ -5,7 +5,7 @@ import { hitCount, type QuotaDayReport, type QuotaMember } from "../services/quo
 import { formatHm, formatLeft, WEEK_GROUPS, type WeekGroup, type WeekMember, type WeekReport } from "../services/weekly-minimum.service";
 
 /** Members per page - with a mention and a time each, far under Discord's 4000-character text limit. */
-export const QUOTA_MEMBERS_PER_PAGE = 20;
+const QUOTA_MEMBERS_PER_PAGE = 20;
 
 export type QuotaDay = "today" | "yesterday";
 export type QuotaWeek = "week" | "lastWeek";
@@ -32,8 +32,8 @@ export function quotaPageCount(report: { members: unknown[] }): number {
 const memberLine = (m: QuotaMember) => `> \`${formatHmFixed(m.activeSeconds)}\` <@${m.discordUserId}>`;
 
 /**
- * One page of the member list (most active first), split into labelled groups - "- `✅ Hit · N`" then
- * "- `⏳ Not yet · N`" (or "❌ Missed" once the day is over), members quoted under each, one per line.
+ * One page of the member list (most active first), split into labelled groups - "- `✅ Hit: N`" then
+ * "- `⏳ Not yet: N`" (or "❌ Missed" once the day is over), members quoted under each, one per line.
  * A group's label shows on every page that has some of its members, always with the group's full count.
  * One text block per group, so Discord puts a gap between them.
  */
@@ -46,10 +46,10 @@ function memberPage(members: QuotaMember[], target: number, page: number, inProg
     const pageMisses = slice.filter((m) => m.activeSeconds < target);
 
     const blocks: string[] = [];
-    if (pageHits.length > 0) blocks.push(`- \`✅ Hit · ${hits}\`\n${pageHits.map(memberLine).join("\n")}`);
+    if (pageHits.length > 0) blocks.push(`- \`✅ Hit: ${hits}\`\n${pageHits.map(memberLine).join("\n")}`);
     if (pageMisses.length > 0) {
         const label = inProgress ? "⏳ Not yet" : "❌ Missed";
-        blocks.push(`- \`${label} · ${members.length - hits}\`\n${pageMisses.map(memberLine).join("\n")}`);
+        blocks.push(`- \`${label}: ${members.length - hits}\`\n${pageMisses.map(memberLine).join("\n")}`);
     }
     return blocks;
 }
@@ -60,13 +60,13 @@ export function buildQuotaDayContainer(report: QuotaDayReport, label: string, ro
     // The window's last minute, so it reads "21:00 to 20:59" instead of ending on the next day's start.
     const displayEnd = unix(new Date(report.end.getTime() - 60_000));
     container.addTextDisplayComponents((td) =>
-        td.setContent(`## Quotas · ${label}\n> -# from <t:${unix(report.start)}:f> to <t:${displayEnd}:f>`),
+        td.setContent(`## Quotas, ${label.toLowerCase()}\n> -# from <t:${unix(report.start)}:f> to <t:${displayEnd}:f>`),
     );
     addDivider(container);
 
     const role = report.roles[roleIndex];
     if (!role) {
-        container.addTextDisplayComponents((td) => td.setContent("-# No quota roles configured - create one with `/admin quotas`."));
+        container.addTextDisplayComponents((td) => td.setContent("There are no quotas. Create one in `/admin quotas`."));
         return container;
     }
 

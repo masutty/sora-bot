@@ -10,7 +10,9 @@ import {
     TextInputStyle,
 } from "discord.js";
 import { NO_PINGS } from "@/utils/format";
+import { takeClickSlot } from "../limits/cooldown";
 import { type Answerable, createInteractionAnswers } from "./interaction-answers";
+import { waitForModal } from "./modal-waits";
 import { markViewClosed, markViewListening } from "./orphan-click";
 import type { ModalSpec, ViewPayload } from "./view";
 import type { ComponentEvent, TextEvent, ViewTransport } from "./view-engine";
@@ -104,7 +106,8 @@ export function createDiscordTransport(message: Message, opts: DiscordTransportO
             onEvent = receiver;
             if (closed || components) return;
             const collector = message.createMessageComponentCollector();
-            collector.on("collect", (i) => void onEvent?.(componentEvent(i)));
+            // Over the click limit: the component router, which gets every click too, answers it.
+            collector.on("collect", (i) => void (takeClickSlot(i).ok && onEvent?.(componentEvent(i))));
             components = collector;
             markViewListening(message.id);
         },
@@ -158,41 +161,18 @@ export function createDiscordTransport(message: Message, opts: DiscordTransportO
                 await answers.acknowledge(asAnswerable(clicked)).catch(() => {});
                 throw err;
             }
-            const submitted = clicked
-                .awaitModalSubmit({ filter: (s) => s.customId === customId && s.user.id === e.userId, time: timeoutMs })
-                .then((submit) => {
-                    const values: Record<string, string> = {};
-                    for (const f of spec.fields) values[f.key] = submit.fields.getTextInputValue(f.key);
-                    return { values, ack: componentEvent(submit) };
-                })
-                // Timed out (or its collector ended): to the engine, the modal was closed.
-                .catch(() => null);
-            // awaitModalSubmit can't be stopped from outside: a cancel (signal / close) resolves
-            // null at once, and a submit that still arrives is acknowledged here, never left unanswered.
-            return new Promise((resolve) => {
-                let settled = false;
-                const cancel = () => {
-                    if (settled) return;
-                    settled = true;
-                    modalWaits.delete(cancel);
-                    resolve(null);
-                };
-                if (closed || signal?.aborted) cancel();
-                else {
-                    modalWaits.add(cancel);
-                    signal?.addEventListener("abort", cancel, { once: true });
-                }
-                void submitted.then((res) => {
-                    signal?.removeEventListener("abort", cancel);
-                    if (settled) {
-                        if (res) void answers.acknowledge(asAnswerable(res.ack.raw)).catch(() => {});
-                        return;
-                    }
-                    settled = true;
-                    modalWaits.delete(cancel);
-                    resolve(res);
-                });
-            });
+            const controller = new AbortController();
+            const cancel = () => controller.abort();
+            if (closed || signal?.aborted) return null;
+            modalWaits.add(cancel);
+            signal?.addEventListener("abort", cancel, { once: true });
+            const submit = await waitForModal(customId, e.userId, timeoutMs, controller.signal);
+            signal?.removeEventListener("abort", cancel);
+            modalWaits.delete(cancel);
+            if (!submit) return null;
+            const values: Record<string, string> = {};
+            for (const f of spec.fields) values[f.key] = submit.fields.getTextInputValue(f.key);
+            return { values, ack: componentEvent(submit) };
         },
 
         async deleteText(e) {

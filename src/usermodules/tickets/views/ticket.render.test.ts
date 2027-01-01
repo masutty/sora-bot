@@ -114,4 +114,11 @@ describe("buildTicketMessage", () => {
         expect(t).toContain("**Priority:** Urgent");
         expect(t).toContain("**Order**\\n> line 1\\n> line 2");
     });
+
+    test("an answer can't add headings or hide where a link goes", () => {
+        const t = text(
+            buildTicketMessage(ticket({ answers: [{ label: "Order", value: "# Big\n[bank](https://evil.test)" }] }), type, guild, opts),
+        );
+        expect(t).toContain("> \\\\# Big\\n> [bank]\\\\(https://evil.test)");
+    });
 });

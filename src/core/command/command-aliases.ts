@@ -1,5 +1,6 @@
 import type { RESTPostAPIChatInputApplicationCommandsJSONBody } from "discord.js";
 import type { CommandDefinition } from "../../types";
+import { commandCooldown } from "../limits/cooldown";
 import type { CommandContext } from "./command-context";
 import { type RawOption, SUB_COMMAND } from "./command-dispatch";
 
@@ -23,7 +24,7 @@ export function aliasCommands(def: CommandDefinition): CommandDefinition[] {
         const sub = subs.find((s) => s.name === subcommand);
         if (!sub) throw new Error(`/${def.name}: alias "${name}" matches no subcommand`);
         const body = { ...json, name, description: sub.description, options: sub.options ?? [] };
-        const { aliases: _aliases, subcommandModes, onMissingSubcommand: _onMissing, ...rest } = def;
+        const { aliases: _aliases, subcommandModes, subcommandCooldowns: _cooldowns, onMissingSubcommand: _onMissing, ...rest } = def;
         return {
             ...rest,
             name,
@@ -31,6 +32,8 @@ export function aliasCommands(def: CommandDefinition): CommandDefinition[] {
             // Every reader of `options` only calls `toJSON()`: registration, prefix parsing, usage, guards.
             options: { toJSON: () => body } as unknown as CommandDefinition["options"],
             modes: subcommandModes?.[subcommand] ?? def.modes,
+            // With the key of the real subcommand, so the alias is no second chance.
+            cooldown: commandCooldown(def, subcommand) ?? undefined,
             showOnHelp: false,
             run: (ctx: CommandContext) =>
                 run({ ...ctx, args: { ...ctx.args, getSubcommand: () => subcommand, getSubcommandGroup: () => null } }),

@@ -1,6 +1,7 @@
 import { ComponentType } from "discord.js";
 import { Logger } from "@/utils/logging";
 import { isNormalBiome } from "../constants/biomes.constants";
+import { settings } from "../settings";
 import type { ParsedEvent } from "../types";
 import { detectMacroParser } from "./macro-parser.registry";
 import { readMerchant } from "./merchant.reader";
@@ -10,6 +11,7 @@ const logger = new Logger("biomehunt.macro-parsers.webhook-event");
 
 export interface WebhookMessageLike {
     webhookId: string | null;
+    channelId?: string;
     embeds: ReadonlyArray<EmbedLike>;
 
     /** Some macros (e.g. Multiscope) attach the private server join link as a Link button instead of embed text. */
@@ -114,6 +116,21 @@ export interface MessageInspection {
     checkpoint: Checkpoint | null;
 }
 
+/** Channel (or webhook) -> when its unknown macro was last logged. */
+const unknownLoggedAt = new Map<string, number>();
+
+/** Every message of an unknown macro gets here, and its text is the member's own: one short line per channel now and then is enough. */
+function logUnknownMacro(message: WebhookMessageLike, embed: EmbedLike): void {
+    const { unknownEveryMs, maxChars } = settings.macroLog;
+    const now = Date.now();
+    const key = message.channelId ?? message.webhookId ?? "";
+    if (now - (unknownLoggedAt.get(key) ?? Number.NEGATIVE_INFINITY) < unknownEveryMs) return;
+    for (const [other, at] of unknownLoggedAt) if (now - at >= unknownEveryMs) unknownLoggedAt.delete(other);
+    unknownLoggedAt.set(key, now);
+    const signature = signatureOf(embed).replace(/\s+/g, " ").slice(0, maxChars);
+    logger.warn(`Webhook ${message.webhookId} in channel ${message.channelId ?? "?"} has unknown macro type: ${signature}`);
+}
+
 /** The one parse path: detection reads `event` and `checkpoint`, `/owner parse` shows the rest. */
 export function inspectMessage(message: WebhookMessageLike): MessageInspection {
     const embed = embedOf(message);
@@ -124,9 +141,7 @@ export function inspectMessage(message: WebhookMessageLike): MessageInspection {
     const parser = detectMacroParser(signatureOf(embed));
     logger.verbose(`Detected macro type: ${parser.id ?? "undefined?"}`);
 
-    if (parser.id === "unknown") {
-        logger.warn(`Webhook ${message.webhookId} has unknown macro type: ${signatureOf(embed)}`);
-    }
+    if (parser.id === "unknown") logUnknownMacro(message, embed);
 
     const steps: ExtractionStep[] = [];
     const { biome, eventType } = parser.extractBiome(embed, steps);

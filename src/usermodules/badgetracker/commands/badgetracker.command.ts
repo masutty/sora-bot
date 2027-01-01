@@ -1,6 +1,6 @@
 import type { MessageCreateOptions } from "discord.js";
-import { ChannelType, SlashCommandBuilder } from "discord.js";
-import { defineCommand, type GuildCommandContext } from "@/define";
+import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { defineCommand, type GuildCommandContext, memberGuard, useCooldown } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
 import { parseBadgeInput } from "../services/badge-input";
@@ -8,6 +8,7 @@ import { formatHexColor, parseHexColor } from "../services/color";
 import { type SendResult, sendPost } from "../services/poller.service";
 import { canMention, type PostStatus, postStatus } from "../services/post-status";
 import { defaultTrackerConfig, type TrackerConfig } from "../services/tracker-config.service";
+import { settings } from "../settings";
 import { BadgeTrackerError } from "../types";
 import { buildTestPost } from "../views/award-post";
 import { defaultTrackerViewDeps, renderOverviewReadOnly, trackerSettingsView } from "../views/settings.view";
@@ -144,7 +145,8 @@ export async function runBadgeTracker(ctx: GuildCommandContext, deps: BadgeTrack
     if (sub === "settings") {
         await ctx.defer();
         await config.ensureDefaults(guildId);
-        await ctx.open(trackerSettingsView(defaultTrackerViewDeps(ctx.client, ctx.guild, ctx.user.id)), undefined);
+        const view = trackerSettingsView(defaultTrackerViewDeps(ctx.client, ctx.guild, ctx.user.id));
+        await ctx.open({ ...view, allowed: memberGuard(ctx.guild, PermissionFlagsBits.Administrator) }, undefined);
         return;
     }
 
@@ -158,6 +160,7 @@ export async function runBadgeTracker(ctx: GuildCommandContext, deps: BadgeTrack
                 await ctx.reply(cannotPing(role.id));
                 return;
             }
+            useCooldown(settings.previewCooldown, { userId: ctx.user.id, guildId });
             const preview = await config.previewBadge(guildId, ctx.args.getString("id", true));
             await config.trackBadge(guildId, preview, role?.id ?? null);
             await ctx.reply(quietSuccess(`Now tracking **${preview.badge.name}**.`));
@@ -226,6 +229,7 @@ export default defineCommand({
     category: CommandCategory.ADMIN,
     adminOnly: true,
     guildOnly: true,
+    subcommandCooldowns: { test: settings.testCooldown },
     options: buildBadgeTrackerOptions(),
 
     async run(ctx) {

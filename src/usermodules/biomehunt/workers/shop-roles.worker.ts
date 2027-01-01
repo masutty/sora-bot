@@ -1,16 +1,13 @@
 import type { GuildMember } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
+import { createFairRunner } from "@/utils/fair-runner";
 import { Logger } from "@/utils/logging";
+import type { DueBatch } from "../repository/fair-due.repository";
+import { mayGiveRole, reportHeldRoleIn } from "../services/role-approval.service";
 import { settings } from "../settings";
 
 const logger = new Logger("biomehunt.workers.shop-roles");
-
-/** Grants handled per tick, and how many due rows are read to find them (failing ones are skipped, not dropped). */
-const HANDLED_PER_TICK = 50;
-const DUE_READ = 200;
-/** A grant whose removal failed is left alone this long. */
-const RETRY_AFTER_MS = 10 * 60_000;
 
 /** Unknown Guild, Unknown Member, Unknown Role, Unknown User - the role can't be on the member any more. */
 const GONE_CODES = new Set([10004, 10007, 10011, 10013]);
@@ -20,7 +17,7 @@ type DueGrant = { guildId: string; discordUserId: string; roleId: string };
 /** What a tick needs from the database and Discord, injected so tests use neither. */
 export interface ShopRolesDeps {
     now(): Date;
-    getDueGrants(now: Date, limit: number): Promise<DueGrant[]>;
+    getDueGrants(batch: DueBatch): Promise<DueGrant[]>;
     getActiveGrantEnd(guildId: string, discordUserId: string, roleId: string, now: Date): Promise<Date | null>;
     /** Deletes the grant only if it is still over; false when a renewal beat it or a refund already deleted it. */
     deleteGrant(guildId: string, discordUserId: string, roleId: string, now: Date): Promise<boolean>;
@@ -33,39 +30,27 @@ const asError = (err: unknown) => (err instanceof Error ? err : new Error(String
 
 /** Builds the tick: takes back the roles whose time ran out, never one that was renewed meanwhile. */
 export function createShopRolesTick(deps: ShopRolesDeps): () => Promise<void> {
-    /** Grant key -> when to try again. Lives in memory, so a restart tries everything once more. */
-    const retryAt = new Map<string, number>();
+    const { perGuild, total } = settings.queues.shopRoles;
+    const runner = createFairRunner({ ...settings.queues.shopRoles, now: () => deps.now().getTime() });
     return async () => {
         const now = deps.now();
-        for (const [key, at] of retryAt) if (at <= now.getTime()) retryAt.delete(key);
-        const due = await deps.getDueGrants(now, DUE_READ);
-
-        let handled = 0;
-        for (const grant of due) {
-            if (handled >= HANDLED_PER_TICK) break;
-            const { guildId, discordUserId, roleId } = grant;
-            const key = `${guildId}:${discordUserId}:${roleId}`;
-            if (retryAt.has(key)) continue;
-            handled++;
-            try {
+        await runner.run(
+            await deps.getDueGrants({ now, perGuild, total, skip: runner.skip() }),
+            (g) => ({ guildId: g.guildId, key: `${g.guildId}:${g.discordUserId}:${g.roleId}` }),
+            async ({ guildId, discordUserId, roleId }) => {
                 // A renewal since getDueGrants makes the grant active again: leave the role alone.
-                if (await deps.getActiveGrantEnd(guildId, discordUserId, roleId, now)) continue;
+                if (await deps.getActiveGrantEnd(guildId, discordUserId, roleId, now)) return;
 
-                const result = await deps.removeRole(guildId, discordUserId, roleId);
-                if (result === "failed") {
-                    retryAt.set(key, now.getTime() + RETRY_AFTER_MS); // keep the row, try again later
-                    continue;
-                }
+                // Failed: keep the row, try again later.
+                if ((await deps.removeRole(guildId, discordUserId, roleId)) === "failed") return "later";
 
                 if (!(await deps.deleteGrant(guildId, discordUserId, roleId, now))) {
                     // The row did not go: a renewal bought meanwhile (give the role back) or a refund deleted it (nothing to give back).
                     if (await deps.getActiveGrantEnd(guildId, discordUserId, roleId, now))
                         await deps.addRole(guildId, discordUserId, roleId);
                 }
-            } catch (err) {
-                logger.error(asError(err), { guild: guildId, user: discordUserId, role: roleId });
-            }
-        }
+            },
+        );
     };
 }
 
@@ -94,6 +79,10 @@ function discordDeps(client: BotClient) {
             }
         },
         async addRole(guildId: string, discordUserId: string, roleId: string): Promise<void> {
+            if (!(await mayGiveRole(guildId, roleId, "shop"))) {
+                await reportHeldRoleIn(client, guildId, roleId, "shop");
+                return;
+            }
             const member = await client.guilds.cache.get(guildId)?.members.fetch(discordUserId);
             await member?.roles.add(roleId, "Shop: timed role renewed");
         },
@@ -113,14 +102,19 @@ async function defaultDeps(client: BotClient): Promise<ShopRolesDeps> {
 }
 
 /** Gives a returning member every running timed role back for the time left. Errors are logged, never thrown. */
-export async function regrantOnJoin(member: GuildMember, deps?: RegrantDeps): Promise<void> {
+export async function regrantOnJoin(member: GuildMember, deps: Partial<RegrantDeps> = {}): Promise<void> {
     try {
-        const d: RegrantDeps = deps ?? {
+        const d: RegrantDeps = {
             now: () => new Date(),
-            getMemberActiveGrants: (await import("../repository/purchases.repository")).getMemberActiveGrants,
-            addRole: async (_guildId, _discordUserId, roleId) => {
+            getMemberActiveGrants: deps.getMemberActiveGrants ?? (await import("../repository/purchases.repository")).getMemberActiveGrants,
+            addRole: async (guildId, _discordUserId, roleId) => {
+                if (!(await mayGiveRole(guildId, roleId, "shop"))) {
+                    await reportHeldRoleIn(member.client as BotClient, guildId, roleId, "shop");
+                    return;
+                }
                 await member.roles.add(roleId, "Shop: timed role kept after rejoin");
             },
+            ...deps,
         };
         const grants = await d.getMemberActiveGrants(member.guild.id, member.id, d.now());
         for (const { roleId } of grants) {

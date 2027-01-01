@@ -9,8 +9,10 @@ export { buildHelpContainer } from "./core/command/command-usage";
 export type { PrefixArgs } from "./core/command/prefix-args";
 export { UserFacingError } from "./core/command/user-facing-error";
 export { type ComponentDefinition, defineComponent } from "./core/component/component-router";
+export { type CooldownActor, type CooldownRule, useCooldown } from "./core/limits/cooldown";
 export { isModuleEnabled } from "./core/modules/module-state";
 export { batchEta, type RoleBatchResult, type RoleChange, roleBatchBacklog, runRoleBatch } from "./core/roles/role-batch";
+export { handOutProblem, isStaffRole, type StaffRoleReader } from "./core/roles/staff-roles";
 export { type ConfirmField, type ConfirmOptions, type ConfirmState, confirm } from "./core/view/confirm";
 export {
     /** TEST-ONLY: an in-memory View transport + manual clock, to test a module's Views (`fake.run(view, input)`). */
@@ -18,17 +20,9 @@ export {
     type FakeTransport as FakeViewTransport,
     type ManualClock as FakeViewClock,
 } from "./core/view/fake-transport";
-export {
-    type FlowOptions,
-    type FlowState,
-    type FlowStep,
-    flow,
-    type NavRowOptions,
-    navHandlers,
-    navRow,
-    type StepResult,
-} from "./core/view/flow";
 export { addDivider, addItems, type Item } from "./core/view/item-list";
+export { memberGuard, ownerGuard } from "./core/view/member-guard";
+export { waitForModal } from "./core/view/modal-waits";
 export { type PaginateOptions, type PaginationHandlersOptions, paginate, paginationHandlers, paginationRow } from "./core/view/paginate";
 export { type RunViewOptions, runView } from "./core/view/run-view";
 export { type TabRender, type TabSpec, type TabsOptions, tabs } from "./core/view/tabs";

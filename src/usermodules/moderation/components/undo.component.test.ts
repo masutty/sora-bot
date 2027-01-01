@@ -10,7 +10,16 @@ const POSTED = Math.floor(NOW.getTime() / 1000) - 60;
 type Reply = { content?: string; flags?: unknown };
 
 async function click(
-    opts: { kind?: CaseKind; age?: number; perms?: bigint; ended?: boolean; roleId?: string; roles?: string[]; failWith?: Error } = {},
+    opts: {
+        kind?: CaseKind;
+        age?: number;
+        perms?: bigint;
+        ended?: boolean;
+        roleId?: string;
+        roles?: string[];
+        failWith?: Error;
+        permsAtSubmit?: bigint;
+    } = {},
 ) {
     const calls: Array<[string, unknown]> = [];
     const replies: Reply[] = [];
@@ -34,6 +43,7 @@ async function click(
         service: () =>
             ({ unwarn: record("unwarn"), unmute: record("unmute"), unban: record("unban"), untemprole: record("untemprole") }) as never,
     };
+    const perms = opts.perms ?? PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.BanMembers | PermissionFlagsBits.ManageRoles;
     const submit = {
         fields: { getTextInputValue: () => " because " },
         deferUpdate: async () => void calls.push(["deferUpdate", null]),
@@ -41,12 +51,13 @@ async function click(
         followUp: async (p: Reply) => void replies.push(p),
         editReply: async (p: unknown) => void updates.push(p),
         isFromMessage: () => true,
+        member: { roles: opts.roles ?? [] },
+        memberPermissions: { has: (p: bigint) => ((opts.permsAtSubmit ?? perms) & p) === p },
     };
     if (opts.failWith) {
         const error = opts.failWith;
         deps.service = () => ({ unwarn: async () => Promise.reject(error) }) as never;
     }
-    const perms = opts.perms ?? PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.BanMembers | PermissionFlagsBits.ManageRoles;
     const interaction = {
         id: "i1",
         guildId: "g",
@@ -71,7 +82,7 @@ async function click(
 
 test("after 12 hours the click only says it expired", async () => {
     const { calls, replies } = await click({ age: 12 * 3600 + 120 });
-    expect(replies[0]?.content).toBe("This button expired, so use `case AB12` instead.");
+    expect(replies[0]?.content).toBe("This button expired, so use `/case AB12` instead.");
     expect(replies[0]?.flags).toBe(MessageFlags.Ephemeral);
     expect(calls).toEqual([]);
 });
@@ -89,6 +100,12 @@ test("with a moderator role, the role holder or an Administrator may undo; nativ
     const refused = await click({ roleId: "r9", perms: PermissionFlagsBits.ModerateMembers | PermissionFlagsBits.BanMembers });
     expect(refused.replies[0]?.content).toContain("permission");
     expect(refused.calls).toEqual([]);
+});
+
+test("someone who lost the permission with the form open changes nothing", async () => {
+    const { calls, replies } = await click({ kind: "ban", permsAtSubmit: PermissionFlagsBits.ModerateMembers });
+    expect(calls.map((c) => c[0])).toEqual(["modal", "deferUpdate"]);
+    expect(replies.at(-1)?.content).toBe("You don't have permission to do that.");
 });
 
 test("an ended case gets a notice, no modal", async () => {

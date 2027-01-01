@@ -3,7 +3,9 @@ import { MessageFlags } from "discord.js";
 import { Logger } from "@/utils/logging";
 import { currentTrace } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
+import { cooldownStore } from "../limits/cooldown-store";
 import { registerToggle } from "../modules/module-state";
+import { waitForModal } from "../view/modal-waits";
 import {
     type ComponentDefinition,
     defineComponent,
@@ -11,12 +13,14 @@ import {
     dispatchModal,
     matchComponent,
     routeComponent,
+    routeModal,
     validateComponentPrefix,
 } from "./component-router";
 
 let logError: ReturnType<typeof spyOn>;
 
 beforeEach(() => {
+    cooldownStore.clear();
     logError = spyOn(Logger.prototype, "error").mockImplementation(() => {});
 });
 
@@ -259,4 +263,80 @@ test("dispatchModal runs handleModal, and leaves the modals of other components 
     expect(await dispatchModal(client, fakeInteraction("b:form:x:2").interaction as never)).toBe(true);
     expect(seen).toEqual([["x", "2"]]);
     expect(own.replies).toEqual([]);
+});
+
+/** Routes a submit; `during` runs while the router leaves a component time to answer its own form. */
+async function submitForm(customId: string, components: ComponentDefinition[] = [], during: (i: { deferred: boolean }) => void = () => {}) {
+    const { interaction } = fakeInteraction(customId);
+    const dead: string[] = [];
+    await routeModal(fakeClient({ mycog: { name: "mycog", components } }), interaction as never, {
+        answerOrphanModal: async (i) => void dead.push(i.customId),
+        wait: async () => during(interaction as never),
+    });
+    return { interaction, dead };
+}
+
+test("a form someone waits for goes to them only; once the wait is over it is answered as dead", async () => {
+    const waiting = waitForModal("view:1:modal:1", "u1", 60_000);
+    const { interaction, dead } = await submitForm("view:1:modal:1");
+    expect((await waiting) as unknown).toBe(interaction);
+    expect(dead).toEqual([]);
+    expect((await submitForm("view:1:modal:1")).dead).toEqual(["view:1:modal:1"]);
+});
+
+test("a form handled by a component is never answered as dead", async () => {
+    const seen: string[][] = [];
+    const own = defineComponent({ prefix: "mycog:form", handle: async () => {}, handleModal: async (_i, parts) => void seen.push(parts) });
+    expect((await submitForm("mycog:form:7", [own])).dead).toEqual([]);
+    expect(seen).toEqual([["7"]]);
+});
+
+test("a component that waits for its own form keeps it, unless it doesn't answer", async () => {
+    const own = defineComponent({ prefix: "mycog:form", handle: async () => {} });
+    const answered = await submitForm("mycog:form:7", [own], (i) => {
+        i.deferred = true;
+    });
+    expect(answered.dead).toEqual([]);
+    expect((await submitForm("mycog:form:7", [own])).dead).toEqual(["mycog:form:7"]);
+});
+
+test("past 15 clicks in 10 s, one private notice, then only an acknowledgement", async () => {
+    let handled = 0;
+    const vote = defineComponent({ prefix: "mycog:vote", handle: () => void handled++ });
+    const client = fakeClient({ mycog: { name: "mycog", components: [vote] } });
+    const deps = { hasLiveView: () => false, answerOrphanClick: async () => {} };
+    const replies: unknown[] = [];
+    let quiet = 0;
+    for (let i = 0; i < 18; i++) {
+        const click = fakeInteraction("mycog:vote:1");
+        Object.assign(click.interaction, { deferUpdate: async () => void quiet++ });
+        await routeComponent(client, click.interaction, deps);
+        replies.push(...click.replies);
+    }
+    expect([handled, replies.length, quiet]).toEqual([15, 1, 2]);
+    expect(JSON.stringify(replies[0])).toContain("Slow down. Try again in");
+});
+
+test("a component's cooldown covers all its buttons, and never a form submit", async () => {
+    const handled: string[] = [];
+    const open = defineComponent({
+        prefix: "mycog:open",
+        cooldown: { windowMs: 60_000 },
+        handle: (_i, [id]) => void handled.push(`click ${id}`),
+        handleModal: (_i, [id]) => void handled.push(`form ${id}`),
+    });
+    const client = fakeClient({ mycog: { name: "mycog", components: [open] } });
+    const click = (id: string) => {
+        const made = fakeInteraction(`mycog:open:${id}`);
+        Object.assign(made.interaction, { isMessageComponent: () => true });
+        return made;
+    };
+    await dispatchComponent(client, click("a").interaction);
+    const second = click("b");
+    await dispatchComponent(client, second.interaction);
+    expect(JSON.stringify(second.replies)).toContain("You just used this. Try again in");
+    const form = fakeInteraction("mycog:open:c").interaction;
+    Object.assign(form, { isMessageComponent: () => false });
+    await dispatchModal(client, form as never);
+    expect(handled).toEqual(["click a", "form c"]);
 });

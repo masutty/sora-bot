@@ -1,5 +1,6 @@
 import { query, transaction } from "@/database/connection";
 import type { PurchaseRow, ShopItemRow } from "../types";
+import { type DueBatch, fairDueSql } from "./fair-due.repository";
 import { adjustUserBalance } from "./rewards.repository";
 
 const PURCHASE_COLUMNS =
@@ -331,13 +332,21 @@ export async function getActiveGrantEnd(guildId: string, discordUserId: string, 
     return res.rows[0]?.ends_at ?? null;
 }
 
-/** Grants whose end has passed, oldest first - the expiry worker removes these roles. */
-export async function getDueGrants(now: Date, limit: number): Promise<Array<{ guildId: string; discordUserId: string; roleId: string }>> {
-    const res = await query<{ guild_id: string; discord_user_id: string; role_id: string }>(
-        "SELECT guild_id, discord_user_id, role_id FROM bh_shop_role_grants WHERE ends_at <= $1 ORDER BY ends_at LIMIT $2",
-        [now, limit],
+/** A fair batch of grants whose end has passed - the expiry worker removes these roles. */
+export async function getDueGrants(batch: DueBatch): Promise<Array<{ guildId: string; discordUserId: string; roleId: string }>> {
+    const { rows } = await query<{ guild_id: string; discord_user_id: string; role_id: string }>(
+        ...fairDueSql(
+            {
+                from: "(SELECT *, guild_id || ':' || discord_user_id || ':' || role_id AS key FROM bh_shop_role_grants)",
+                guild: "guild_id",
+                due: "ends_at",
+                key: "key",
+                where: "TRUE",
+            },
+            batch,
+        ),
     );
-    return res.rows.map((r) => ({ guildId: r.guild_id, discordUserId: r.discord_user_id, roleId: r.role_id }));
+    return rows.map((r) => ({ guildId: r.guild_id, discordUserId: r.discord_user_id, roleId: r.role_id }));
 }
 
 /** Deletes a grant only if it is still over (a renewal bought since the worker read it survives); true when a row went. */

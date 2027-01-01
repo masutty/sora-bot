@@ -53,6 +53,11 @@ describe("user context menu", () => {
     });
 });
 
+test("a bot owner's command is hidden from everyone but administrators", () => {
+    expect(buildSlashJson(def({ botOwnerOnly: true }))).toMatchObject({ default_member_permissions: "8" });
+    expect(buildSlashJson(def())?.default_member_permissions).toBeUndefined();
+});
+
 describe("message context menu", () => {
     test("registers as a message command with just its name", () => {
         const menu = { name: "Review vote", description: "", contextMenu: "message", run: noop } as CommandDefinition;

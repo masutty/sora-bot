@@ -3,7 +3,7 @@ import { type GuildMember, PermissionFlagsBits, type User } from "discord.js";
 import { registerToggle } from "@/core/modules/module-state";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import type { CommandDefinition } from "@/types";
-import { type HelpModule, helpModules, helpView } from "./help.command";
+import help, { type HelpModule, helpModules, helpView } from "./help.command";
 import type { SearchViewer } from "./search.command";
 
 const member = (perms: bigint[] = []) =>
@@ -86,6 +86,33 @@ test("past nine modules the home drops the Open buttons to stay under Discord's 
     void fake.run(helpView(modules, "s!"), undefined, "u1");
     await fake.flush();
     expect(text(fake.lastPayload())).not.toContain("Open");
+});
+
+test("nine modules with Open buttons and Close fit in Discord's 40 components, and Close ends it", async () => {
+    const modules = Array.from({ length: 9 }, (_, i) => ({ title: `M${i}`, commands: [{ name: `c${i}`, description: "x", aliases: [] }] }));
+    const fake = createFakeViewTransport();
+    const result = fake.run(helpView(modules, "s!"), undefined, "u1");
+    await fake.flush();
+    expect(text(fake.lastPayload()).match(/"type":\d+/g)).toHaveLength(40);
+    await fake.emit(fake.click("close", "u1"));
+    expect(await result).toBeUndefined();
+    expect(fake.closed).toBe(1);
+});
+
+test("an unknown name is repeated short and without backticks; an owner's command is unknown too", async () => {
+    const owner = cmd("patch", "Core", { botOwnerOnly: true });
+    const ask = (typed: string) =>
+        help.run?.({
+            args: { getString: () => typed },
+            mode: "slash",
+            user: { id: "u1" },
+            guild: null,
+            client: { commands: new Map([["patch", owner]]) },
+        } as never);
+    await expect(ask("patch")).rejects.toThrow("Command `patch` not found.");
+    const error = await Promise.resolve(ask(`a\`b${"x".repeat(200)}`)).catch((err: Error) => err.message);
+    expect(String(error).match(/`/g)).toHaveLength(2);
+    expect(String(error).length).toBeLessThanOrEqual("Command `` not found.".length + 50);
 });
 
 test("visibleTo hides a command the guards would let through", async () => {

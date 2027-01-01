@@ -35,7 +35,7 @@ export function patchesView(deps: PatchDeps): ViewDefinition<State, void, void> 
         access: "invoker",
         render: (state, kit) => {
             const container = new ContainerBuilder().setAccentColor(state.result ? GREEN : BLURPLE);
-            container.addTextDisplayComponents((td) => td.setContent("### Patches"));
+            container.addTextDisplayComponents((td) => td.setContent("## Patches"));
             addDivider(container);
             const items = PATCHES.map((patch) => ({
                 text: `**${patch.title}**`,
@@ -48,8 +48,15 @@ export function patchesView(deps: PatchDeps): ViewDefinition<State, void, void> 
                 addDivider(container);
                 container.addTextDisplayComponents((td) => td.setContent(result));
             }
-            return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: NO_PINGS };
+            return {
+                flags: MessageFlags.IsComponentsV2,
+                components: [container, kit.row(kit.button("close", (b) => b.setLabel("Close")))],
+                allowedMentions: NO_PINGS,
+            };
         },
-        on: Object.fromEntries(PATCHES.map((patch) => [`apply:${patch.name}`, apply(patch)])),
+        on: {
+            ...Object.fromEntries(PATCHES.map((patch) => [`apply:${patch.name}`, apply(patch)])),
+            close: (c) => c.done(),
+        },
     });
 }

@@ -41,6 +41,10 @@ export const settings = {
         global: parsePositiveInt(process.env.BADGE_TRACKER_MAX_BADGES, 200),
         descriptionMax: 300,
     },
+    /** A preview asks Roblox three things; it counts for the whole server, also from the command. */
+    previewCooldown: { key: "badge-tracker:preview", uses: 5, windowMs: 60_000, scope: "server" },
+    /** One test posts a card per badge. */
+    testCooldown: { windowMs: 30_000, scope: "server" },
     deletedAfterNotFound: 2,
     ui: {
         badgesPerPage: 5,

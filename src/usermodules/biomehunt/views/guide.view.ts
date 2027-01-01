@@ -81,7 +81,7 @@ export const PROBLEMS: Problem[] = [
         checks: [
             "Their macro uses the webhook from `/webhook`.",
             "Biome notifications are on in the macro.",
-            "The bot supports their macro. With `WARN_MACRO_PROBLEMS` on in Flags, it tells them in their macro channel when it doesn't.",
+            "The bot supports their macro. With Macro problem warnings on in Flags, it tells them in their macro channel when it doesn't.",
         ],
         menu: "flags",
         label: "Flags",

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import type { Client } from "discord.js";
+import { type Client, PermissionFlagsBits } from "discord.js";
+import { registerStaffRoles } from "@/core/roles/staff-roles";
 import { createDiscordDeps } from "./discord-deps";
 
 const at = (id: string, position: number, extra: Record<string, unknown> = {}) => ({
@@ -90,4 +91,19 @@ test("canGiveRole refuses managed, @everyone, too high and held roles; the owner
     expect(await deps.canGiveRole("g", "mod", "t", "g")).toMatch(/bot can't give/);
     expect(await deps.canGiveRole("g", "mod", "t", "held")).toMatch(/already has/);
     expect(await deps.canGiveRole("g", "mod", "t", "gone")).toMatch(/no longer exists/);
+});
+
+test("canGiveRole keeps a staff role of any module for Discord's Administrator", async () => {
+    const administrator = (has: boolean) => ({ permissions: { has: (p: unknown) => has || p !== PermissionFlagsBits.Administrator } });
+    const deps = setup(
+        { bot: at("bot", 10), mod: at("mod", 5, administrator(false)), admin: at("admin", 5, administrator(true)), t: at("t", 1) },
+        { staff: role("staff", 3) },
+    );
+    registerStaffRoles("test-tickets", () => ["staff"]);
+    try {
+        expect(await deps.canGiveRole("g", "mod", "t", "staff")).toMatch(/staff role/);
+        expect(await deps.canGiveRole("g", "admin", "t", "staff")).toBeNull();
+    } finally {
+        registerStaffRoles("test-tickets", undefined);
+    }
 });

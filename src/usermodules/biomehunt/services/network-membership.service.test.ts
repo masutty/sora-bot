@@ -9,7 +9,6 @@ import {
     leaveNetwork,
     type MembershipDeps,
     notifyStaff,
-    precheckJoin,
     submitJoinRequest,
 } from "./network-membership.service";
 
@@ -46,6 +45,7 @@ function createFakeDeps(opts: FakeOptions = {}) {
     const rows = new Map((opts.rows ?? []).map((r) => [r.guild_id, r]));
     const bans = new Set((opts.banned ?? []).map(([k, id]) => `${k}:${id}`));
     const exclusions = new Set<string>();
+    const noticed = new Set<string>();
     const calls = {
         ownerDms: [] as MessageCreateOptions[],
         staff: [] as Array<{ guildId: string; content: string }>,
@@ -65,6 +65,11 @@ function createFakeDeps(opts: FakeOptions = {}) {
             const next = { ...row, status: to, forced: fields.forced ?? row.forced, decided_by: fields.decidedBy ?? row.decided_by };
             rows.set(guildId, next);
             return next;
+        },
+        claimOwnerNotice: async (guildId) => {
+            if (noticed.has(guildId)) return false;
+            noticed.add(guildId);
+            return true;
         },
         updateNetworkConfig: async (guildId, patch) => {
             const row = rows.get(guildId);
@@ -108,23 +113,6 @@ function createFakeDeps(opts: FakeOptions = {}) {
     };
     return { deps, rows, calls };
 }
-
-test("precheckJoin refuses a banned guild", async () => {
-    const { deps } = createFakeDeps({ banned: [["guild", "g1"]] });
-    await expect(precheckJoin("g1", deps)).rejects.toBeInstanceOf(BiomeHuntError);
-});
-
-test("precheckJoin refuses a guild already in the Network or waiting", async () => {
-    for (const status of [NetworkStatus.MEMBER, NetworkStatus.PENDING]) {
-        const { deps } = createFakeDeps({ rows: [fakeRow({ status })] });
-        await expect(precheckJoin("g1", deps)).rejects.toBeInstanceOf(BiomeHuntError);
-    }
-});
-
-test("precheckJoin returns only the gaps the config flow cannot fix", async () => {
-    const { deps } = createFakeDeps({ gaps: [{ kind: "staff" }, { kind: "activity", activeMembers: 1 }, { kind: "network_channel" }] });
-    expect(await precheckJoin("g1", deps)).toEqual([{ kind: "activity", activeMembers: 1 }]);
-});
 
 test("submitJoinRequest: an ineligible guild stays out and no owner is bothered", async () => {
     const { deps, rows, calls } = createFakeDeps({ rows: [fakeRow()], gaps: [{ kind: "staff" }] });
@@ -171,6 +159,12 @@ test("leaveNetwork: a forced member leaves and loses the forced flag; leaving ag
     expect(rows.get("g1")?.status).toBe(NetworkStatus.NONE);
     expect(rows.get("g1")?.forced).toBe(false);
     expect(await leaveNetwork("g1", deps)).toBe(false);
+});
+
+test("leaveNetwork: cancelling a request leaves a server approved in the meantime alone", async () => {
+    const { deps, rows } = createFakeDeps({ rows: [fakeRow({ status: NetworkStatus.MEMBER })] });
+    expect(await leaveNetwork("g1", deps, [NetworkStatus.PENDING])).toBe(false);
+    expect(rows.get("g1")?.status).toBe(NetworkStatus.MEMBER);
 });
 
 test("forceIntoNetwork: sets the Network channel and makes it a forced member", async () => {
@@ -237,4 +231,14 @@ test("forceIntoNetwork never announces the server to the Network", async () => {
     const { deps, calls } = createFakeDeps({ rows: [fakeRow({ status: NetworkStatus.PENDING })] });
     await forceIntoNetwork("g1", "net", "o1", deps);
     expect(calls.welcomes).toHaveLength(0);
+});
+
+test("asking and cancelling in a loop DMs the owners once, and every request still counts", async () => {
+    const { deps, rows, calls } = createFakeDeps({ rows: [fakeRow()] });
+    for (let i = 0; i < 4; i++) {
+        expect(await submitJoinRequest("g1", deps)).toEqual({ kind: "submitted" });
+        expect(rows.get("g1")?.status).toBe(NetworkStatus.PENDING);
+        await leaveNetwork("g1", deps, [NetworkStatus.PENDING]);
+    }
+    expect(calls.ownerDms).toHaveLength(1);
 });

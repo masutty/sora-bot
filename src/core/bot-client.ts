@@ -18,7 +18,8 @@ export class BotClient extends Client {
                 GatewayIntentBits.GuildMembers,
                 GatewayIntentBits.GuildVoiceStates,
             ],
-            partials: [Partials.Message, Partials.Channel],
+            // GuildMember: without it, Discord.js drops the leave event of a member it has not cached.
+            partials: [Partials.Message, Partials.Channel, Partials.GuildMember],
         });
 
         this.commands = new CommandRegistry();

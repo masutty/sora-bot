@@ -43,12 +43,13 @@ const CREATE_BITS = [P.ManageChannels, P.ManageRoles];
 /**
  * What goes wrong when a ticket opens where the bot holds `have`: the permissions it can't work without, and the
  * overwrite bits it can't set (tickets skip those). Empty when nothing is wrong. Opening never refuses over these.
+ * `settable`: see `settableBits`.
  */
-export function ticketProblems(have: bigint, overwrites: readonly OverwriteSpec[], where: string): string[] {
+export function ticketProblems(have: bigint, overwrites: readonly OverwriteSpec[], where: string, settable = have): string[] {
     const out: string[] = [];
     const need = formatMissing(missingNames(have, CREATE_BITS), where, "open tickets");
     if (need) out.push(need);
-    const skipped = ungrantableBits(overwrites, have)
+    const skipped = ungrantableBits(overwrites, settable)
         .filter((bit) => !CREATE_BITS.includes(bit))
         .map(permissionName);
     if (skipped.length > 0)

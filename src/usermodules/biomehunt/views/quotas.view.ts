@@ -1,6 +1,6 @@
 import { ButtonStyle, type Guild } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
+import { confirm, defineView, type HandlerContext, handOutProblem, paginationHandlers, type ViewDefinition } from "@/define";
 import { parseDuration } from "@/utils/duration";
 import { EmbedFormatter, formatTime } from "@/utils/format";
 
@@ -9,7 +9,7 @@ import { getOrCreateGuildConfig, updateQuotaEvalHour } from "../repository/guild
 import { countQuotaRoleHolders, deleteQuotaRole, getQuotaRolesForGuild, upsertQuotaRole } from "../repository/quota-roles.repository";
 import { getWeeklyMinimum } from "../repository/weekly-minimum.repository";
 import { forceQuotaEval, hitCount, loadQuotaDayReport } from "../services/quota.service";
-import { handOutProblem } from "../services/staff.service";
+import { recordRolePick } from "../services/role-approval.service";
 import type { QuotaRoleMode, QuotaRoleRow, WeeklyMinimum } from "../types";
 import { loadQuotaStatsInput } from "./quota-report.open";
 import { type QuotaStatsInput, quotaStatsView } from "./quota-report.view";
@@ -32,6 +32,8 @@ export interface QuotasDeps {
         windowH: number,
         days: number | null,
     ): Promise<QuotaRoleRow>;
+    /** The server's quotas as stored now: an open menu may be out of date. */
+    loadQuotas(): Promise<QuotaRoleRow[]>;
     deleteQuotaRole(guildId: string, roleId: string): Promise<boolean>;
     updateQuotaEvalHour(guildId: string, hourUtc: number): Promise<void>;
     /** Runs the daily check now; resolves with the confirmation text. */
@@ -44,6 +46,8 @@ export interface QuotasDeps {
     roleDanger?(roleId: string): string | null;
     /** Why this person can't have the bot hand out this role, or null. */
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
+    /** Keeps whether a staff role was picked by an Administrator (see `recordRolePick`). */
+    recordRolePick?(userId: string, roleId: string, picked: boolean): Promise<void>;
     /** The role's name and color (null when it has none), for the form title and the editor accent. */
     roleInfo(roleId: string): { name: string; color: number | null };
     /** Everything "Who hit it" needs for the quota day reports. */
@@ -94,6 +98,7 @@ export async function loadQuotasInput(guildId: string): Promise<QuotasInput> {
 export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
     return {
         upsertQuotaRole,
+        loadQuotas: () => getQuotaRolesForGuild(guild.id),
         deleteQuotaRole,
         updateQuotaEvalHour,
         forceQuotaEval: (guildId) => forceQuotaEval(client, guildId),
@@ -107,6 +112,7 @@ export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
         handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
+        recordRolePick: (userId, roleId, picked) => recordRolePick(guild, userId, roleId, "quota", picked),
         roleInfo: (roleId) => {
             const role = guild.roles.cache.get(roleId);
             return { name: role?.name ?? `Role ${roleId}`, color: role?.color ? role.color : null };
@@ -120,6 +126,16 @@ export function defaultQuotasDeps(client: BotClient, guild: Guild): QuotasDeps {
 type Ctx = HandlerContext<QuotasState, void>;
 
 const quotaOf = (s: QuotasState, roleId: string | null) => s.quotas.find((q) => q.role_id === roleId);
+
+/** Whether the new numbers give the role to someone the stored ones wouldn't, or for longer. Another type counts as easier. */
+function isEasier(stored: QuotaRoleRow, next: { mode: QuotaRoleMode; targetS: number; windowH: number; days: number | null }): boolean {
+    return (
+        next.mode !== stored.mode ||
+        next.targetS < stored.quota_target_seconds ||
+        next.windowH > stored.quota_window_hours ||
+        (next.days ?? 0) > (stored.access_duration_days ?? 0)
+    );
+}
 
 /** What happens to the members who already have the role when its quota is deleted. */
 function deleteNote(mode: QuotaRoleMode, holders: number): string {
@@ -143,15 +159,21 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
         s.screen = "editor";
     }
 
-    /** Saves a quota, puts it in the state and opens its editor. */
-    async function save(
-        s: QuotasState,
-        roleId: string,
-        mode: QuotaRoleMode,
-        targetS: number,
-        windowH: number,
-        days: number | null,
-    ): Promise<void> {
+    /**
+     * Saves a quota, puts it in the state and opens its editor. Anything but a harder or equal quota gives the role to
+     * more people, so it takes someone who may hand that role out.
+     */
+    async function save(c: Ctx, roleId: string, mode: QuotaRoleMode, targetS: number, windowH: number, days: number | null): Promise<void> {
+        const s = c.state;
+        const stored = (await deps.loadQuotas()).find((q) => q.role_id === roleId);
+        if (!stored || isEasier(stored, { mode, targetS, windowH, days })) {
+            const refusal = await deps.handOutProblem?.(c.user.id, roleId);
+            if (refusal) {
+                await c.notify(refusal);
+                return;
+            }
+            await deps.recordRolePick?.(c.user.id, roleId, !stored);
+        }
         const row = await deps.upsertQuotaRole(s.guildId, roleId, mode, targetS, windowH, days);
         s.quotas = s.quotas.some((q) => q.role_id === roleId) ? s.quotas.map((q) => (q.role_id === roleId ? row : q)) : [...s.quotas, row];
         s.holders = { ...s.holders, [roleId]: await deps.countHolders(roleId) };
@@ -198,7 +220,7 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                 await c.notify("Role lasts needs a whole number of days, like `3`.");
                 return;
             }
-            await save(c.state, roleId, "F", targetS, DAILY_WINDOW_HOURS, days);
+            await save(c, roleId, "F", targetS, DAILY_WINDOW_HOURS, days);
             return;
         }
         const overS = parseDuration(values.extra ?? "", "h");
@@ -206,7 +228,7 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
             await c.notify("Counted over needs whole hours. Try `7d` or `48h`.");
             return;
         }
-        await save(c.state, roleId, "RW", targetS, overS / 3600, null);
+        await save(c, roleId, "RW", targetS, overS / 3600, null);
     }
 
     const editQuota = (slot: number) => async (c: Ctx) => {
@@ -222,6 +244,7 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
             ...paginationHandlers<QuotasState>({ pages: (s) => quotaPages(s.quotas) }),
             ...Object.fromEntries(Array.from({ length: QUOTAS_PER_PAGE }, (_, slot) => [`edit:${slot}`, editQuota(slot)])),
 
+            close: (c) => c.done(),
             back: (c) => {
                 const { state } = c;
                 state.screen = state.screen === "addType" && state.typeFor === "change" ? "editor" : "list";
@@ -239,6 +262,8 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                 const roleId = c.values[0];
                 if (!roleId) return;
                 if (quotaOf(c.state, roleId)) {
+                    // How an Administrator approves a role that became a staff role. Nothing changes for anyone else's pick.
+                    if (!(await deps.handOutProblem?.(c.user.id, roleId))) await deps.recordRolePick?.(c.user.id, roleId, true);
                     await showEditor(c.state, roleId);
                     return;
                 }
@@ -266,7 +291,7 @@ export function quotasView(deps: QuotasDeps): ViewDefinition<QuotasState, void, 
                     return;
                 }
                 const preset = QUOTA_PRESETS.find((p) => p.key === key);
-                if (preset) await save(c.state, roleId, preset.mode, preset.targetS, preset.windowH, preset.days);
+                if (preset) await save(c, roleId, preset.mode, preset.targetS, preset.windowH, preset.days);
             },
             "type:F": (c) => numbersForm(c, "F"),
             "type:RW": (c) => numbersForm(c, "RW"),

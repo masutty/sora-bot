@@ -55,7 +55,7 @@ export const PATCHES: readonly Patch[] = [
 /** A prefix command doesn't check the choices or the required options, so both are checked here. */
 export async function applyPatch(name: string, data: string | null, deps: PatchDeps): Promise<string> {
     const patch = PATCHES.find((p) => p.name === name);
-    if (!patch) throw new UserFacingError("There's no patch with that name. Use `patch` alone to see them all.");
+    if (!patch) throw new UserFacingError("There's no patch with that name. Use `/patch` without options to see them all.");
     if (!data?.trim()) throw new UserFacingError(`This patch also needs: ${patch.dataLabel}.`);
     return patch.apply(data, deps);
 }

@@ -67,6 +67,8 @@ interface Setup {
     blocked?: string[];
     network?: NetworkStatus;
     failTest?: boolean;
+    noPing?: string[];
+    noPost?: string[];
 }
 
 function fakeDeps(setup: Setup = {}) {
@@ -92,6 +94,8 @@ function fakeDeps(setup: Setup = {}) {
             data.delayed = data.delayed.filter((f) => f.biome !== biome);
         },
         canPost: async (channelId) => !(setup.blocked ?? []).includes(channelId),
+        pingProblem: async (_u, roleId) => (setup.noPing?.includes(roleId) ? `no ping ${roleId}` : null),
+        postProblem: async (_u, channelId) => (setup.noPost?.includes(channelId) ? `no post ${channelId}` : null),
         networkStatus: async () => setup.network ?? NetworkStatus.NONE,
         sendTest: async (biome, mode, adminId) => {
             if (setup.failTest) throw new Error("nope");
@@ -146,11 +150,11 @@ const delayedMode = async (fake: Awaited<ReturnType<typeof open>>["fake"]) => fa
 
 test("opens on instant rare posts; each mode shows only its own", async () => {
     const { fake } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")], delayed: [late("GLITCHED", "c2", "r2", 30)] });
-    expect(text(fake.lastPayload())).toContain("**Instant posts**");
+    expect(text(fake.lastPayload())).toContain("## Instant posts");
     expect(text(fake.lastPayload())).toContain("**Glitched**\n<#c1> <@&r1>");
     expect(text(fake.lastPayload())).not.toContain("<#c2>");
     await delayedMode(fake);
-    expect(text(fake.lastPayload())).toContain("**Delayed posts**");
+    expect(text(fake.lastPayload())).toContain("## Delayed posts");
     expect(text(fake.lastPayload())).toContain("**Glitched**\n<#c2> <@&r2>\nAfter 30 seconds");
     expect(text(fake.lastPayload())).not.toContain("<#c1>");
 });
@@ -345,7 +349,7 @@ test("set for all fills the instant posts, keeps pings and doesn't ask when noth
     await fake.emit(fake.click("apply", OWNER));
     expect(calls).toHaveLength(3);
     expect(calls.every((c) => c[0] === "setForward" && c[1] !== "GLITCHED")).toBe(true);
-    expect(text(fake.lastPayload())).toContain("**Instant posts**");
+    expect(text(fake.lastPayload())).toContain("## Instant posts");
 });
 
 test("set for all lists what it overwrites, from a fresh read", async () => {
@@ -388,4 +392,40 @@ test("set for all with nothing to write says so and stays", async () => {
     expect(fake.notifies.map((n) => n.content)).toEqual(["Nothing to change.", "Nothing to change."]);
     expect(text(fake.lastPayload())).toContain("Set for all");
     expect(calls).toHaveLength(0);
+});
+
+test("a role or channel the person may not use is refused; what was stored stays", async () => {
+    const { fake, calls } = await open({ forwards: [fwd("GLITCHED", "c1", "r1")], noPing: ["r1", "r2"], noPost: ["c1", "c2"] });
+    await edit(fake, "GLITCHED");
+    await fake.emit(fake.click("role", OWNER, ["r2"]));
+    expect(fake.notifies.at(-1)?.content).toBe("no ping r2");
+    await fake.emit(fake.click("channel", OWNER, ["c2"]));
+    expect(fake.notifies.at(-1)?.content).toBe("no post c2");
+    expect(calls).toHaveLength(0);
+    await fake.emit(fake.click("channel", OWNER, ["c3"]));
+    expect(calls).toEqual([["setForward", "GLITCHED", "c3", "r1"]]);
+    await fake.emit(fake.click("role", OWNER, []));
+    expect(calls.at(-1)).toEqual(["setForward", "GLITCHED", "c3", null]);
+});
+
+test("set for all refuses a channel or a copied ping the person may not use, before and after the confirmation", async () => {
+    const direct = await open({ noPost: ["c2"] });
+    await direct.fake.emit(direct.fake.click("all", OWNER));
+    await direct.fake.emit(direct.fake.click("allChannel", OWNER, ["c2"]));
+    await direct.fake.emit(direct.fake.click("apply", OWNER));
+    expect(direct.fake.notifies.at(-1)?.content).toBe("no post c2");
+    expect(direct.calls).toHaveLength(0);
+
+    const copied = await open({
+        forwards: [fwd("GLITCHED", "c1", "rNow")],
+        delayed: [late("GLITCHED", "c2", "rOld", 45)],
+        noPing: ["rNow"],
+    });
+    await delayedMode(copied.fake);
+    await copied.fake.emit(copied.fake.click("all", OWNER));
+    await copied.fake.emit(copied.fake.click("allChannel", OWNER, ["late"]));
+    await copied.fake.emit(copied.fake.click("allSame", OWNER));
+    await copied.fake.emit(copied.fake.click("apply", OWNER));
+    await copied.fake.emit(copied.fake.click("yes", OWNER));
+    expect(copied.calls).toHaveLength(0);
 });

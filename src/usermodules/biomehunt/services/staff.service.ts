@@ -1,6 +1,13 @@
 import { type Guild, type GuildMember, type MessageComponentInteraction, PermissionFlagsBits } from "discord.js";
+import { memberGuard, type ViewDefinition } from "@/define";
 import type { StaffAccess } from "@/types";
-import { deleteStaffRoles, getAllStaffRoles, replaceStaffRoles, type StaffRoleRow } from "../repository/staff-roles.repository";
+import {
+    deleteStaffRoles,
+    fillStaffRole,
+    getAllStaffRoles,
+    replaceStaffRoles,
+    type StaffRoleRow,
+} from "../repository/staff-roles.repository";
 import type { StaffLevel, StaffRoles } from "../types";
 
 /** Every server's staff roles, kept in memory: they are read on each command, vote click and slash sync. */
@@ -35,6 +42,19 @@ export async function setStaffRoles(guildId: string, level: StaffLevel, roleIds:
     await replaceStaffRoles(guildId, level, roleIds);
     rolesByGuild.set(guildId, { ...getStaffRoles(guildId), [level]: [...roleIds] });
     return before !== hasStaffRoles(guildId);
+}
+
+/** Gives an empty level its first role. `filled` is false when another admin picked one meanwhile; `changed` is as in `setStaffRoles`. */
+export async function fillStaffLevel(
+    guildId: string,
+    level: StaffLevel,
+    roleId: string,
+    fill = fillStaffRole,
+): Promise<{ filled: boolean; changed: boolean }> {
+    const before = hasStaffRoles(guildId);
+    if (!(await fill(guildId, level, roleId))) return { filled: false, changed: false };
+    rolesByGuild.set(guildId, { ...getStaffRoles(guildId), [level]: [roleId] });
+    return { filled: true, changed: !before };
 }
 
 /**
@@ -84,21 +104,17 @@ export async function isAdministrator(guild: Guild, userId: string): Promise<boo
     return (await fetchMember(guild, userId))?.permissions.has(PermissionFlagsBits.Administrator) ?? false;
 }
 
-/**
- * Why this person can't have the bot hand out a role (status, quota, badge, shop), or null. Discord's
- * Administrator may pick any; a staff role must not become a way to a role Discord wouldn't let its holder give.
- */
-export async function handOutProblem(guild: Guild, userId: string, roleId: string): Promise<string | null> {
-    const giver = await fetchMember(guild, userId);
-    if (giver?.permissions.has(PermissionFlagsBits.Administrator)) return null;
-    const { admin, mod } = getStaffRoles(guild.id);
-    if (admin.includes(roleId) || mod.includes(roleId))
-        return "Only members with Discord's Administrator permission can hand out a staff role.";
-    const role = guild.roles.cache.get(roleId);
-    if (!giver || !role) return "That role no longer exists.";
-    if (role.position >= giver.roles.highest.position) return "Your highest role is not above that role.";
-    if (!giver.permissions.has(role.permissions)) return "That role has permissions you don't have.";
-    return null;
+/** `view` for staff only: `needs` is the lowest level of the command that opens it, asked again on every use. */
+export function forStaff<V extends Pick<ViewDefinition<never>, "allowed">>(guild: Guild, needs: StaffLevel, view: V): V {
+    const allowed = memberGuard(
+        guild,
+        (member) => {
+            const level = staffLevel(member);
+            return level === "admin" || (level === "mod" && needs === "mod");
+        },
+        "You no longer have access to this.",
+    );
+    return { ...view, allowed };
 }
 
 /** Help line of the commands staff roles open. */

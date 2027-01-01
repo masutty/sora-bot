@@ -28,7 +28,7 @@ export function modulesView(rows: ModuleRow[], deps: ModulesDeps): ViewDefinitio
         access: "invoker",
         render: (state, kit) => {
             const container = new ContainerBuilder().setAccentColor(ACCENT);
-            container.addTextDisplayComponents((td) => td.setContent("**Modules**"));
+            container.addTextDisplayComponents((td) => td.setContent("## Modules"));
             addDivider(container);
             const items = rows.map((row) => {
                 const on = state[row.name];
@@ -42,17 +42,23 @@ export function modulesView(rows: ModuleRow[], deps: ModulesDeps): ViewDefinitio
                 };
             });
             addItems(container, items, { dividers: false, notesBeside: true });
-            return { flags: MessageFlags.IsComponentsV2, components: [container] };
+            return {
+                flags: MessageFlags.IsComponentsV2,
+                components: [container, kit.row(kit.button("close", (b) => b.setLabel("Close")))],
+            };
         },
-        on: Object.fromEntries(
-            rows.map((row) => [
-                `toggle:${row.name}`,
-                async (c: { state: State }) => {
-                    const enabled = !c.state[row.name];
-                    await deps.setEnabled(row.name, enabled);
-                    c.state[row.name] = enabled;
-                },
-            ]),
-        ),
+        on: {
+            ...Object.fromEntries(
+                rows.map((row) => [
+                    `toggle:${row.name}`,
+                    async (c: { state: State }) => {
+                        const enabled = !c.state[row.name];
+                        await deps.setEnabled(row.name, enabled);
+                        c.state[row.name] = enabled;
+                    },
+                ]),
+            ),
+            close: (c) => c.done(),
+        },
     });
 }

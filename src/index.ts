@@ -12,7 +12,7 @@ import { registerCommandHandlers } from "./core/command/command-handler";
 import { slashSync } from "./core/command/slash-sync";
 import { loadBotBans } from "./core/moderation/bot-ban";
 import { loadGuildModules } from "./core/modules/module-settings";
-import { closePool } from "./database/connection";
+import { closePool, withoutStatementTimeout } from "./database/connection";
 import { migrate } from "./database/migrate";
 import { Logger } from "./utils/logging";
 
@@ -22,7 +22,7 @@ let stopCogs: () => Promise<void> = async () => {};
 async function bootstrap(): Promise<void> {
     logger.info("Starting...");
 
-    await migrate();
+    await withoutStatementTimeout(migrate);
     await loadBotBans();
     await loadGuildModules();
 
@@ -36,8 +36,7 @@ async function bootstrap(): Promise<void> {
 
     registerCommandHandlers(client);
 
-    await client.login(config.discord.token);
-
+    // Before login: a bot in no server is ready as soon as it connects.
     client.once(Events.ClientReady, async () => {
         await slashSync(client)
             .syncAll()
@@ -47,6 +46,8 @@ async function bootstrap(): Promise<void> {
 
         logger.info(`Bot ready. ${client.commands.size} commands loaded.`);
     });
+
+    await client.login(config.discord.token);
 }
 
 async function shutdown(signal: string): Promise<void> {

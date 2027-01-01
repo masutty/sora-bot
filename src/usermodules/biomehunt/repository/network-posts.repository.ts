@@ -9,6 +9,7 @@ import type {
     NetworkVoteStatus,
     VoteChoice,
 } from "../types";
+import { type DueBatch, fairDueSql } from "./fair-due.repository";
 import { ballotWriteResult } from "./votes.repository";
 
 export interface InsertNetworkPostParams {
@@ -68,17 +69,24 @@ export async function getRecentNetworkPosts(biome: string, since: Date): Promise
     return result.rows;
 }
 
-export async function getDuePendingPosts(now: Date): Promise<NetworkPostRow[]> {
+export async function getDuePendingPosts(batch: DueBatch): Promise<NetworkPostRow[]> {
     const result = await query<NetworkPostRow>(
-        `SELECT * FROM bh_network_posts WHERE status = 'pending' AND publish_at <= $1 ORDER BY publish_at`,
-        [now],
+        ...fairDueSql(
+            { from: "bh_network_posts", guild: "origin_guild_id", due: "publish_at", key: "id", where: "t.status = 'pending'" },
+            batch,
+        ),
     );
     return result.rows;
 }
 
-/** Posts still `publishing` although they were due before `before` - the bot died mid fan-out. */
-export async function getStalePublishingPosts(before: Date): Promise<NetworkPostRow[]> {
-    const result = await query<NetworkPostRow>(`SELECT * FROM bh_network_posts WHERE status = 'publishing' AND publish_at < $1`, [before]);
+/** Posts still `publishing` although they were due before `before` - the bot died mid fan-out. `busyGuilds` may still be sending theirs. */
+export async function getStalePublishingPosts(before: Date, busyGuilds: string[], limit: number): Promise<NetworkPostRow[]> {
+    const result = await query<NetworkPostRow>(
+        `SELECT * FROM bh_network_posts
+         WHERE status = 'publishing' AND publish_at < $1 AND origin_guild_id <> ALL($2::varchar[])
+         ORDER BY publish_at, id LIMIT $3`,
+        [before, busyGuilds, limit],
+    );
     return result.rows;
 }
 
@@ -146,10 +154,18 @@ export async function getNetworkBallots(postId: string): Promise<NetworkBallotRo
     return result.rows;
 }
 
-export async function getDueOpenNetworkVotes(now: Date): Promise<NetworkPostRow[]> {
+export async function getDueOpenNetworkVotes(batch: DueBatch): Promise<NetworkPostRow[]> {
     const result = await query<NetworkPostRow>(
-        `SELECT * FROM bh_network_posts WHERE status = 'published' AND vote_status = 'open' AND vote_closes_at <= $1`,
-        [now],
+        ...fairDueSql(
+            {
+                from: "bh_network_posts",
+                guild: "origin_guild_id",
+                due: "vote_closes_at",
+                key: "id",
+                where: "t.status = 'published' AND t.vote_status = 'open'",
+            },
+            batch,
+        ),
     );
     return result.rows;
 }

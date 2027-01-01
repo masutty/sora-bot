@@ -59,7 +59,7 @@ export interface MirrorParams {
 
 /** The private scoreboard text used in alerts about a Fake verdict. */
 export function formatScoreboard(s: Scoreboard): string {
-    return `✅ Real **${s.real}** · ❌ Fake **${s.fake}**`;
+    return `✅ Real **${s.real}**, ❌ Fake **${s.fake}**`;
 }
 
 /**

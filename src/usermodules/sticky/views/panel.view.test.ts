@@ -120,7 +120,7 @@ test("the list shows used/limit and one line per sticky", async () => {
     const { fake } = setup([row("c1"), row("c2", { mode: "nobots", delay_seconds: 300 }), row("c3")]);
     await fake.flush();
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Stickies (3/5)**");
+    expect(t).toContain("## Stickies (3/5)");
     expect(t).toContain("**<#c1>:** All messages, 1 hour");
     expect(t).toContain("**<#c2>:** No bots, 5 min");
     expect(t).not.toContain("·");
@@ -146,13 +146,13 @@ test("Open shows the detail as Mode, Delay and Content rows with Back and Delete
     const { fake } = setup([row("c1")]);
     await fake.flush();
     await fake.emit(fake.click("open:0", OWNER));
-    expect(text(fake.lastPayload())).toContain("**<#c1>**");
+    expect(text(fake.lastPayload())).toContain("## <#c1>");
     const t = text(fake.lastPayload());
     expect(t).toContain("Read the rules");
     expect(t).toContain("**Mode:** All messages");
     expect(t).toContain("**Delay:** 1 hour");
     expect(t).toContain("**Content**");
-    for (const key of ["changeMode", "changeDelay"]) expect(byKey(fake.lastPayload(), key)).toMatchObject({ label: "Change" });
+    for (const key of ["changeMode", "changeDelay"]) expect(byKey(fake.lastPayload(), key)).toMatchObject({ label: "Edit" });
     expect(byKey(fake.lastPayload(), "editContent")).toMatchObject({ label: "Edit" });
     expect(byKey(fake.lastPayload(), "delete")).toMatchObject({ label: "Delete", style: 4 });
     expect(byKey(fake.lastPayload(), "back")).toBeDefined();
@@ -166,7 +166,7 @@ test("more than 5 stickies paginate and Open follows the page", async () => {
     await fake.emit(fake.click("next", OWNER));
     expect(text(fake.lastPayload())).toContain("**<#c6>:**");
     await fake.emit(fake.click("open:1", OWNER));
-    expect(text(fake.lastPayload())).toContain("**<#c7>**");
+    expect(text(fake.lastPayload())).toContain("## <#c7>");
 });
 
 test("Open is refused when the user cannot manage that channel", async () => {
@@ -174,10 +174,10 @@ test("Open is refused when the user cannot manage that channel", async () => {
     await fake.flush();
     await fake.emit(fake.click("open:0", OWNER));
     expect(fake.notifies[0]?.content).toBeDefined();
-    expect(text(fake.lastPayload())).toContain("**Stickies (1/5)**");
+    expect(text(fake.lastPayload())).toContain("## Stickies (1/5)");
 });
 
-test("Change opens the select, which saves at once and returns to the detail", async () => {
+test("Edit opens the select, which saves at once and returns to the detail", async () => {
     const { fake, log } = setup([row("c1")]);
     await fake.flush();
     await fake.emit(fake.click("open:0", OWNER));
@@ -229,7 +229,7 @@ test("capture creates the sticky in the chosen channel and shows its detail", as
     expect(fake.textListening).toBe(true);
     await fake.emit(message(OWNER, "Welcome"));
     expect(log).toEqual(["create c9 Welcome"]);
-    expect(text(fake.lastPayload())).toContain("**<#c9>**");
+    expect(text(fake.lastPayload())).toContain("## <#c9>");
 });
 
 test("the channel step lists only eligible channels, sorted by position, as a string select", async () => {
@@ -278,7 +278,7 @@ test("a failed post is told after the sticky is saved", async () => {
     await fake.emit(fake.click("channel", OWNER, ["c9"]));
     await fake.emit(message(OWNER, "Welcome"));
     expect(fake.notifies[0]?.content).toContain("but I couldn't post it");
-    expect(text(fake.lastPayload())).toContain("**<#c9>**");
+    expect(text(fake.lastPayload())).toContain("## <#c9>");
 });
 
 test("capture with an attachment is refused and stays on capture", async () => {
@@ -318,7 +318,7 @@ test("Cancel on capture goes back to the sticky", async () => {
     await fake.emit(fake.click("open:0", OWNER));
     await fake.emit(fake.click("editContent", OWNER));
     await fake.emit(fake.click("cancel", OWNER));
-    expect(text(fake.lastPayload())).toContain("**<#c1>**");
+    expect(text(fake.lastPayload())).toContain("## <#c1>");
 });
 
 test("Delete asks first, then removes and returns to the list", async () => {
@@ -331,4 +331,24 @@ test("Delete asks first, then removes and returns to the list", async () => {
     await fake.emit(fake.click("yes", OWNER));
     expect(log).toEqual(["remove c1"]);
     expect(text(fake.lastPayload())).toContain("No stickies yet.");
+});
+
+test("a channel the person can't see is not in the list, and Open opens the row it shows", async () => {
+    const { fake } = setup([row("secret"), row("c2")], { access: (id) => (id === "secret" ? "user_cannot_see" : "ok") });
+    await fake.flush();
+    expect(text(fake.lastPayload())).toContain("## Stickies (2/5)");
+    expect(text(fake.lastPayload())).not.toContain("secret");
+    await fake.emit(fake.click("open:0", OWNER));
+    expect(text(fake.lastPayload())).toContain("c2");
+});
+
+test("permissions lost with the panel open stop a change", async () => {
+    let access: ChannelAccess = "ok";
+    const { fake, log } = setup([row("c1")], { access: () => access });
+    await fake.flush();
+    await fake.emit(fake.click("open:0", OWNER));
+    await fake.emit(fake.click("changeMode", OWNER));
+    access = "user_cannot_manage";
+    await fake.emit(fake.click("mode", OWNER, ["nobots"]));
+    expect(log).toEqual([]);
 });

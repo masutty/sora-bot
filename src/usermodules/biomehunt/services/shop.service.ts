@@ -1,8 +1,12 @@
+import { Logger } from "@/utils/logging";
 import { formatSeeds, generatePurchaseCode } from "../constants/shop.constants";
 import type { buyItem, getPurchaseByCode, markDelivered, refundPurchase, refundRoleImpact } from "../repository/purchases.repository";
 import type { getItem, getShop } from "../repository/shop.repository";
 import type { PurchaseRow, ShopItemRow } from "../types";
-import type { GuildLogEntry } from "./guild-log.service";
+import { type GuildLogEntry, logWithErrorId } from "./guild-log.service";
+import { reportHeldRole } from "./role-approval.service";
+
+const logger = new Logger("biomehunt.services.shop");
 
 const CODE_ATTEMPTS = 5;
 
@@ -52,6 +56,8 @@ export interface ShopDeps {
     refundRoleImpact: typeof refundRoleImpact;
     /** The warning for a role the bot cannot give right now, or null when it can. */
     checkRole(guildId: string, roleId: string): Promise<string | null>;
+    /** False for a staff role no Administrator picked for the shop. */
+    mayGiveRole(guildId: string, roleId: string): Promise<boolean>;
     addRole(guildId: string, discordUserId: string, roleId: string): Promise<void>;
     removeRole(guildId: string, discordUserId: string, roleId: string): Promise<void>;
     postSale(purchase: PurchaseRow): Promise<void>;
@@ -73,9 +79,7 @@ async function logFailure(deps: ShopDeps, guildId: string, title: string, body: 
     try {
         await run();
     } catch (err) {
-        await deps
-            .log(guildId, { kind: "warning", title, body: `${body}\n${err instanceof Error ? err.message : String(err)}` })
-            .catch(() => {});
+        await deps.log(guildId, { kind: "warning", title, body, footer: logWithErrorId(logger, err, { guildId }) }).catch(() => {});
     }
 }
 
@@ -96,6 +100,10 @@ export async function purchaseItem(
     const wanted = await deps.getItem(guildId, itemId);
     if (wanted && (wanted.kind === "role" || wanted.kind === "timed_role") && wanted.role_id) {
         if (await deps.checkRole(guildId, wanted.role_id)) return { kind: "role_unavailable" };
+        if (!(await deps.mayGiveRole(guildId, wanted.role_id))) {
+            await reportHeldRole((entry) => deps.log(guildId, entry), wanted.role_id, "shop").catch(() => {});
+            return { kind: "role_unavailable" };
+        }
     }
 
     let result: Awaited<ReturnType<typeof buyItem>> | null = null;
@@ -121,9 +129,12 @@ export async function purchaseItem(
     if ((purchase.kind === "role" || purchase.kind === "timed_role") && purchase.role_id) {
         const roleId = purchase.role_id;
         try {
+            // The item's role can change between the check above and the purchase.
+            if (roleId !== wanted?.role_id && !(await deps.mayGiveRole(guildId, roleId))) throw new Error("The role of the item changed");
             await deps.addRole(guildId, buyerDiscordId, roleId);
-        } catch {
+        } catch (err) {
             failed = true;
+            const footer = logWithErrorId(logger, err, { guildId, code: purchase.code });
             let refunded = false;
             try {
                 const refund = await deps.refundPurchase({
@@ -137,8 +148,9 @@ export async function purchaseItem(
                     refunded = true;
                     purchase = refund.purchase;
                 }
-            } catch {
-                // Falls through to the log below, which says the refund did not land.
+            } catch (refundErr) {
+                // Goes on to the log below, which says the refund did not land.
+                logWithErrorId(logger, refundErr, { guildId, code: purchase.code });
             }
             const outcome = refunded ? "The Seeds went back." : `The refund failed - refund \`${purchase.code}\` by hand.`;
             await deps
@@ -146,6 +158,7 @@ export async function purchaseItem(
                     kind: "warning",
                     title: "⚠️ Couldn't give a shop role",
                     body: `<@&${roleId}> for <@${buyerDiscordId}>, purchase \`${purchase.code}\`. ${outcome}`,
+                    footer,
                 })
                 .catch(() => {});
         }

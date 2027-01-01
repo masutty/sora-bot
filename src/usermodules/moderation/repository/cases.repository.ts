@@ -102,11 +102,6 @@ export async function endCase(
     return result.rows[0] ?? null;
 }
 
-/** Undoes `endCase` when the closing action failed and the worker will try again. */
-export async function reopenCase(id: string): Promise<void> {
-    await query(`UPDATE mod_cases SET ended_at = NULL, end_reason = NULL, ended_by = NULL, end_note = NULL WHERE id = $1`, [id]);
-}
-
 export async function updateReason(id: string, reason: string): Promise<CaseRow | null> {
     const result = await query<CaseRow>(`UPDATE mod_cases SET reason = $2 WHERE id = $1 RETURNING *`, [id, reason]);
     return result.rows[0] ?? null;
@@ -139,13 +134,29 @@ export async function listEvents(caseId: string): Promise<CaseEventRow[]> {
     return result.rows;
 }
 
-/** Open cases whose expiry has passed, oldest first. */
-export async function dueCases(now: Date, limit: number): Promise<CaseRow[]> {
-    const result = await query<CaseRow>(
-        `SELECT * FROM mod_cases WHERE ended_at IS NULL AND expires_at IS NOT NULL AND expires_at <= $1 ORDER BY expires_at LIMIT $2`,
-        [now, limit],
+export interface DueBatch {
+    now: Date;
+    /** The most cases one server gets, and the most in all. */
+    perGuild: number;
+    total: number;
+    /** Left out of the read, so they take nobody's place (see `createFairRunner`). */
+    skip: { keys: string[]; guilds: string[] };
+}
+
+/** Open cases whose expiry has passed, oldest first, in turns: every server's first case comes before any server's second. */
+export async function dueCases({ now, perGuild, total, skip }: DueBatch): Promise<CaseRow[]> {
+    const result = await query<CaseRow & { turn: string }>(
+        `SELECT * FROM (
+             SELECT c.*, ROW_NUMBER() OVER (PARTITION BY guild_id ORDER BY expires_at, id) AS turn
+             FROM mod_cases c
+             WHERE ended_at IS NULL AND expires_at <= $1 AND id::text <> ALL($2::text[]) AND guild_id <> ALL($3::varchar[])
+         ) due
+         WHERE turn <= $4
+         ORDER BY turn, expires_at, id
+         LIMIT $5`,
+        [now, skip.keys, skip.guilds, perGuild, total],
     );
-    return result.rows;
+    return result.rows.map(({ turn: _turn, ...row }) => row);
 }
 
 export interface StaffStatRow {

@@ -2,6 +2,7 @@ import { AttachmentBuilder, ContainerBuilder, MessageFlags, SeparatorSpacingSize
 import type { BotClient } from "@/core/bot-client";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
+import { safe, tidy } from "@/utils/text";
 import { settings } from "../settings";
 import type { GuildRow, LogEvent, TicketEventRow, TicketRow } from "../types";
 import { LOG_CHANNEL_BITS } from "./bot-perms";
@@ -214,7 +215,7 @@ const RENDERERS: { [K in TicketLogEvent["kind"]]: (event: Extract<TicketLogEvent
             bullet("Closed by", event.closedBy ? `<@${event.closedBy}>` : "Unknown"),
             bullet("Duration", formatDuration(event.durationMs)),
         ];
-        if (event.reason) lines.push(bullet("Reason", event.reason));
+        if (event.reason) lines.push(bullet("Reason", safe(tidy(event.reason))));
         if (event.dmFailed) lines.push("-# I couldn't DM the author.");
         const box = container("close", "Ticket closed", lines);
         if (event.transcript) {
@@ -231,24 +232,35 @@ export function buildLogContainer(event: TicketLogEvent): ContainerBuilder {
     return (RENDERERS[event.kind] as (e: TicketLogEvent) => ContainerBuilder)(event);
 }
 
-/** Posts the event to the log channel; skips silently when the event is disabled or the channel is unset or unpostable. Never throws. */
+/** Where the transcript of a closed ticket goes. */
+export const transcriptTargets = (guild: Pick<GuildRow, "log_channel_id" | "log_events" | "dm_transcript">) => ({
+    log: guild.log_events.includes("close") && guild.log_channel_id !== null,
+    dm: guild.dm_transcript,
+});
+
+/** Whether logs can be posted in the channel now. A channel that can't be read counts as no. Never throws. */
+export const canLog = (deps: LogDeps, channelId: string): Promise<boolean> => deps.canPost(channelId).catch(() => false);
+
+/** Posts the event to the log channel. False when it should have been posted and wasn't; an event or channel that is off is fine. Never throws. */
 export async function logEvent(
     deps: LogDeps,
     guild: Pick<GuildRow, "guild_id" | "log_channel_id" | "log_events">,
     event: TicketLogEvent,
-): Promise<void> {
-    if (!guild.log_events.includes(event.kind)) return;
+): Promise<boolean> {
+    if (!guild.log_events.includes(event.kind)) return true;
     const channelId = guild.log_channel_id;
-    if (!channelId) return;
+    if (!channelId) return true;
     try {
         if (!(await deps.canPost(channelId))) {
             deps.warn(`Cannot post ticket logs in channel ${channelId} of guild ${guild.guild_id}.`);
-            return;
+            return false;
         }
         await deps.send(channelId, { components: [buildLogContainer(event)], files: event.kind === "close" ? event.files : undefined });
+        return true;
     } catch (err) {
         deps.warn(failure(guild.guild_id, event.kind, err));
-        if (event.kind === "close" && event.fallback) await retryTranscriptOnly(deps, guild.guild_id, channelId, event, event.fallback);
+        if (event.kind !== "close" || !event.fallback) return false;
+        return retryTranscriptOnly(deps, guild.guild_id, channelId, event, event.fallback);
     }
 }
 
@@ -256,12 +268,20 @@ const failure = (guildId: string, kind: string, err: unknown) =>
     `Failed to post a ${kind} ticket log in guild ${guildId}: ${err instanceof Error ? err.message : String(err)}`;
 
 /** One more try for a close log whose attachments made the message fail: the transcript alone, as the only file. */
-async function retryTranscriptOnly(deps: LogDeps, guildId: string, channelId: string, event: CloseLogEvent, fallback: LogFile) {
+async function retryTranscriptOnly(
+    deps: LogDeps,
+    guildId: string,
+    channelId: string,
+    event: CloseLogEvent,
+    fallback: LogFile,
+): Promise<boolean> {
     const plain: CloseLogEvent = { ...event, transcript: fallback.name, files: [fallback], attachments: [], fallback: undefined };
     try {
         await deps.send(channelId, { components: [buildLogContainer(plain)], files: plain.files });
+        return true;
     } catch (err) {
         deps.warn(failure(guildId, event.kind, err));
+        return false;
     }
 }
 

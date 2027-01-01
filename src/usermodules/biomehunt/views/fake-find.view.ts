@@ -31,7 +31,7 @@ export function buildFakeFindBody(input: FakeFindInput): string {
             ? `Denied by <@${input.decidedBy}>`
             : `Voted fake \`✅ ${input.tally.real}\` \`❌ ${input.tally.fake}\``;
     const quote = [
-        `> ${badgeEmoji(input.biome)} **${biome}** · <t:${Math.floor(input.at.getTime() / 1000)}:f>`,
+        `> ${badgeEmoji(input.biome)} **${biome}** <t:${Math.floor(input.at.getTime() / 1000)}:f>`,
         ...(input.audience === "log" ? [`> <@${input.finderDiscordId}>`] : []),
         `> ${verdict}`,
     ];
@@ -51,7 +51,7 @@ export function buildFakeFindBody(input: FakeFindInput): string {
 }
 
 /** The subtext line; `fakefind` is the search keyword. */
-export const fakeFindFooter = (forwardLink: string) => `fakefind · [Forward](${forwardLink})`;
+export const fakeFindFooter = (forwardLink: string) => `fakefind, [Forward](${forwardLink})`;
 
 /** The "fake find" report: red container, quote of the find, then what the ruling did. */
 export function buildFakeFindContainer(input: FakeFindInput): ContainerBuilder {

@@ -1,6 +1,7 @@
 import { PermissionFlagsBits } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
+import { waitAtMost } from "@/utils/fair-runner";
 import { Logger } from "@/utils/logging";
 import { type ChannelNameCandidate, getChannelNameCandidates, getChannelNameCounts, setNameBadges } from "../repository/users.repository";
 import { type BiomeCounts, channelNameBadges, wantedChannelName } from "../services/channel-name.service";
@@ -27,6 +28,12 @@ export interface ChannelNameDeps {
 
 const isMissingPermission = (err: unknown) => typeof err === "object" && err !== null && (err as { code?: unknown }).code === 50013;
 
+interface Rename {
+    c: ChannelNameCandidate;
+    badges: string;
+    setName(): Promise<unknown>;
+}
+
 /** Builds the tick. The servers the bot can't rename in are kept in memory, so a restart tries them once more. */
 export function createChannelNameTick(deps: ChannelNameDeps): () => Promise<void> {
     const noPermission = new Set<string>();
@@ -34,7 +41,10 @@ export function createChannelNameTick(deps: ChannelNameDeps): () => Promise<void
     const channelDenied = new Map<string, string>();
     /** When each channel was last tried, so a failing one waits the gap too. */
     const attemptedAt = new Map<string, number>();
-    const { minRenameGapMs, maxRenamesPerTick } = settings.channelName;
+    /** The turn each server last had a rename in. */
+    const servedAt = new Map<string, number>();
+    let turn = 0;
+    const { minRenameGapMs, maxRenamesPerTick, renameWaitMs } = settings.channelName;
 
     return async () => {
         for (const guildId of [...noPermission]) {
@@ -48,10 +58,9 @@ export function createChannelNameTick(deps: ChannelNameDeps): () => Promise<void
         const candidates = await deps.getCandidates();
         const counts = await deps.getCounts(candidates.filter((c) => c.flagOn).map((c) => c.userId));
         const now = deps.now();
-        let renamed = 0;
+        const lines = new Map<string, Rename[]>();
 
         for (const c of candidates) {
-            if (renamed >= maxRenamesPerTick) break;
             if (noPermission.has(c.guildId) || channelDenied.has(c.channelId)) continue;
             if (c.renamedAt && now - c.renamedAt.getTime() < minRenameGapMs) continue;
             const attempted = attemptedAt.get(c.channelId);
@@ -64,23 +73,45 @@ export function createChannelNameTick(deps: ChannelNameDeps): () => Promise<void
             const wanted = wantedChannelName(channel.name, c.nameBadges, badges);
             if (wanted === channel.name) continue;
 
-            renamed++;
-            attemptedAt.set(c.channelId, now);
-            try {
-                await channel.setName(wanted);
-                await deps.setNameBadges(c.userId, badges);
-                deps.clearWarn(c.guildId);
-            } catch (err) {
-                if (isMissingPermission(err)) {
-                    if (deps.canManageChannels(c.guildId)) channelDenied.set(c.channelId, c.guildId);
-                    else noPermission.add(c.guildId);
-                    await deps.warn(c.guildId);
-                } else {
-                    logger.error(err instanceof Error ? err : new Error(String(err)), { guild: c.guildId, channel: c.channelId });
+            const line = lines.get(c.guildId) ?? [];
+            line.push({ c, badges, setName: () => channel.setName(wanted) });
+            lines.set(c.guildId, line);
+        }
+
+        // One rename per server and round, the server served longest ago first.
+        const servers = [...lines.keys()].sort((a, b) => (servedAt.get(a) ?? 0) - (servedAt.get(b) ?? 0));
+        let left: number = maxRenamesPerTick;
+        while (left > 0 && lines.size > 0) {
+            for (const guildId of servers) {
+                if (left === 0) break;
+                const next = lines.get(guildId)?.shift();
+                if (!next || noPermission.has(guildId)) {
+                    lines.delete(guildId);
+                    continue;
                 }
+                left--;
+                servedAt.set(guildId, ++turn);
+                attemptedAt.set(next.c.channelId, now);
+                await waitAtMost(renameWaitMs, rename(next));
             }
         }
     };
+
+    async function rename({ c, badges, setName }: Rename): Promise<void> {
+        try {
+            await setName();
+            await deps.setNameBadges(c.userId, badges);
+            deps.clearWarn(c.guildId);
+        } catch (err) {
+            if (isMissingPermission(err)) {
+                if (deps.canManageChannels(c.guildId)) channelDenied.set(c.channelId, c.guildId);
+                else noPermission.add(c.guildId);
+                await deps.warn(c.guildId).catch((e) => logger.error(e instanceof Error ? e : new Error(String(e)), { guild: c.guildId }));
+            } else {
+                logger.error(err instanceof Error ? err : new Error(String(err)), { guild: c.guildId, channel: c.channelId });
+            }
+        }
+    }
 }
 
 function defaultDeps(client: BotClient): ChannelNameDeps {

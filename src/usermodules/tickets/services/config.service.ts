@@ -5,7 +5,7 @@ export type GuildPatch = guildRepo.GuildPatch;
 export type NewType = typeRepo.NewType;
 export type TypePatch = typeRepo.TypePatch;
 
-/** Guild settings and ticket type writes for the config screens and the setup flow. */
+/** Guild settings and ticket type writes for the settings screens and the setup. */
 export const configWrites = {
     upsertGuild: guildRepo.upsertGuild,
     insertType: typeRepo.insertType,

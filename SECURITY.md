@@ -46,6 +46,7 @@ Not vulnerabilities in this project:
 ### What is protected, and what isn't
 
 - The webhook URLs of macro channels are encrypted in the database with `ENCRYPTION_KEY`. Everything else is stored as plain text.
+- A menu checks who clicks, and what they may still change, on every click. Each person can only run so many commands and clicks at a time: the limits are in [docs/configuration.md](docs/configuration.md#limits-for-each-user).
 - `/bot log live` hides secrets and ids when it posts in a channel. The log files, and the feed in private, are not masked.
 
 ### If something leaks

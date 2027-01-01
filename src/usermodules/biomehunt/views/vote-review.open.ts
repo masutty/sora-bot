@@ -4,8 +4,9 @@ import type { CommandContext } from "@/define";
 import { formatBiomeName } from "../constants/biomes.constants";
 import { getNetworkPostIdByMirrorMessage, getRecentNetworkPostsInGuild } from "../repository/network-posts.repository";
 import { getRecentGuildVotes, getVoteByMessage } from "../repository/votes.repository";
-import { staffLevelOf } from "../services/staff.service";
+import { forStaff, staffLevelOf } from "../services/staff.service";
 import { BiomeHuntError } from "../types";
+import { closeAs } from "./guide.view";
 import { defaultMemberAdminDeps, memberAdminView } from "./member-admin.view";
 import { defaultReviewQueueDeps, reviewQueueView } from "./review-queue.view";
 import { defaultVoteReviewDeps, type Tab, type VoteReviewDeps, voteReviewView } from "./vote-review.view";
@@ -17,22 +18,22 @@ export function reviewDepsFor(client: BotClient, guild: Guild, adminId: string):
     return defaultVoteReviewDeps(client, async (discordUserId) => {
         const member = await guild.members.fetch(discordUserId).catch(() => null);
         if (!member) return null;
-        return memberAdminView(member, defaultMemberAdminDeps(client, guild, member, adminId), {
-            tab: "quality",
-            limited: (await staffLevelOf(guild, adminId)) !== "admin",
-        }) as never;
+        const limited = (await staffLevelOf(guild, adminId)) !== "admin";
+        const panel = memberAdminView(member, defaultMemberAdminDeps(client, guild, member, adminId), { tab: "quality", limited });
+        return closeAs(forStaff(guild, limited ? "mod" : "admin", panel), "Back") as never;
     });
 }
 
 /** Opens the review of a local vote id or Network post id. Shared by `vote review` and the "Check vote" message menu. */
 export async function openVoteReview(ctx: CommandContext, guild: Guild, id: string, tab?: Tab): Promise<void> {
     await ctx.defer();
-    await ctx.open(voteReviewView(reviewDepsFor(ctx.client, guild, ctx.user.id)), { id, guildId: guild.id, viewerId: ctx.user.id, tab });
+    const view = forStaff(guild, "mod", voteReviewView(reviewDepsFor(ctx.client, guild, ctx.user.id)));
+    await ctx.open(view, { id, guildId: guild.id, viewerId: ctx.user.id, tab });
 }
 
 /** The server's review queue for `adminId`, with its "Check" buttons wired to the full review. */
 export function reviewQueueFor(client: BotClient, guild: Guild, adminId: string) {
-    return reviewQueueView(defaultReviewQueueDeps(reviewDepsFor(client, guild, adminId), voteReviewView));
+    return forStaff(guild, "mod", reviewQueueView(defaultReviewQueueDeps(reviewDepsFor(client, guild, adminId), voteReviewView)));
 }
 
 /** `vote review` without an id: the server's review queue. */
@@ -42,7 +43,7 @@ export async function openReviewQueue(ctx: CommandContext, guild: Guild): Promis
 }
 
 /** The vote a forward or Mirror message in `guildId` carries - `null` when it's neither. */
-export async function voteIdOfMessage(guildId: string, messageId: string): Promise<string | null> {
+async function voteIdOfMessage(guildId: string, messageId: string): Promise<string | null> {
     const vote = await getVoteByMessage(guildId, messageId);
     return vote?.id ?? (await getNetworkPostIdByMirrorMessage(guildId, messageId));
 }
@@ -71,18 +72,18 @@ function toChoices(rows: ChoiceRow[], typed: string): ApplicationCommandOptionCh
         .map((r) => ({ name: r.label.slice(0, 100), value: r.id }));
 }
 
-/** `Glitched · masutty · 5m ago · <tag>`. */
+/** `Glitched, somebody, 5m ago, <tag>`. */
 function choiceLabel(guild: Guild, biome: string, finderId: string | null, at: Date, now: Date, tag: string): string {
     const finder = finderId
         ? (guild.members.cache.get(finderId)?.displayName ?? guild.client.users.cache.get(finderId)?.username ?? finderId)
         : "unknown";
-    return `${formatBiomeName(biome)} · ${finder} · ${ago(at, now)} · ${tag}`;
+    return `${formatBiomeName(biome)}, ${finder}, ${ago(at, now)}, ${tag}`;
 }
 
 /**
  * `/vote review id:` choices: the server's newest rare-find votes and the newest Network
  * finds mirrored here from other servers (its own Network finds open from their local vote), as
- * `Glitched · masutty · 5m ago · Local`.
+ * `Glitched, somebody, 5m ago, Local`.
  */
 export async function checkVoteChoices(
     guild: Guild,

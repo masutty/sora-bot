@@ -3,7 +3,7 @@ import { DiscordAPIError, PermissionFlagsBits } from "discord.js";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
 import type { TicketLogEvent } from "./log.service";
 import type { OverwriteSpec } from "./overwrites";
-import { openTicket, type TicketDeps } from "./ticket.service";
+import { collectTranscript, openTicket, type TicketDeps } from "./ticket.service";
 
 const ALL = ((1n << 50n) - 1n) & ~PermissionFlagsBits.Administrator;
 const baseGuild = {
@@ -76,7 +76,10 @@ function setup(over: Partial<TicketDeps> = {}) {
             calls.messages.push(id);
             return "msg";
         },
-        log: async (_g, e) => void calls.logs.push(e),
+        log: async (_g, e) => {
+            calls.logs.push(e);
+            return true;
+        },
         ...over,
     };
     return { deps, calls };
@@ -191,6 +194,17 @@ describe("openTicket", () => {
         expect(calls.markedDeleted).toEqual(["gone"]);
     });
 
+    test("below the limit no channel is looked up", async () => {
+        const asked: string[] = [];
+        const { deps } = setup({
+            listOpenByAuthor: async () => [{ number: 1, channel_id: "a" }] as TicketRow[],
+            getGuild: async () => ({ ...baseGuild, max_open_per_user: 2 }),
+            channelExists: async (id) => asked.push(id) > 0,
+        });
+        expect((await openTicket(deps, input)).ok).toBe(true);
+        expect(asked).toEqual([]);
+    });
+
     test("an open ticket whose channel still exists keeps counting", async () => {
         const open = [{ number: 1, channel_id: "alive" }] as TicketRow[];
         const { deps, calls } = setup({ listOpenByAuthor: async () => open });
@@ -211,5 +225,50 @@ describe("openTicket", () => {
         const { deps, calls } = setup({ insertTicket: async () => Promise.reject(new Error("db")) });
         await expect(openTicket(deps, input)).rejects.toThrow("db");
         expect(calls.deleted).toEqual(["chan"]);
+    });
+});
+
+describe("collectTranscript", () => {
+    /** A channel of `total` messages, the newest with the highest number, read like Discord gives it. */
+    function channel(total: number, size = 1) {
+        const asked: (string | undefined)[] = [];
+        const fetchPage = async (before: string | undefined) => {
+            asked.push(before);
+            const top = before === undefined ? total : Number(before);
+            const ids = Array.from({ length: Math.min(100, top) }, (_, i) => top - 1 - i);
+            return new Map(
+                ids.map((id) => [
+                    String(id),
+                    {
+                        id: String(id),
+                        createdTimestamp: id,
+                        createdAt: new Date(id),
+                        author: { id: "u", displayName: "U", displayAvatarURL: () => null },
+                        content: "x".repeat(size),
+                        components: [],
+                        attachments: new Map(),
+                        embeds: [],
+                    },
+                ]),
+            ) as never;
+        };
+        return { asked, fetchPage };
+    }
+
+    test("keeps the newest, oldest first, and stops asking at the limit", async () => {
+        const { asked, fetchPage } = channel(1_000);
+        const { messages, cut } = await collectTranscript(fetchPage, { messages: 250, bytes: 1e9 });
+        expect([messages.length, messages[0]?.id, messages.at(-1)?.id, cut]).toEqual([250, "750", "999", true]);
+        expect(asked).toHaveLength(3);
+    });
+
+    test("a ticket of exactly the limit is whole", async () => {
+        expect(await collectTranscript(channel(200).fetchPage, { messages: 200, bytes: 1e9 })).toMatchObject({ cut: false });
+        expect((await collectTranscript(channel(50).fetchPage)).messages).toHaveLength(50);
+    });
+
+    test("stops at the byte limit too", async () => {
+        const { messages, cut } = await collectTranscript(channel(500, 1_000).fetchPage, { messages: 500, bytes: 10_000 });
+        expect([messages.length, cut]).toEqual([10, true]);
     });
 });

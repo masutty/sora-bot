@@ -104,7 +104,7 @@ export const RARITY_COLOR: Record<FlowerRarity, number> = {
  * rarities are checked rarest first and each only counts if every rarer one missed; common is
  * whatever is left over.
  */
-export function rarityProbability(rarity: FlowerRarity): number {
+function rarityProbability(rarity: FlowerRarity): number {
     let missedRarer = 1;
     for (const entry of RARITY_CHANCE) {
         if (entry.rarity === rarity) return missedRarer * entry.chance;

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SectionBuilder, TextDisplayBuilder } from "discord.js";
 import { Logger } from "@/utils/logging";
 import { UserFacingError } from "../command/user-facing-error";
+import { confirm } from "./confirm";
 import { createFakeTransport, customIds, type FakeTransport } from "./fake-transport";
 import { defineView, type HandlerContext, type ViewDefinition } from "./view";
 import { ACK_DEADLINE_MS, type ComponentEvent } from "./view-engine";
@@ -540,7 +541,7 @@ test("expiry while a modal is pending (the transport never answered): the modal 
     await fake.flush();
 
     await fake.emit(fake.click("rename", OWNER));
-    await fake.clock.advance(10 * 60_000);
+    await fake.clock.advance(20 * 60_000);
 
     expect(await result).toBeUndefined();
     expect(seen).toEqual([null]);
@@ -1069,7 +1070,180 @@ test("M2. expiry still runs beforeExpire for an instance that is only waiting (o
     const result2 = start(defineView({ ...renamer(TIMEOUT), beforeExpire: async () => void seen.push("renamer") }), undefined);
     await fake.flush();
     await fake.emit(fake.click("rename", OWNER));
-    await fake.clock.advance(10 * 60_000);
+    await fake.clock.advance(20 * 60_000);
     expect(await result2).toBeUndefined();
     expect(seen).toEqual(["renamer"]);
+});
+
+// ─── A screen Discord refuses ───────────────────────────────────────────────
+
+/** Makes Discord refuse every render whose content contains `text`. */
+function refuse(text: string) {
+    const render = fake.render;
+    fake.render = async (e, payload) => {
+        if (payload.content?.includes(text)) throw new Error("Invalid Form Body");
+        return render(e, payload);
+    };
+}
+
+const bad = defineView<null, void>({
+    name: "test.bad",
+    initial: () => null,
+    render: (_s, kit) => ({ content: "BAD", components: [kit.row(kit.button("x", label))] }),
+});
+const badStart = defineView<null, void>({ ...bad, name: "test.bad-start", start: () => {} });
+const nestedBad = defineView<null, void>({ ...bad, name: "test.nested", start: async (c) => void (await c.open(bad, undefined)) });
+const badConfirm = confirm({ name: "test.confirm", title: "BAD", onConfirm: async () => ({ content: "done" }) });
+
+for (const [what, child] of [
+    ["a child", bad],
+    ["a child with start", badStart],
+    ["a child opened by a child's start", nestedBad],
+] as const) {
+    test(`${what} whose first screen is refused leaves the opener working`, async () => {
+        refuse("BAD");
+        const view = defineView<{ n: number }, void>({
+            name: "test.opener",
+            initial: () => ({ n: 0 }),
+            render: (s, kit) => ({ content: `n=${s.n}`, components: [kit.row(kit.button("open", label), kit.button("inc", label))] }),
+            on: {
+                open: async (c) => void (await c.open(child, undefined)),
+                inc: (c) => void c.state.n++,
+            },
+        });
+        void start(view, undefined);
+        await fake.flush();
+
+        const open = fake.click("open", OWNER);
+        await fake.emit(open);
+        expect(fake.notifies.map((n) => n.e)).toEqual([open]);
+        await fake.emit(fake.click("inc", OWNER));
+        expect(fake.lastPayload().content).toBe("n=1");
+        await fake.emit(fake.click("open", OWNER));
+        expect(fake.notifies).toHaveLength(2);
+    });
+}
+
+test("a refused confirm leaves the opener working", async () => {
+    const render = fake.render;
+    fake.render = async (e, p) => {
+        if (JSON.stringify((p.components ?? []).map((c) => (c as ContainerBuilder).toJSON())).includes("BAD")) throw new Error("no");
+        return render(e, p);
+    };
+    void start(parentOf(badConfirm as never), undefined);
+    await fake.flush();
+    await fake.emit(fake.click("open", OWNER));
+    expect(fake.notifies).toHaveLength(1);
+    await fake.emit(fake.click("inc", OWNER));
+    expect(fake.lastPayload().content).toBe("n=1");
+});
+
+test("a refused screen after a form submit answers the submit, not the old click", async () => {
+    refuse("name=BAD");
+    const ack = fake.modalSubmit(OWNER);
+    fake.modalResult = async () => ({ values: { name: "BAD" }, ack });
+    void start(renamer(TIMEOUT), undefined);
+    await fake.flush();
+    await fake.emit(fake.click("rename", OWNER));
+    expect(fake.notifies.map((n) => n.e)).toEqual([ack]);
+});
+
+// ─── Access guard ───────────────────────────────────────────────────────────
+
+/** An opener with `open` (the child) and `inc`. */
+function parentOf<R>(child: ViewDefinition<never, R, void>, allowed?: ViewDefinition<unknown>["allowed"]) {
+    return defineView<{ n: number }, void>({
+        name: "test.opener",
+        initial: () => ({ n: 0 }),
+        render: (s, kit) => ({ content: `n=${s.n}`, components: [kit.row(kit.button("open", label), kit.button("inc", label))] }),
+        allowed,
+        on: {
+            open: async (c) => void (await c.open(child as unknown as ViewDefinition<unknown, R, void>, undefined)),
+            inc: (c) => void c.state.n++,
+        },
+    });
+}
+
+test("allowed: a refusal is a private notice and the handler doesn't run", async () => {
+    let verdict: true | string = true;
+    const asked: string[] = [];
+    void start(
+        parentOf(bad as never, async (id) => {
+            asked.push(id);
+            return verdict;
+        }),
+        undefined,
+    );
+    await fake.flush();
+    await fake.emit(fake.click("inc", OWNER));
+    verdict = "Not anymore.";
+    await fake.emit(fake.click("inc", OWNER));
+    expect(asked).toEqual([OWNER, OWNER]);
+    expect(fake.notifies.map((n) => n.content)).toEqual(["Not anymore."]);
+    expect(fake.renders).toHaveLength(1);
+    expect(fake.lastPayload().content).toBe("n=1");
+});
+
+test("allowed: a guard that throws runs nothing", async () => {
+    void start(
+        parentOf(bad as never, () => {
+            throw new Error("db");
+        }),
+        undefined,
+    );
+    await fake.flush();
+    await fake.emit(fake.click("inc", OWNER));
+    expect(fake.notifies).toHaveLength(1);
+    expect(fake.lastPayload().content).toBe("n=0");
+});
+
+test("allowed: asked again after a submit, before the values are used", async () => {
+    let verdict: true | string = true;
+    const seen: unknown[] = [];
+    const ack = fake.modalSubmit(OWNER);
+    fake.modalResult = async () => {
+        verdict = "Not anymore.";
+        return { values: { name: "late" }, ack };
+    };
+    void start(defineView({ ...renamer(TIMEOUT, seen), allowed: () => verdict }), undefined);
+    await fake.flush();
+    await fake.emit(fake.click("rename", OWNER));
+    expect(seen).toEqual([null]);
+    expect(fake.notifies).toEqual([{ e: ack, content: "Not anymore." }]);
+    expect(fake.lastPayload().content).toBe("name=-");
+});
+
+test("allowed: a child inherits the guard, unless it has its own", async () => {
+    for (const own of [undefined, () => true as const]) {
+        fake = createFakeTransport();
+        let verdict: true | string = true;
+        let ran = 0;
+        const child = defineView<null, void>({ ...bad, name: "test.child", allowed: own, on: { x: () => void ran++ } });
+        void start(
+            parentOf(child as never, () => verdict),
+            undefined,
+        );
+        await fake.flush();
+        await fake.emit(fake.click("open", OWNER));
+        verdict = "Not anymore.";
+        await fake.emit(fake.click("x", OWNER));
+        expect(ran).toBe(own ? 1 : 0);
+        expect(fake.notifies).toHaveLength(own ? 0 : 1);
+    }
+});
+
+test("a dismissed form doesn't block a typed reply", async () => {
+    fake.modalResult = () => new Promise(() => {});
+    const view = defineView<{ text: string }, void>({
+        name: "test.typed",
+        initial: () => ({ text: "-" }),
+        render: (s, kit) => ({ content: s.text, acceptText: true, components: [kit.row(kit.button("form", label))] }),
+        on: { form: async (c) => void (await c.modal({ title: "t", fields: [{ key: "a", label: "a" }] })) },
+        onText: (c) => ({ text: c.text }),
+    });
+    void start(view, undefined);
+    await fake.flush();
+    await fake.emit(fake.click("form", OWNER));
+    await fake.emit(fake.text(OWNER, "hello"));
+    expect(fake.lastPayload().content).toBe("hello");
 });

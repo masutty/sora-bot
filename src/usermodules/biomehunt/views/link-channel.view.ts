@@ -63,7 +63,12 @@ type Ctx = HandlerContext<LinkChannelState, LinkResult | null>;
 export function defaultLinkChannelDeps(client: BotClient, guild: Guild, adminId: string): LinkChannelDeps {
     const deps = defaultLinkDeps(client, guild, adminId);
     return {
-        scan: (channelId) => scanChannel(guild, channelId),
+        scan: async (channelId) => {
+            // Before anything about the channel is shown. Linking checks it again.
+            const refused = await deps.adminProblem(channelId);
+            if (refused) throw new BiomeHuntError(refused);
+            return scanChannel(guild, channelId);
+        },
         currentChannel: async (memberId) => (await macroChannelsByMember(guild)).get(memberId) ?? null,
         currentWebhook: (memberId) => currentWebhook(guild, memberId),
         link: (request) => linkChannel(request, deps),

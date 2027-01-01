@@ -1,5 +1,6 @@
 import type { Attachment, Message } from "discord.js";
 import { UserFacingError } from "@/define";
+import { DownloadTooBigError, downloadBytes } from "@/utils/download";
 import { settings } from "../settings";
 
 export interface ImageSource {
@@ -46,15 +47,9 @@ export async function fromMessage(message: ImageMessage & Pick<Message, "referen
 }
 
 export async function download(source: ImageSource): Promise<Buffer> {
-    const failed = () => new UserFacingError("I couldn't download that image.");
     try {
-        const response = await fetch(source.url, { signal: AbortSignal.timeout(settings.downloadTimeoutMs) });
-        if (!response.ok) throw failed();
-        if (Number(response.headers.get("content-length")) > settings.maxInputBytes) throw new UserFacingError(TOO_BIG);
-        const bytes = Buffer.from(await response.arrayBuffer());
-        if (bytes.length > settings.maxInputBytes) throw new UserFacingError(TOO_BIG);
-        return bytes;
+        return Buffer.from(await downloadBytes(source.url, { maxBytes: settings.maxInputBytes, timeoutMs: settings.downloadTimeoutMs }));
     } catch (err) {
-        throw err instanceof UserFacingError ? err : failed();
+        throw new UserFacingError(err instanceof DownloadTooBigError ? TOO_BIG : "I couldn't download that image.");
     }
 }

@@ -11,18 +11,21 @@ describe("LogRingBuffer", () => {
     });
 });
 
-function makeLogger(buf: LogRingBuffer) {
+/** `plainFormat` cuts long entries itself, so the buffer's own limit needs one that doesn't. */
+const rawFormat = winston.format.printf(({ message }) => String(message));
+
+function makeLogger(buf: LogRingBuffer, format = plainFormat) {
     return winston.createLogger({
         levels: customLevels.levels,
         level: "debug",
-        transports: [new BufferTransport(buf, { format: plainFormat })],
+        transports: [new BufferTransport(buf, { format })],
     });
 }
 
 describe("BufferTransport", () => {
     test("caps a long entry", () => {
         const buf = new LogRingBuffer(10);
-        makeLogger(buf).info("x".repeat(20_000));
+        makeLogger(buf, rawFormat).info("x".repeat(20_000));
         const [entry] = buf.entries();
         expect(entry?.text.length).toBe(ENTRY_MAX_CHARS);
         expect(entry?.text.endsWith("…")).toBe(true);
@@ -31,10 +34,7 @@ describe("BufferTransport", () => {
     test("caps without splitting a surrogate pair", () => {
         const buf = new LogRingBuffer(10);
         // Pad so the emoji's first half is the last code unit the cap would keep.
-        const probe = new LogRingBuffer(1);
-        makeLogger(probe).info("");
-        const prefix = probe.entries()[0]?.text.length ?? 0;
-        makeLogger(buf).info(`${"x".repeat(ENTRY_MAX_CHARS - 2 - prefix)}😀${"y".repeat(100)}`);
+        makeLogger(buf, rawFormat).info(`${"x".repeat(ENTRY_MAX_CHARS - 2)}😀${"y".repeat(100)}`);
         const [entry] = buf.entries();
         expect(entry?.text.endsWith("…")).toBe(true);
         expect(entry?.text.slice(-2, -1)).not.toMatch(/[\uD800-\uDBFF]/);

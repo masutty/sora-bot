@@ -159,7 +159,7 @@ function historyBlock(history: VoteHistoryRow[], label: (status: string) => stri
     const shown = history.slice(-MAX_HISTORY);
     const lines = shown.map(
         (h) =>
-            `<t:${unix(h.created_at)}:R> · ${h.from_status === h.to_status ? "Looks fine" : `${label(h.from_status)} → ${label(h.to_status)}`} · ${h.by_discord_id ? `<@${h.by_discord_id}>` : ballotsName}`,
+            `<t:${unix(h.created_at)}:R> ${h.from_status === h.to_status ? "Looks fine" : `${label(h.from_status)} → ${label(h.to_status)}`}, ${h.by_discord_id ? `<@${h.by_discord_id}>` : ballotsName}`,
     );
     if (history.length > shown.length) lines.unshift(`+${history.length - shown.length} earlier`);
     return `**History**\n${lines.join("\n")}`;
@@ -192,7 +192,7 @@ function localContainer(side: LocalSide): ContainerBuilder {
         td.setContent(
             verdict
                 ? voteOutcomeLine({ verdict, tally: t, decidedBy: vote.decided_by })
-                : `⏳ Voting · closes <t:${unix(vote.closes_at)}:R> ${chips(t)}`,
+                : `⏳ Voting, closes <t:${unix(vote.closes_at)}:R> ${chips(t)}`,
         ),
     );
     divider(container);
@@ -229,7 +229,7 @@ function networkContainer(side: NetworkSide, guildId: string): ContainerBuilder 
         td.setContent(
             verdict
                 ? voteOutcomeLine({ verdict, tally: t, decidedBy: post.vote_decided_by, voters: "the Network" })
-                : `⏳ Voting · closes ${post.vote_closes_at ? `<t:${unix(post.vote_closes_at)}:R> ` : ""}${chips(t)}`,
+                : `⏳ Voting, closes ${post.vote_closes_at ? `<t:${unix(post.vote_closes_at)}:R> ` : ""}${chips(t)}`,
         ),
     );
     divider(container);
@@ -322,7 +322,7 @@ function finderOf(s: VoteReviewState): string | null {
 }
 
 /**
- * `/vote review`, `/network check-vote` and the "Check vote" message menu: one find's local vote
+ * `/vote review` and the "Check vote" message menu: one find's local vote
  * and, when it reached the Network, its Network vote on a second tab. Admins can Mark real / Mark fake
  * the local vote at any time (an early decision, or overriding a closed one) after a confirm step; only
  * a bot owner gets those buttons on the Network tab, where they work the same way. `back` is for opening it from the member panel's
@@ -388,6 +388,7 @@ export function voteReviewView(
         else if (finderOf(s)) buttons.push(kit.button("finder", (b) => b.setLabel("Finder's quality")));
         const link = jumpLink(s);
         if (link) buttons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(link).setLabel("Jump to post"));
+        if (!opts.back) buttons.push(kit.button("close", (b) => b.setLabel("Close")));
         return kit.row(...buttons);
     }
 
@@ -462,6 +463,7 @@ export function voteReviewView(
                 c.state.confirm = null;
             },
             back: (c) => c.done(),
+            close: (c) => c.done(),
             looksFine: async (c) => {
                 const vote = c.state.local?.vote;
                 if (c.state.tab !== "local" || !vote || !isUndecidedClosed(vote.status)) return;
@@ -544,7 +546,7 @@ const isLivePost = (p: NetworkPostRow | null): p is NetworkPostRow =>
  * a Network post the server can see - its own find, or one with a Mirror there (plus the local vote,
  * when it's the server's own find).
  */
-export async function loadReview(client: BotClient, id: string, guildId: string): Promise<ReviewData | null> {
+async function loadReview(client: BotClient, id: string, guildId: string): Promise<ReviewData | null> {
     const vote = await getVoteById(id);
     if (vote && vote.guild_id === guildId) {
         const post = vote.event_id === null ? null : await getNetworkPostByEventId(vote.event_id);

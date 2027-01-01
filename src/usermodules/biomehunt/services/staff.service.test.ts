@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { PermissionFlagsBits, PermissionsBitField } from "discord.js";
-import { cacheStaffRoles, clickerLevel, forgetStaffRoles, handOutProblem, hasStaffRoles, staffAccess, staffLevel } from "./staff.service";
+import { cacheStaffRoles, clickerLevel, forgetStaffRoles, hasStaffRoles, staffAccess, staffLevel } from "./staff.service";
 
 beforeEach(() =>
     cacheStaffRoles([
@@ -41,28 +41,6 @@ test("a moderator runs only what the command allows", () => {
     expect(access.allows(member(["m"]), "setup")).toBe(false);
     expect(access.allows(member(["a"]), "setup")).toBe(true);
     expect(access.allows(member([]), "pause")).toBe(false);
-});
-
-test("a staff administrator can't have the bot hand out a staff role or one Discord wouldn't let them give", async () => {
-    const guild = (giver: unknown) =>
-        ({
-            id: "g",
-            members: { fetch: async () => giver },
-            roles: {
-                cache: new Map([
-                    ["low", { position: 1, permissions: new PermissionsBitField() }],
-                    ["ban", { position: 1, permissions: new PermissionsBitField(PermissionFlagsBits.BanMembers) }],
-                    ["high", { position: 5, permissions: new PermissionsBitField() }],
-                    ["a", { position: 1, permissions: new PermissionsBitField() }],
-                ]),
-            },
-        }) as never;
-    const staff = guild(member(["a"]));
-    expect(await handOutProblem(staff, "u", "low")).toBeNull();
-    expect(await handOutProblem(staff, "u", "ban")).toContain("permissions you don't have");
-    expect(await handOutProblem(staff, "u", "high")).toContain("highest role");
-    expect(await handOutProblem(staff, "u", "a")).toContain("staff role");
-    expect(await handOutProblem(guild(member([], PermissionFlagsBits.Administrator)), "u", "high")).toBeNull();
 });
 
 test("a deleted role is forgotten, and losing the last one is reported", async () => {

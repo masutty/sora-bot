@@ -19,6 +19,7 @@ function fakeUser(overrides: Partial<UserRow> = {}): UserRow {
         xp: 0,
         flower: null,
         webhook_regenerated_at: null,
+        left_at: null,
         ...overrides,
     };
 }

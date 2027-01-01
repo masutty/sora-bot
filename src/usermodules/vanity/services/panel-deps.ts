@@ -1,4 +1,4 @@
-import type { Guild } from "discord.js";
+import { type Guild, PermissionFlagsBits } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { roleBatchBacklog, runRoleBatch } from "@/define";
 import * as grantsRepo from "../repository/grants.repository";
@@ -24,8 +24,12 @@ export function createPanelDeps(client: BotClient, guild: Guild): PanelDeps {
             const post = await grantsRepo.getPost(guild.id);
             return post && (await messageOf(post)) ? { channelId: post.channelId } : null;
         },
-        async postIn(channelId) {
+        async postIn(channelId, userId) {
             const channel = await client.channels.fetch(channelId).catch(() => null);
+            const member = await guild.members.fetch(userId).catch(() => null);
+            const may = channel && "guild" in channel && channel.guild.id === guild.id && member ? channel.permissionsFor(member) : null;
+            if (!may?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]))
+                return `You need **View Channel** and **Send Messages** in <#${channelId}>.`;
             if (!channel?.isSendable()) return `I can't post in <#${channelId}>.`;
             const sent = await channel.send(postPayload()).catch(() => null);
             if (!sent) return `I can't post in <#${channelId}>, so check my permissions there.`;

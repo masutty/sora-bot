@@ -84,7 +84,7 @@ export async function countQuotaRoleHolders(guildId: string, roleId: string): Pr
     const result = await query<{ count: string }>(
         `SELECT COUNT(*) AS count FROM bh_user_quota_roles uqr
          JOIN bh_quota_roles qr ON qr.id = uqr.quota_role_id
-         WHERE qr.guild_id = $1 AND qr.role_id = $2`,
+         WHERE qr.guild_id = $1 AND qr.role_id = $2 AND (uqr.expires_at IS NULL OR uqr.expires_at > NOW())`,
         [guildId, roleId],
     );
     return Number(result.rows[0]?.count ?? 0);

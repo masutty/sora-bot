@@ -6,7 +6,14 @@ import type { GuildRow, TicketRow, TypeRow } from "../types";
 import { type TicketActionsDeps, ticketActionsComponent } from "./ticket-actions.component";
 
 const NOW = 1_000_000;
-const guild = { guild_id: "g", admin_role_ids: ["admin"], staff_role_ids: ["staff"], author_can_close: true } as unknown as GuildRow;
+const guild = {
+    guild_id: "g",
+    admin_role_ids: ["admin"],
+    staff_role_ids: ["staff"],
+    author_can_close: true,
+    log_events: [],
+    log_channel_id: null,
+} as unknown as GuildRow;
 const typeA = { id: 1, guild_id: "g", name: "Billing", enabled: true, staff_role_ids: [] } as unknown as TypeRow;
 const typeB = { id: 2, guild_id: "g", name: "Bugs", enabled: true, staff_role_ids: [] } as unknown as TypeRow;
 const ticketRow = (extra: Partial<TicketRow> = {}) =>
@@ -32,6 +39,8 @@ interface Opts {
     refuse?: string;
     values?: string[];
     select?: "user" | "string" | "button";
+    /** Roles at the time the form is submitted. */
+    rolesAfter?: string[];
 }
 
 async function click(action: string, opts: Opts = {}, arg?: string) {
@@ -48,12 +57,14 @@ async function click(action: string, opts: Opts = {}, arg?: string) {
         load: async () => ({ ticket: opts.ticket ?? ticketRow(), guild, type: typeA }),
         listTypes: async () => [typeA, typeB],
         service: () => service,
+        waitForModal: async () => submit as never,
     };
     const rec = (name: string) => async (arg?: unknown) => void calls.push([name, arg]);
     const kind = opts.select ?? "button";
     const submit = {
         customId: "",
         user: { id: "me" },
+        member: { roles: opts.rolesAfter ?? opts.roles ?? [] },
         fields: { getTextInputValue: () => " too slow " },
         deferReply: rec("submit.deferReply"),
         editReply: rec("submit.editReply"),
@@ -78,7 +89,6 @@ async function click(action: string, opts: Opts = {}, arg?: string) {
             submit.customId = m.custom_id;
             calls.push(["showModal", m]);
         },
-        awaitModalSubmit: async () => submit,
     };
     await ticketActionsComponent(deps).handle(
         interaction as never,
@@ -149,6 +159,17 @@ test("close with reason asks in a modal and closes with the typed reason", async
     expect(names(calls)).toEqual(["showModal", "submit.deferReply", "service.close", "submit.editReply"]);
     expect((calls[0][1] as { custom_id: string }).custom_id).toContain("click1");
     expect((calls[2][1] as { reason: string }).reason).toBe("too slow");
+});
+
+test("close with reason passes on the roles the member has when they submit", async () => {
+    const calls = await click("reason", { roles: ["staff"], rolesAfter: [] });
+    expect((calls[2][1] as { actor: { roleIds: string[] } }).actor.roleIds).toEqual([]);
+});
+
+test("both ways to close say what happens to the channel", async () => {
+    const warning = "This channel is deleted for good. No transcript is saved.";
+    expect(text((await click("close", { roles: ["staff"] }))[0][1])).toContain(warning);
+    expect(JSON.stringify((await click("reason", { roles: ["staff"] }))[0][1])).toContain(warning);
 });
 
 test("manage opens a menu for staff and is refused for non-staff", async () => {

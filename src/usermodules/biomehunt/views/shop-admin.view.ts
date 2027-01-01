@@ -25,7 +25,7 @@ import type {
 import { parseBadgeEmoji, parseIconUrl } from "../services/biome-admin.service";
 import type { ShopDeps } from "../services/shop.service";
 import { BiomeHuntError, type PurchaseRow, type ShopItemFields, type ShopItemRow, type ShopRow } from "../types";
-import { DEFAULT_TIMED_DURATION_S, NO_ROLE, purchasePages, renderShopAdmin, shopItemPages } from "./shop-admin.screens";
+import { DEFAULT_TIMED_DURATION_S, HELD_ROLE, NO_ROLE, purchasePages, renderShopAdmin, shopItemPages } from "./shop-admin.screens";
 import { purchaseCardView } from "./shop-purchase.view";
 
 const RED = 0xda373c;
@@ -53,6 +53,8 @@ export interface ShopAdminDeps {
     roleDanger?(roleId: string): string | null;
     /** Why this person can't have the bot hand out this role, or null. */
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
+    /** Keeps whether a staff role was picked by an Administrator (see `recordRolePick`). */
+    recordRolePick?(userId: string, roleId: string, picked: boolean): Promise<void>;
 }
 
 export type ShopAdminScreen = "items" | "editor" | "purchases" | "settings";
@@ -67,6 +69,8 @@ export interface ShopAdminState {
     pending: number;
     economyOn: boolean;
     roleIssue: string | null;
+    /** The item's role is a staff role no Administrator picked: it isn't sold. */
+    roleHeld: boolean;
     /** The Purchases tab: which purchases, and the current page of them (`page` is shared with Items). */
     filter: "pending" | "all";
     purchases: PurchaseRow[];
@@ -76,6 +80,13 @@ export interface ShopAdminState {
 type Ctx = HandlerContext<ShopAdminState, void>;
 
 const isRoleKind = (kind: ShopItemRow["kind"]) => kind === "role" || kind === "timed_role";
+
+/** How long the role of an item is kept. */
+const lastsFor = (item: Pick<ShopItemRow, "kind" | "duration_s">) =>
+    item.kind === "timed_role" ? (item.duration_s ?? DEFAULT_TIMED_DURATION_S) : Number.POSITIVE_INFINITY;
+
+const isEasier = (stored: ShopItemRow, next: ShopItemRow) =>
+    next.role_id !== stored.role_id || next.price < stored.price || lastsFor(next) > lastsFor(stored);
 
 /** The Add item and Edit details form; `item` prefills it. */
 function detailsFields(item?: ShopItemRow) {
@@ -173,6 +184,8 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
                 : item.role_id
                   ? ((await deps.checkRole(guildId, item.role_id)) ?? deps.roleDanger?.(item.role_id) ?? null)
                   : NO_ROLE;
+        s.roleHeld = !!item?.role_id && !(await deps.shop.mayGiveRole(guildId, item.role_id));
+        if (s.roleHeld) s.roleIssue = HELD_ROLE(item?.role_id ?? "");
     }
 
     /** Runs a form parser; tells the admin what is wrong and returns null when it throws. */
@@ -186,9 +199,26 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
         }
     }
 
+    /**
+     * Saves a change to the open item. One that makes its role cheaper, longer or another one takes someone who may
+     * hand that role out. Compared with the item as stored now: an open menu may be out of date.
+     */
     async function save(c: Ctx, patch: Partial<ShopItemFields>): Promise<void> {
-        const item = selected(c.state);
-        if (!item) return;
+        const item = (await deps.listLiveItems(guildId)).find((i) => i.id === c.state.itemId);
+        if (!item) {
+            await reload(c.state);
+            return;
+        }
+        const next = { ...item, ...patch };
+        const picked = patch.role_id !== undefined;
+        if (next.role_id && (picked || isEasier(item, next))) {
+            const refusal = await deps.handOutProblem?.(c.user.id, next.role_id);
+            if (refusal) {
+                await c.notify(refusal);
+                return;
+            }
+            await deps.recordRolePick?.(c.user.id, next.role_id, picked);
+        }
         await deps.updateItem(guildId, item.id, patch);
         await reload(c.state);
     }
@@ -359,6 +389,7 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
                 pending: 0,
                 economyOn: true,
                 roleIssue: null,
+                roleHeld: false,
                 filter: "all" as ShopAdminState["filter"],
                 purchases: [],
                 purchaseTotal: 0,
@@ -412,13 +443,7 @@ export function shopAdminView(deps: ShopAdminDeps): ViewDefinition<ShopAdminStat
             gives,
             role: async (c) => {
                 const roleId = c.values[0];
-                if (!roleId) return;
-                const refusal = await deps.handOutProblem?.(c.user.id, roleId);
-                if (refusal) {
-                    await c.notify(refusal);
-                    return;
-                }
-                await save(c, { role_id: roleId });
+                if (roleId) await save(c, { role_id: roleId });
             },
             duration,
             up: move("up"),

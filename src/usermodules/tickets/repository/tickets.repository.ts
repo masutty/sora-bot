@@ -38,14 +38,6 @@ export async function listOpenByAuthor(guildId: string, authorId: string): Promi
     return result.rows;
 }
 
-export async function countOpenByAuthor(guildId: string, authorId: string): Promise<number> {
-    const result = await query<{ count: string }>(
-        `SELECT COUNT(*) AS count FROM tk_tickets WHERE guild_id = $1 AND author_id = $2 AND status = 'open'`,
-        [guildId, authorId],
-    );
-    return Number(result.rows[0]?.count ?? 0);
-}
-
 /** Claims an open, unclaimed ticket; null means someone was first (or the ticket is closed). */
 export async function claimTicket(id: number, userId: string): Promise<TicketRow | null> {
     const result = await query<TicketRow>(
@@ -73,10 +65,28 @@ export async function unclaimTicket(id: number, fromUserId: string): Promise<Tic
     return result.rows[0] ?? null;
 }
 
+/**
+ * Starts closing an open ticket; null means it is closed or someone else is closing it. The claim runs out after
+ * `leaseMs`, so a close that died with the process can be started again.
+ */
+export async function beginClose(id: number, leaseMs: number): Promise<TicketRow | null> {
+    const result = await query<TicketRow>(
+        `UPDATE tk_tickets SET closing_at = NOW()
+         WHERE id = $1 AND status = 'open' AND (closing_at IS NULL OR closing_at < NOW() - $2 * INTERVAL '1 millisecond') RETURNING *`,
+        [id, leaseMs],
+    );
+    return result.rows[0] ?? null;
+}
+
+/** Gives up a close that failed, so it can be tried again at once. */
+export async function cancelClose(id: number): Promise<void> {
+    await query(`UPDATE tk_tickets SET closing_at = NULL WHERE id = $1 AND status = 'open'`, [id]);
+}
+
 /** Closes an open ticket once; null means it was already closed. */
 export async function closeTicket(id: number, closedBy: string | null, reason: string | null): Promise<TicketRow | null> {
     const result = await query<TicketRow>(
-        `UPDATE tk_tickets SET status = 'closed', closed_at = NOW(), closed_by = $2, close_reason = $3
+        `UPDATE tk_tickets SET status = 'closed', closed_at = NOW(), closed_by = $2, close_reason = $3, closing_at = NULL
          WHERE id = $1 AND status = 'open' RETURNING *`,
         [id, closedBy, reason],
     );

@@ -1,4 +1,5 @@
 import {
+    ButtonStyle,
     ChannelType,
     type Guild,
     MessageFlags,
@@ -7,7 +8,7 @@ import {
     type SlashCommandSubcommandBuilder,
     type SlashCommandSubcommandsOnlyBuilder,
 } from "discord.js";
-import { type CommandContext, confirm, paginate, requireSnowflake } from "@/define";
+import { type CommandContext, confirm, ownerGuard, paginate, requireSnowflake } from "@/define";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
 import { getDelayedForwardConfigs } from "../repository/delayed-forwards.repository";
@@ -32,7 +33,7 @@ import { buildNetworkOverviewPages, formatAlertLines, type OverviewServer, v2 } 
 import { buildMirrorContainer, serverNameLink } from "../views/network-mirror.view";
 
 const BAN_KIND_CHOICES = [
-    { name: "Guild", value: "guild" },
+    { name: "Server", value: "guild" },
     { name: "User", value: "user" },
 ];
 
@@ -50,13 +51,13 @@ export function addNetworkAdminSubcommands(b: SlashCommandBuilder): SlashCommand
     return b
         .addSubcommand(forceSubcommand)
         .addSubcommand((s) =>
-            s.setName("approve").setDescription("Approve a pending join request.").addStringOption(guildIdOption("Guild ID")),
+            s.setName("approve").setDescription("Approve a pending join request.").addStringOption(guildIdOption("Server ID")),
         )
         .addSubcommand((s) =>
-            s.setName("reject").setDescription("Reject a pending join request.").addStringOption(guildIdOption("Guild ID")),
+            s.setName("reject").setDescription("Reject a pending join request.").addStringOption(guildIdOption("Server ID")),
         )
         .addSubcommand((s) =>
-            s.setName("remove").setDescription("Remove a server from the Network.").addStringOption(guildIdOption("Guild ID")),
+            s.setName("remove").setDescription("Remove a server from the Network.").addStringOption(guildIdOption("Server ID")),
         )
         .addSubcommand((s) =>
             s
@@ -69,7 +70,7 @@ export function addNetworkAdminSubcommands(b: SlashCommandBuilder): SlashCommand
                         .setRequired(true)
                         .addChoices(...BAN_KIND_CHOICES),
                 )
-                .addStringOption((o) => o.setName("target_id").setDescription("Guild or user ID").setRequired(true))
+                .addStringOption((o) => o.setName("target_id").setDescription("Server or user ID").setRequired(true))
                 .addStringOption((o) => o.setName("reason").setDescription("Why (kept for the record)")),
         )
         .addSubcommand((s) =>
@@ -83,7 +84,7 @@ export function addNetworkAdminSubcommands(b: SlashCommandBuilder): SlashCommand
                         .setRequired(true)
                         .addChoices(...BAN_KIND_CHOICES),
                 )
-                .addStringOption((o) => o.setName("target_id").setDescription("Guild or user ID").setRequired(true)),
+                .addStringOption((o) => o.setName("target_id").setDescription("Server or user ID").setRequired(true)),
         )
         .addSubcommand((s) =>
             s
@@ -103,7 +104,7 @@ export function addNetworkAdminSubcommands(b: SlashCommandBuilder): SlashCommand
             s
                 .setName("lookup")
                 .setDescription("A server's Network card or a user's Network record, with recent alerts.")
-                .addStringOption(guildIdOption("Guild ID", false))
+                .addStringOption(guildIdOption("Server ID", false))
                 .addStringOption((o) => o.setName("user_id").setDescription("User ID")),
         )
         .addSubcommand((s) =>
@@ -233,7 +234,7 @@ async function runNetworkForce(ctx: CommandContext): Promise<void> {
     const channel = await ctx.client.channels.fetch(channelId).catch(() => null);
     const isPlainText = channel?.type === ChannelType.GuildText || channel?.type === ChannelType.GuildAnnouncement;
     if (!channel || !isPlainText || channel.guildId !== guildId) {
-        throw new BiomeHuntError(`\`${channelId}\` is not a text channel in guild \`${guildId}\`.`);
+        throw new BiomeHuntError(`\`${channelId}\` is not a text channel in server \`${guildId}\`.`);
     }
     const [live, delayed] = await Promise.all([getForwardConfigs(guildId), getDelayedForwardConfigs(guildId)]);
     if ([...live, ...delayed].some((f) => f.channel_id === channelId)) {
@@ -246,15 +247,20 @@ async function runNetworkForce(ctx: CommandContext): Promise<void> {
 async function runAnnounce(ctx: CommandContext): Promise<void> {
     const text = ctx.args.getString("message", true).trim().slice(0, ANNOUNCE_MAX_CHARS);
     await ctx.open(
-        confirm({
-            name: "biomehunt.net-announce",
-            title: "Post this announcement in every Network channel?",
-            fields: [{ label: "Message", value: text }],
-            onConfirm: async () => {
-                const { sent, total } = await sendNetworkAnnouncement(text, defaultAnnounceDeps(ctx.client));
-                return EmbedFormatter.success(`Announcement posted in ${sent} of ${total} Network channel(s).`);
-            },
-        }),
+        {
+            ...confirm({
+                name: "biomehunt.net-announce",
+                title: "Post this announcement in every Network channel?",
+                fields: [{ label: "Message", value: text }],
+                confirmLabel: "Post it",
+                cancelStyle: ButtonStyle.Secondary,
+                onConfirm: async () => {
+                    const { sent, total } = await sendNetworkAnnouncement(text, defaultAnnounceDeps(ctx.client));
+                    return EmbedFormatter.success(`Announcement posted in ${sent} of ${total} Network channel(s).`);
+                },
+            }),
+            allowed: ownerGuard,
+        },
         undefined,
     );
 }
@@ -276,8 +282,8 @@ async function runLookup(ctx: CommandContext): Promise<void> {
         const status = row?.status ?? NetworkStatus.NONE;
         const lines = [
             `${serverNameLink(name, row?.invite_url ?? null)} (\`${guildId}\`)`,
-            `Status: **${status}**${row?.forced ? " (forced)" : ""}${banned ? " · **BANNED**" : ""}`,
-            `Active members (7d): **${report.card.activeMembers}** · Macro hours: **${report.card.macroHours7d}h** (7d) · **${report.card.macroHours30d}h** (30d)`,
+            `Status: **${status}**${row?.forced ? " (forced)" : ""}${banned ? ", **BANNED**" : ""}`,
+            `Active members (7d): **${report.card.activeMembers}**\nMacro hours: **${report.card.macroHours7d}h** (7d), **${report.card.macroHours30d}h** (30d)`,
             `Low-activity streak: ${row?.low_activity_checks ?? 0} day(s)`,
             "",
             "**Recent alerts**",
@@ -292,7 +298,7 @@ async function runLookup(ctx: CommandContext): Promise<void> {
         isNetworkBanned("user", userId),
         getRecentNetworkAlerts({ discordUserId: userId }, LOOKUP_ALERTS),
     ]);
-    const lines = [`<@${userId}> (\`${userId}\`)${banned ? " · **BANNED**" : ""}`, "", "**Recent alerts**", formatAlertLines(alerts)];
+    const lines = [`<@${userId}> (\`${userId}\`)${banned ? ", **BANNED**" : ""}`, "", "**Recent alerts**", formatAlertLines(alerts)];
     await ctx.reply(EmbedFormatter.plain(lines.join("\n")));
 }
 
@@ -306,7 +312,7 @@ const SIMULATED_SERVER_LINK = "https://www.roblox.com/share?code=SIMULATED&type=
 export async function runSimulateNetworkMirror(ctx: CommandContext, guild: Guild, biome: string): Promise<void> {
     if (!getNetworkBiomes().includes(biome)) throw new BiomeHuntError(`${formatBiomeName(biome)} is not a Network biome.`);
     const row = await getNetworkGuild(guild.id);
-    if (!row?.network_channel_id) throw new BiomeHuntError("This server has no Network channel - set one with `/network config`.");
+    if (!row?.network_channel_id) throw new BiomeHuntError("This server has no Network channel - set one with `/network`.");
     const channel = await ctx.client.channels.fetch(row.network_channel_id).catch(() => null);
     if (!channel || channel.isDMBased() || !channel.isTextBased())
         throw new BiomeHuntError("I can't post in this server's Network channel.");
@@ -403,5 +409,8 @@ async function runOverview(ctx: CommandContext): Promise<void> {
             bannedUsers: stats.banned_users,
         },
     });
-    await ctx.open(paginate({ name: "biomehunt.net-overview", pages: pages.length, renderPage: (i) => v2(pages[i]) }), undefined);
+    await ctx.open(
+        { ...paginate({ name: "biomehunt.net-overview", pages: pages.length, renderPage: (i) => v2(pages[i]) }), allowed: ownerGuard },
+        undefined,
+    );
 }

@@ -227,7 +227,7 @@ function categoryScreen(s: LinkCategoryState, kit: RenderKit, botName: string): 
     const container = new ContainerBuilder().setAccentColor(BLURPLE);
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `### Link channels\nComing from another macro bot? Link its channels to ${botName}, and your members keep the channels they have.`,
+            `## Link channels\nComing from another macro bot? Link its channels to ${botName}, and your members keep the channels they have.`,
         ),
     );
     addDivider(container);
@@ -245,7 +245,7 @@ function categoryScreen(s: LinkCategoryState, kit: RenderKit, botName: string): 
 function listScreen(s: LinkCategoryState, kit: RenderKit): Parts {
     const container = new ContainerBuilder().setAccentColor(BLURPLE);
     container.addTextDisplayComponents((td) =>
-        td.setContent(`### Link channels\n${plural(s.rows.length, "channel")} in <#${s.categoryId}>`),
+        td.setContent(`## Link channels\n${plural(s.rows.length, "channel")} in <#${s.categoryId}>`),
     );
     addDivider(container);
     container.addSectionComponents((section) =>
@@ -357,7 +357,7 @@ function editScreen(s: LinkCategoryState, row: LinkRow, kit: RenderKit): Parts {
     const container = new ContainerBuilder().setAccentColor(BLURPLE);
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `### <#${row.channelId}>\nWhose channel is this? Everything the macro posts here will count for the member you choose.`,
+            `## <#${row.channelId}>\nWhose channel is this? Everything the macro posts here will count for the member you choose.`,
         ),
     );
     container.addActionRowComponents(

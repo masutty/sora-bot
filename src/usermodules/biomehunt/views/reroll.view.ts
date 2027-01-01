@@ -234,7 +234,7 @@ function render(state: RerollState, kit: RenderKit): ViewPayload {
         });
     }
 
-    const odds = rarity ? `${capitalize(rarity)} · 1 in ${rarityOneIn(rarity)}${state.isNew ? " · New" : ""}` : "";
+    const odds = rarity ? `${capitalize(rarity)}, 1 in ${rarityOneIn(rarity)}${state.isNew ? ", new" : ""}` : "";
     return buildCard(state, {
         second: odds,
         footer: foundFooter(state),
@@ -254,7 +254,7 @@ function render(state: RerollState, kit: RenderKit): ViewPayload {
 function keptPayload(state: RerollState): ViewPayload {
     const rarity = rarityOf(state.flower);
     // A very rare find keeps its odds (and banner) on the kept card; the rest show the rarity only.
-    const second = rarity ? (state.banner ? `${capitalize(rarity)} · 1 in ${rarityOneIn(rarity)}` : capitalize(rarity)) : "";
+    const second = rarity ? (state.banner ? `${capitalize(rarity)}, 1 in ${rarityOneIn(rarity)}` : capitalize(rarity)) : "";
     const keep = `you decided to keep your **${currentLabel(state.flower)}**.`;
     const footer =
         state.searches > 0
@@ -311,7 +311,7 @@ async function applyDraw(state: RerollState, deps: RerollDeps): Promise<void> {
     }
 }
 
-export function notEnoughSeedsText(seeds: number): string {
+function notEnoughSeedsText(seeds: number): string {
     return `You need \`${REROLL_COST} 🌱\` to search for a new Flower - you have \`${seeds} 🌱\`.`;
 }
 

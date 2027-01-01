@@ -1,9 +1,10 @@
 import type { PoolClient } from "pg";
-import { query } from "@/database/connection";
+import { query, transaction } from "@/database/connection";
 import { getAllBiomes } from "../constants/biomes.constants";
 import type { ActivityGrace, ActivityStatus, UserMacroChannelRow, UserRow } from "../types";
 import { NOT_FAKE_SQL } from "./activity.repository";
 import { deleteMerchantEventsForUser } from "./merchant-events.repository";
+import { removeAllRolesOf } from "./role-jobs.repository";
 
 export interface ChannelIndexEntry {
     userId: number;
@@ -135,12 +136,19 @@ export async function releaseMacroWarning(userId: number): Promise<void> {
     await query(`UPDATE bh_users SET macro_warned_at = NULL WHERE id = $1`, [userId]);
 }
 
+/** Deletes the whole profile, and queues the removal of every role it gave. Roles bought in the shop keep their time. */
 export async function deleteUserCascade(userId: number): Promise<{ channelId: string; webhookId: string } | null> {
-    const channel = await query<{ channel_id: string; webhook_id: string }>(
-        `SELECT channel_id, webhook_id FROM bh_user_macro_channels WHERE user_id = $1`,
-        [userId],
-    );
-    await query(`DELETE FROM bh_users WHERE id = $1`, [userId]);
+    const channel = await transaction(async (db) => {
+        // Nothing may queue another role for them between the two steps.
+        await db.query(`SELECT 1 FROM bh_users WHERE id = $1 FOR UPDATE`, [userId]);
+        const found = await db.query<{ channel_id: string; webhook_id: string }>(
+            `SELECT channel_id, webhook_id FROM bh_user_macro_channels WHERE user_id = $1`,
+            [userId],
+        );
+        await removeAllRolesOf(db, userId);
+        await db.query(`DELETE FROM bh_users WHERE id = $1`, [userId]);
+        return found;
+    });
     unregisterChannelByUserId(userId);
     const row = channel.rows[0];
     return row ? { channelId: row.channel_id, webhookId: row.webhook_id } : null;
@@ -161,6 +169,43 @@ export async function deleteMacroChannelOnly(userId: number, channelId?: string)
     return row ? { channelId: row.channel_id, webhookId: row.webhook_id } : null;
 }
 
+const STATUS_HEARTBEAT = "status_heartbeat";
+
+/**
+ * Notes that the bot is running. When it wasn't for more than `maxOfflineS`, or that isn't known, every member's
+ * delete delay starts over: what they did in that time was never seen. True when that happened.
+ */
+export async function beatStatusHeart(maxOfflineS: number): Promise<boolean> {
+    // One statement, so a crash can't leave the heartbeat renewed with the clocks still old.
+    const result = await query<{ offline: boolean }>(
+        `WITH gap AS (
+             SELECT COALESCE((SELECT updated_at < NOW() - make_interval(secs => $2) FROM bh_bot_settings WHERE key = $1), TRUE) AS offline
+         ), clocks AS (
+             UPDATE bh_users SET auto_delete_clock_from = NOW() WHERE last_activity_at IS NOT NULL AND (SELECT offline FROM gap)
+         ), beat AS (
+             INSERT INTO bh_bot_settings (key, value) VALUES ($1, 'on') ON CONFLICT (key) DO UPDATE SET updated_at = NOW()
+         )
+         SELECT offline FROM gap`,
+        [STATUS_HEARTBEAT, maxOfflineS],
+    );
+    return result.rows[0]?.offline ?? true;
+}
+
+/**
+ * Whether a member is still due for the auto-delete, read now: a macro message may have come since the sweep began.
+ * `null` when they aren't, else their macro channel, if any.
+ */
+export async function checkAutoDelete(userId: number, activeBefore: Date, clockBefore: Date): Promise<{ channelId: string | null } | null> {
+    const result = await query<{ channel_id: string | null }>(
+        `SELECT c.channel_id FROM bh_users u LEFT JOIN bh_user_macro_channels c ON c.user_id = u.id
+         WHERE u.id = $1 AND u.paused_at IS NULL AND GREATEST(u.last_activity_at, u.activity_grace_until) < $2
+           AND (u.auto_delete_clock_from IS NULL OR u.auto_delete_clock_from < $3)`,
+        [userId, activeBefore, clockBefore],
+    );
+    const row = result.rows[0];
+    return row ? { channelId: row.channel_id } : null;
+}
+
 export async function getUsersForStatusSweep(): Promise<UserRow[]> {
     const result = await query<UserRow>(`SELECT * FROM bh_users WHERE last_activity_at IS NOT NULL`);
     return result.rows;
@@ -171,11 +216,32 @@ export async function getUsersForGuild(guildId: string): Promise<UserRow[]> {
     return result.rows;
 }
 
-/** Users in a guild, optionally filtered by status, ordered for a stable paginated listing. */
+/** `left_at` of someone who was already gone when the bot looked. */
+export const LEFT_AT_UNKNOWN = new Date(0);
+
+/** Keeps the time of a profile that is already marked. */
+export async function markMembersLeft(guildId: string, discordUserIds: string[], at: Date): Promise<void> {
+    if (discordUserIds.length === 0) return;
+    await query(`UPDATE bh_users SET left_at = $3 WHERE guild_id = $1 AND discord_user_id = ANY($2) AND left_at IS NULL`, [
+        guildId,
+        discordUserIds,
+        at,
+    ]);
+}
+
+export async function markMembersPresent(guildId: string, discordUserIds: string[]): Promise<void> {
+    if (discordUserIds.length === 0) return;
+    await query(`UPDATE bh_users SET left_at = NULL WHERE guild_id = $1 AND discord_user_id = ANY($2) AND left_at IS NOT NULL`, [
+        guildId,
+        discordUserIds,
+    ]);
+}
+
+/** Users in the server, optionally filtered by status, ordered for a stable paginated listing. */
 export async function getUsersByGuildStatus(guildId: string, status: ActivityStatus | null): Promise<UserRow[]> {
     const result = await query<UserRow>(
         `SELECT * FROM bh_users
-         WHERE guild_id = $1 AND ($2::text IS NULL OR current_status = $2)
+         WHERE guild_id = $1 AND left_at IS NULL AND ($2::text IS NULL OR current_status = $2)
          ORDER BY current_status, last_activity_at DESC NULLS LAST`,
         [guildId, status],
     );
@@ -184,7 +250,7 @@ export async function getUsersByGuildStatus(guildId: string, status: ActivitySta
 
 export async function getGuildUserCounts(guildId: string): Promise<Record<ActivityStatus, number>> {
     const result = await query<{ current_status: ActivityStatus; count: string }>(
-        `SELECT current_status, COUNT(*) AS count FROM bh_users WHERE guild_id = $1 GROUP BY current_status`,
+        `SELECT current_status, COUNT(*) AS count FROM bh_users WHERE guild_id = $1 AND left_at IS NULL GROUP BY current_status`,
         [guildId],
     );
     const counts: Record<ActivityStatus, number> = { active: 0, idle: 0, inactive: 0 };

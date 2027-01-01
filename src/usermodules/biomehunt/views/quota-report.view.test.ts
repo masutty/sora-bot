@@ -42,21 +42,21 @@ test("hitCount: the members at or over the target, which are the first ones of t
 
 test("the card says which window it covers, then the role and its target - no hit / missed totals up top", () => {
     const text = card(report());
-    expect(text).toContain("## Quotas · Yesterday");
+    expect(text).toContain("## Quotas, yesterday");
     expect(text).toContain(`from <t:${START.getTime() / 1000}:f> to <t:${END.getTime() / 1000 - 60}:f>`);
     expect(text).toContain("### <@&role-1>\n-# Target: `3h` per day\n");
-    expect(text).not.toContain(" hit ·");
+    expect(text).not.toContain(" hit,");
 });
 
 test("labelled groups, one member per line, the fixed-width time first", () => {
     const text = card(report());
-    expect(text).toContain("- `✅ Hit · 1`\n> `10h 00m` <@hit0>");
-    expect(text).toContain("- `❌ Missed · 2`\n> ` 2h 00m` <@miss0>\n> ` 1h 59m` <@miss1>");
+    expect(text).toContain("- `✅ Hit: 1`\n> `10h 00m` <@hit0>");
+    expect(text).toContain("- `❌ Missed: 2`\n> ` 2h 00m` <@miss0>\n> ` 1h 59m` <@miss1>");
 });
 
 test("today labels the second group 'Not yet' instead of 'Missed'", () => {
     const text = card(report({ inProgress: true }), 0, "Today");
-    expect(text).toContain("- `⏳ Not yet · 2`");
+    expect(text).toContain("- `⏳ Not yet: 2`");
     expect(text).not.toContain("Missed");
 });
 
@@ -68,18 +68,18 @@ test("a group only shows when it has members on the page", () => {
 test("pages hold 20 members; a group's label shows on every page it spans, with its full count", () => {
     const r = report({ members: members(25, 10) });
     expect(quotaPageCount(r)).toBe(2);
-    expect(card(r, 0)).toContain("- `✅ Hit · 25`");
+    expect(card(r, 0)).toContain("- `✅ Hit: 25`");
     expect(card(r, 0)).toContain("<@hit19>");
     expect(card(r, 0)).not.toContain("<@hit20>");
     expect(card(r, 0)).not.toContain("Missed");
-    expect(card(r, 1)).toContain("- `✅ Hit · 25`\n> ` 9h 40m` <@hit20>");
-    expect(card(r, 1)).toContain("- `❌ Missed · 10`");
+    expect(card(r, 1)).toContain("- `✅ Hit: 25`\n> ` 9h 40m` <@hit20>");
+    expect(card(r, 1)).toContain("- `❌ Missed: 10`");
 });
 
 test("a role whose own window isn't 24h gets a warning; no members or no roles have their own text", () => {
     expect(card(report({ roles: [{ ...ROLE, quota_window_hours: 48 }] }))).toContain("really counts the last 48h");
     expect(card(report({ members: [] }))).toContain("-# Nobody");
-    expect(card(report({ roles: [] }))).toContain("No quota roles configured");
+    expect(card(report({ roles: [] }))).toContain("There are no quotas.");
 });
 
 function comp(payload: ViewPayload, key: string): Json {
@@ -106,7 +106,7 @@ test("view: opens on today, switching day or role goes back to page 1, paginatio
 
     const text = () =>
         textOf({ components: (fake.lastPayload().components ?? []).map((c) => (c as unknown as { toJSON(): Json }).toJSON()) });
-    expect(text()).toContain("## Quotas · Today");
+    expect(text()).toContain("## Quotas, today");
     expect(comp(fake.lastPayload(), "tab:today").disabled).toBeFalsy();
 
     await fake.emit(fake.click("next", "owner"));
@@ -117,7 +117,7 @@ test("view: opens on today, switching day or role goes back to page 1, paginatio
     expect(text()).toContain("<@hit0>"); // back on page 1
 
     await fake.emit(fake.click("tab:yesterday", "owner"));
-    expect(text()).toContain("## Quotas · Yesterday");
+    expect(text()).toContain("## Quotas, yesterday");
     expect(() => comp(fake.lastPayload(), "next")).toThrow(); // 5 members - a single page, no pager
 });
 

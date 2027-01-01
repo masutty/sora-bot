@@ -1,5 +1,6 @@
 import { ChannelType, type Client, type GuildTextBasedChannel, PermissionFlagsBits } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { Logger } from "@/utils/logging";
 import { roleProblem } from "@/utils/member-hierarchy";
 import { isFlagEnabled } from "../repository/flags.repository";
 import { getOrCreateGuildConfig } from "../repository/guilds.repository";
@@ -14,8 +15,11 @@ import {
 import { getItem, getShop } from "../repository/shop.repository";
 import type { PurchaseRow } from "../types";
 import { buildSalePost } from "../views/shop-purchase.view";
-import { describeDiscordError, guildLog } from "./guild-log.service";
+import { describeDiscordError, guildLog, logWithErrorId } from "./guild-log.service";
+import { mayGiveRole } from "./role-approval.service";
 import type { ShopDeps } from "./shop.service";
+
+const logger = new Logger("biomehunt.services.shop-deps");
 
 const UNKNOWN_MEMBER = 10007;
 
@@ -60,6 +64,7 @@ export function defaultShopDeps(client: BotClient, io: SalesIo = defaultSalesIo)
             kind: "warning",
             title,
             body: `Purchase \`${purchase.code}\`${channelId ? ` in <#${channelId}>` : ""} - ${describeDiscordError(err)}.`,
+            footer: logWithErrorId(logger, err, { guildId: purchase.guild_id, code: purchase.code }),
             dedupKey: "shop-sales",
         });
 
@@ -83,6 +88,7 @@ export function defaultShopDeps(client: BotClient, io: SalesIo = defaultSalesIo)
             return roleProblem(role, guildId, me.roles.highest.position, me.permissions.has(PermissionFlagsBits.ManageRoles));
         },
 
+        mayGiveRole: (guildId, roleId) => mayGiveRole(guildId, roleId, "shop"),
         async addRole(guildId, discordUserId, roleId) {
             const member = await fetchMember(client, guildId, discordUserId);
             await member.roles.add(roleId);

@@ -103,6 +103,9 @@ interface Setup {
     pending?: number;
     pendingForItem?: number;
     roleProblem?: string | null;
+    refusal?: string;
+    /** The item's role is a staff role no Administrator picked. */
+    held?: boolean;
 }
 
 function fakeDeps(setup: Setup = {}) {
@@ -119,6 +122,7 @@ function fakeDeps(setup: Setup = {}) {
         guildId: GUILD,
         shop: {
             now: () => new Date("2026-01-03T00:00:00Z"),
+            mayGiveRole: async () => !setup.held,
             getPurchaseByCode: async (_g: string, code: string) => data.purchases.find((p) => p.code === code) ?? null,
         } as unknown as ShopDeps,
         listPurchases: async (_g, filter, offset, limit) => {
@@ -133,6 +137,10 @@ function fakeDeps(setup: Setup = {}) {
             const row = { ...item(data.nextId++), ...fields };
             data.items = [...data.items, row];
             return row;
+        },
+        handOutProblem: async () => setup.refusal ?? null,
+        recordRolePick: async (...args) => {
+            calls.push(["recordRolePick", ...args]);
         },
         updateItem: async (_g, id, patch) => {
             calls.push(["updateItem", id, patch]);
@@ -195,7 +203,7 @@ test("open shop shows the Close shop button, closed shows Open shop", async () =
 
 test("the shop section has a Shop heading on its own line", async () => {
     const { fake } = await open({ open: true });
-    expect(text(fake.lastPayload())).toContain("**Shop**\nOpen - members buy with `/bh shop`.");
+    expect(text(fake.lastPayload())).toContain("## Shop\nOpen - members buy with `/bh shop`.");
 });
 
 test("a role item with no role picked says so in the list and the editor", async () => {
@@ -223,7 +231,7 @@ test("the Add item and Limits forms use the short titles, labels and an 11 chara
 test("the economy-off block shows only when the economy is off", async () => {
     const off = await open({ economyOn: false });
     expect(text(off.fake.lastPayload())).toContain("The economy is off");
-    expect(text(off.fake.lastPayload())).toContain("EXPERIMENT_BIOME_ECONOMY");
+    expect(text(off.fake.lastPayload())).toContain("Turn on Seeds and XP in /admin flags.");
     const on = await open({ economyOn: true });
     expect(text(on.fake.lastPayload())).not.toContain("The economy is off");
 });
@@ -234,10 +242,10 @@ test("an empty shop says so", async () => {
 });
 
 test("the Purchases tab shows the pending count only when above zero", async () => {
-    expect(labels((await open({ pending: 3 })).fake.lastPayload())).toContain("Purchases · 3");
+    expect(labels((await open({ pending: 3 })).fake.lastPayload())).toContain("Purchases (3)");
     const none = labels((await open({ pending: 0 })).fake.lastPayload());
     expect(none).toContain("Purchases");
-    expect(none).not.toContain("Purchases · 0");
+    expect(none).not.toContain("Purchases (0)");
 });
 
 test("the list describes each item and pages hold five", async () => {
@@ -251,8 +259,8 @@ test("the list describes each item and pages hold five", async () => {
     ];
     const { fake } = await open({ items });
     const t = text(fake.lastPayload());
-    expect(t).toContain("🎁 **Item 1** · `1,250 🌱`\n-# Delivered by hand · 12 left · 1 per member");
-    expect(t).toContain("-# Role <@&r1> for 7 days · Sold out");
+    expect(t).toContain("🎁 **Item 1** `1,250 🌱`\n-# Delivered by hand, 12 left, 1 per member");
+    expect(t).toContain("-# Role <@&r1> for 7 days, Sold out");
     expect(t).toContain("-# Role <@&r2>");
     expect(t).not.toContain("Item 6");
     expect(labels(fake.lastPayload())).toContain("1 / 2");
@@ -435,7 +443,7 @@ test("Edit details is prefilled and saves", async () => {
 test("the Settings channel select saves on change and can be cleared", async () => {
     const { fake, calls } = await open();
     await fake.emit(fake.click("tab:settings", OWNER));
-    expect(text(fake.lastPayload())).toContain("**Sales channel**\nEvery purchase is posted here.");
+    expect(text(fake.lastPayload())).toContain("## Sales channel\nEvery purchase is posted here.");
     expect(component(fake.lastPayload(), "salesChannel")?.min_values).toBe(0);
     await fake.emit(fake.click("salesChannel", OWNER, ["c1"]));
     expect(calls).toContainEqual(["setSalesChannel", "c1"]);
@@ -450,8 +458,8 @@ test("Purchases starts on Pending when something is pending, on All otherwise", 
     const pending = await open({ purchases: [purchase(1), purchase(2, { status: "delivered" })] });
     await pending.fake.emit(pending.fake.click("tab:purchases", OWNER));
     const t = text(pending.fake.lastPayload());
-    expect(t).toContain("**Purchases**");
-    expect(t).toContain(`\`#${codeOf(1)}\` · **Thing 1** · <@b1>\n-# ⏳ Pending · <t:1767225600:R>`);
+    expect(t).toContain("## Purchases");
+    expect(t).toContain(`\`#${codeOf(1)}\` **Thing 1**, <@b1>\n-# ⏳ Pending <t:1767225600:R>`);
     expect(t).not.toContain("Thing 2");
     expect(component(pending.fake.lastPayload(), "filter")?.options?.find((o) => o.default)?.label).toBe("Pending");
 
@@ -501,9 +509,9 @@ test("status lines for delivered and refunded purchases", async () => {
     });
     await fake.emit(fake.click("tab:purchases", OWNER));
     const t = text(fake.lastPayload());
-    expect(t).toContain("-# ✅ Delivered · <@&r1> until <t:1767916800:D>");
-    expect(t).toContain("-# ✅ Delivered · <t:1767312000:R>");
-    expect(t).toContain("-# ↩️ Refunded by <@adm> · <t:1767312000:R>");
+    expect(t).toContain("-# ✅ Delivered, <@&r1> until <t:1767916800:D>");
+    expect(t).toContain("-# ✅ Delivered <t:1767312000:R>");
+    expect(t).toContain("-# ↩️ Refunded by <@adm> <t:1767312000:R>");
 });
 
 test("switching the filter resets to page 0 and reloads", async () => {
@@ -530,10 +538,10 @@ test("12 purchases show a page row and page 2 lists 2", async () => {
     expect(component(fake.lastPayload(), "open")?.options?.length).toBe(2);
 });
 
-test("the open select lists '#CODE · name' and opens the card", async () => {
+test("the open select lists '#CODE name' and opens the card", async () => {
     const { fake } = await open({ purchases: [purchase(1)] });
     await fake.emit(fake.click("tab:purchases", OWNER));
-    expect(component(fake.lastPayload(), "open")?.options?.[0].label).toBe(`#${codeOf(1)} · Thing 1`);
+    expect(component(fake.lastPayload(), "open")?.options?.[0].label).toBe(`#${codeOf(1)} Thing 1`);
     await fake.emit(fake.click("open", OWNER, [codeOf(1)]));
     expect(text(fake.lastPayload())).toContain("Bought by <@b1>");
     expect(button(fake.lastPayload(), "Back")).toBeDefined();
@@ -560,7 +568,7 @@ test("an unknown or malformed ID notifies and opens nothing", async () => {
     answerModal(fake, { id: "#ab" });
     await fake.emit(fake.click("find", OWNER));
     expect(fake.notifies.at(-1)?.content).toBe("No purchase with ID `#AB`.");
-    expect(text(fake.lastPayload())).toContain("**Purchases**");
+    expect(text(fake.lastPayload())).toContain("## Purchases");
 });
 
 test("a purchase keeps its snapshot name", async () => {
@@ -577,11 +585,41 @@ test("switching tabs reloads the pending count and the economy flag", async () =
     data.purchases = [purchase(1), purchase(2)];
     data.economyOn = false;
     await fake.emit(fake.click("tab:settings", OWNER));
-    expect(labels(fake.lastPayload())).toContain("Purchases · 2");
+    expect(labels(fake.lastPayload())).toContain("Purchases (2)");
     await fake.emit(fake.click("tab:items", OWNER));
     expect(text(fake.lastPayload())).toContain("The economy is off");
     data.economyOn = true;
     await fake.emit(fake.click("tab:settings", OWNER));
     await fake.emit(fake.click("tab:items", OWNER));
     expect(text(fake.lastPayload())).not.toContain("The economy is off");
+});
+
+test("someone who can't hand the role out can make its item dearer or shorter, not cheaper or longer", async () => {
+    const week = item(1, { kind: "timed_role", role_id: "r1", duration_s: 604800 });
+    const { fake, calls } = await open({ items: [week], refusal: "Your role must be above it." });
+    const updates = () => calls.filter((c) => c[0] === "updateItem").length;
+    const price = (value: string) => {
+        answerModal(fake, { name: "Item 1", price: value, emoji: "", description: "", image: "" });
+        return fake.emit(fake.click("details", OWNER));
+    };
+    await fake.emit(fake.click("edit:0", OWNER));
+    await price("10");
+    await fake.emit(fake.click("duration", OWNER, [String(14 * 86400)]));
+    await fake.emit(fake.click("gives", OWNER, ["role"]));
+    await fake.emit(fake.click("role", OWNER, ["r2"]));
+    expect(updates()).toBe(0);
+    expect(fake.notifies.at(-1)?.content).toBe("Your role must be above it.");
+    await price("900");
+    await fake.emit(fake.click("duration", OWNER, [String(3 * 86400)]));
+    await fake.emit(fake.click("gives", OWNER, ["manual"]));
+    expect(updates()).toBe(3);
+});
+
+test("a held staff role is shown as not for sale, and picking it again is recorded", async () => {
+    const { fake, calls } = await open({ items: [item(1, { kind: "role", role_id: "r1" })], held: true });
+    await fake.emit(fake.click("edit:0", OWNER));
+    expect(text(fake.lastPayload())).toContain("<@&r1> makes someone staff, so this item can't be bought.");
+    expect(component(fake.lastPayload(), "role")?.default_values ?? []).toEqual([]);
+    await fake.emit(fake.click("role", OWNER, ["r1"]));
+    expect(calls).toContainEqual(["recordRolePick", OWNER, "r1", true]);
 });

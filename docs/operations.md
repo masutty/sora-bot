@@ -8,13 +8,20 @@ Only for users in `OWNER_IDS`. Hidden from `/help`.
 
 | Subcommand | What it does | Prefix? |
 |---|---|:---:|
-| `/bot status` | Overview panel: memory, DB pool, event loop | ✅ |
+| `/bot status` | Overview panel: version, memory, DB pool, event loop | ✅ |
+| `/bot version` | The version and commit that are running | ✅ |
+| `/bot workers` | The background workers and how their last run went | ✅ |
+| `/bot trace id:<Error ID>` | The log lines of one invocation | ✅ |
 | `/bot reload` | Hot reloads all code without restarting the process | ✅ |
 | `/bot sync` | Re-registers slash commands with Discord, globally and in every server | ✅ |
 | `/bot shutdown` | Shuts the bot down cleanly | ✅ |
 | `/bot mod unload name:<cog>` | Unloads a cog at runtime | ✅ |
 | `/bot log set level:<level> [target]` | Changes the console or file log level, no restart | ✅ |
 | `/bot log show` | Shows the current levels | ✅ |
+| `/bot log live` | Streams the log into a message, see [below](#live-log-feed) | ✅ |
+| `/bot ban` / `unban` | Stops a person from using the bot, in every server | ✅ |
+| `/bot info` | Their account and bot punishments | ✅ |
+| `/bot note` / `notes` / `unnote` | Private notes about a person | ✅ |
 | `/bot feedback` | What members sent with `/feedback`: read, reply, close or block. **Settings** picks the channel it goes to. Without one it goes to the DMs of the first `OWNER_IDS`, and it can be turned off | slash |
 | `/bot ping` | WebSocket and database latency | slash |
 | `/bot memory` | Process memory and CPU | slash |
@@ -53,16 +60,16 @@ If a cog fails during reload, the others still load and the command replies with
 | `logs/combined-*.log` | `LOG_LEVEL` | `debug` |
 | `logs/error-*.log` | fixed | `error` only |
 
-Files rotate daily and are kept for `LOG_RETENTION_DAYS` days (default 14). Under Docker they live in `./data/<INSTANCE_NAME>/logs`.
+Files rotate daily, and earlier when one passes `LOG_MAX_SIZE` (default `20m`). They are kept for `LOG_RETENTION_DAYS` days (default 14), and the oldest go first when the folder passes 500 MiB. Long texts are cut: a message at 2,000 characters, a whole line at 4,000. Under Docker they live in `./data/<INSTANCE_NAME>/logs`.
 
 ### Tracing an invocation by its `ref`
 
 Every entry point (command, click, worker tick, cog event) gets an 8-character `ref`. Every log made "below" it, in services, repositories and views, carries that `ref`:
 
 ```
-info  [core.commands] (ref=xv6qvdt2 !bh-stats users u=someone(1234…) g=1289…): invoked
+info  [core.commands] (ref=xv6qvdt2 !bh leaderboard u=someone(1234…) g=1289…): invoked
 info  [core.commands] (ref=xv6qvdt2 …): replied in 812ms
-info  [core.view.run] (ref=xv6qvdt2.2:tab:active …): click tab:active
+info  [core.view.run] (ref=xv6qvdt2.2:next …): click next
 info  [core.commands] (ref=xv6qvdt2 …): ok in 96230ms
 ```
 

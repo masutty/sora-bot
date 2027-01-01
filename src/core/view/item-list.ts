@@ -31,7 +31,7 @@ export interface ItemListOptions {
  * and by default a small divider between items (none before the first or after the last).
  *
  * @example
- * addItems(box, [{ text: "**Case Channel:** none", button: kit.button("channel", (b) => b.setLabel("Change")) }]);
+ * addItems(box, [{ text: "**Case channel:** Not set", button: kit.button("channel", (b) => b.setLabel("Edit")) }]);
  */
 export function addItems(container: ContainerBuilder, items: Item[], options: ItemListOptions = {}): ContainerBuilder {
     const { dividers = true, notesBeside = false } = options;

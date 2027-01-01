@@ -3,16 +3,17 @@ import { type CommandContext, defineView, paginationHandlers, paginationRow, typ
 import { NO_PINGS, unix } from "@/utils/format";
 import { getSessionsCovering } from "../repository/activity.repository";
 import { getUserByDiscordId } from "../repository/users.repository";
-import { formatFindLine, loadRareFinds } from "../services/rare-finds.service";
+import { formatFindLine, loadNewestRareFinds } from "../services/rare-finds.service";
+import { settings } from "../settings";
 import type { ActivitySessionRow, RareFind } from "../types";
 import { noProfileReply } from "./no-profile.view";
 
-export const RARE_FINDS_PER_PAGE = 10;
+const RARE_FINDS_PER_PAGE = 10;
 
 export interface RareFindsInput {
     username: string;
     guildId: string;
-    /** Every rare find of the member, newest first - fake ones included. */
+    /** The rare finds of the member, newest first - fake ones included, at most `settings.rareFinds.history`. */
     finds: RareFind[];
     /** The member's sessions that cover those finds. */
     sessions: ActivitySessionRow[];
@@ -23,7 +24,7 @@ interface RareFindsState extends RareFindsInput {
 }
 
 /** Number of pages for `count` finds (at least 1). */
-export function rareFindsPageCount(count: number): number {
+function rareFindsPageCount(count: number): number {
     return Math.max(1, Math.ceil(count / RARE_FINDS_PER_PAGE));
 }
 
@@ -47,7 +48,7 @@ export function buildRareFindsPage(
     for (const f of slice) {
         const t = f.at.getTime();
         const session = sessions.find((s) => t >= s.started_at.getTime() && t <= s.ended_at.getTime());
-        const header = session ? `**Session** \`#${session.id}\` · <t:${unix(session.started_at)}:D>` : `<t:${unix(f.at)}:D>`;
+        const header = session ? `**Session** \`#${session.id}\` <t:${unix(session.started_at)}:D>` : `<t:${unix(f.at)}:D>`;
         const last = groups[groups.length - 1];
         const line = formatFindLine(guildId, f);
         if (last?.header === header) last.lines.push(line);
@@ -55,7 +56,9 @@ export function buildRareFindsPage(
     }
 
     const body = groups.map((g) => `${g.header}\n${g.lines.join("\n")}`).join("\n\n");
-    container.addTextDisplayComponents((td) => td.setContent(`${title}\n${body}`));
+    const { history } = settings.rareFinds;
+    const cut = finds.length === history && page === rareFindsPageCount(history) - 1 ? `\n\n-# Only the newest ${history} are listed.` : "";
+    container.addTextDisplayComponents((td) => td.setContent(`${title}\n${body}${cut}`));
     return container;
 }
 
@@ -88,7 +91,7 @@ export async function openRareFindsView(ctx: CommandContext, guildId: string, me
         });
         return;
     }
-    const finds = await loadRareFinds(user.id);
+    const finds = await loadNewestRareFinds(user.id);
     const sessions = finds.length > 0 ? await getSessionsCovering(user.id, finds[finds.length - 1].at, finds[0].at) : [];
     await ctx.open(rareFindsView(member.displayName), { username: member.displayName, guildId, finds, sessions });
 }

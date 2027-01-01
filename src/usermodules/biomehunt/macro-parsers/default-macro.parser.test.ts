@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { Logger } from "@/utils/logging";
 import { getAllBiomes, resetBiomeRegistry, setBiomeRegistry } from "../constants/biomes.constants";
 import { DefaultMacroParser } from "./default-macro.parser";
 import { JJaramParser } from "./jjaram.parser";
@@ -155,4 +156,49 @@ test("an unknown Japanese biome is reported by its name, not dropped", () => {
     const steps: Parameters<typeof parser.extractBiome>[1] = [];
     expect(parser.extractBiome({ title: "Biome Started - 未知" }, steps)).toEqual({ biome: null, eventType: null });
     expect(steps).toContainEqual(expect.objectContaining({ outcome: "unknown-biome", biome: "未知" }));
+});
+
+test("the longest texts Discord allows parse fast", () => {
+    for (const text of [
+        "a".repeat(4096),
+        "é".repeat(4096),
+        "[".repeat(4096),
+        "[a](".repeat(1024),
+        "a-".repeat(2048),
+        "a b ".repeat(1024),
+    ]) {
+        const start = performance.now();
+        new JJaramParser().extractBiome({ description: text });
+        expect(performance.now() - start).toBeLessThan(60);
+    }
+});
+
+test("an unknown macro is logged once per channel per hour, and clipped", () => {
+    const warn = spyOn(Logger.prototype, "warn").mockImplementation(() => {});
+    const clock = spyOn(Date, "now");
+    const send = (channelId: string, at: number) => {
+        clock.mockReturnValue(at);
+        parseEvent({
+            webhookId: "1",
+            channelId,
+            embeds: [{ title: "x".repeat(250), description: "y\n".repeat(900) }],
+            components: [],
+        } as never);
+    };
+    try {
+        const t0 = 1_700_000_000_000;
+        for (const [channel, at] of [
+            ["c1", t0],
+            ["c1", t0 + 1],
+            ["c2", t0 + 2],
+            ["c1", t0 + 3_600_000],
+        ] as const)
+            send(channel, at);
+        const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("unknown macro"));
+        expect(lines).toHaveLength(3);
+        for (const line of lines) expect(line.length).toBeLessThan(300);
+    } finally {
+        warn.mockRestore();
+        clock.mockRestore();
+    }
 });

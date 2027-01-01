@@ -1,5 +1,6 @@
 import type { BotClient } from "@/core/bot-client";
 import { parseDuration } from "@/utils/duration";
+import { createFairRunner, type FairRunner } from "@/utils/fair-runner";
 import { Logger } from "@/utils/logging";
 import { markCurrentSessionUncounted } from "../repository/activity.repository";
 import {
@@ -16,6 +17,7 @@ import {
     type PauseUntil,
 } from "../repository/pauses.repository";
 import { getMacroChannelByUserId, getUserByDiscordId, getUserById } from "../repository/users.repository";
+import { settings } from "../settings";
 import { BiomeHuntError, type UserRow } from "../types";
 import { sendPauseNotice, sendPauseReminder } from "./pause-notice.service";
 
@@ -218,12 +220,16 @@ export async function onSessionEnded(deps: PauseDeps, userId: number): Promise<v
     }
 }
 
-export async function expireDueTimedPauses(deps: PauseDeps, now: Date): Promise<void> {
-    for (const pause of await deps.getDueTimedPauses(now)) {
-        try {
-            await deps.endPauseById(pause.id, "expired");
-        } catch (err) {
-            logger.warn(`Could not expire pause ${pause.id}`, { error: err instanceof Error ? err.message : String(err) });
-        }
-    }
+export async function expireDueTimedPauses(
+    deps: PauseDeps,
+    now: Date,
+    runner: FairRunner = createFairRunner(settings.queues.pauses),
+): Promise<void> {
+    const { perGuild, total } = settings.queues.pauses;
+    const due = await deps.getDueTimedPauses({ now, perGuild, total, skip: runner.skip() });
+    await runner.run(
+        due,
+        (pause) => ({ guildId: pause.guildId, key: String(pause.id) }),
+        (pause) => deps.endPauseById(pause.id, "expired"),
+    );
 }

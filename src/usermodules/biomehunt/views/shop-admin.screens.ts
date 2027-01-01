@@ -47,7 +47,7 @@ export function durationText(seconds: number): string {
     return [...part(days, "day"), ...part(hours, "hour"), ...part(minutes, "minute")].join(" ");
 }
 
-/** `\`500 🌱\` · 12 left · 1 per member` - only the parts that apply. */
+/** `12 left`, `1 per member` - only the parts that apply. */
 export function numbers(item: ShopItemRow): string[] {
     return [
         ...(item.stock === null ? [] : [item.stock > 0 ? `${item.stock} left` : "Sold out"]),
@@ -58,8 +58,11 @@ export function numbers(item: ShopItemRow): string[] {
 /** Shown for a role item with no role picked - such an item is not for sale. */
 export const NO_ROLE = "⚠️ No role picked";
 
+export const HELD_ROLE = (roleId: string) =>
+    `⚠️ <@&${roleId}> makes someone staff, so this item can't be bought. A member with Discord's Administrator permission can pick the role again to allow it.`;
+
 /** What the item gives, as a short phrase. */
-export function givesText(item: ShopItemRow): string {
+function givesText(item: ShopItemRow): string {
     if (item.kind === "manual") return "Delivered by hand";
     if (!item.role_id) return NO_ROLE;
     const role = `<@&${item.role_id}>`;
@@ -71,14 +74,14 @@ export const nameLine = (item: ShopItemRow) => `${item.emoji ? `${item.emoji} ` 
 const ECONOMY_OFF = [
     "```ansi",
     "\u001b[1;33m⚠ The economy is off\u001b[0m",
-    "Members can't buy. Turn on EXPERIMENT_BIOME_ECONOMY in /admin flags.",
+    "Members can't buy. Turn on Seeds and XP in /admin flags.",
     "```",
 ].join("\n");
 
 function tabsRow(s: ShopAdminState, kit: RenderKit): ActionRowBuilder<ButtonBuilder> {
     const tabs: Array<{ key: "items" | "purchases" | "settings"; label: string }> = [
         { key: "items", label: "Items" },
-        { key: "purchases", label: s.pending > 0 ? `Purchases · ${s.pending}` : "Purchases" },
+        { key: "purchases", label: s.pending > 0 ? `Purchases (${s.pending})` : "Purchases" },
         { key: "settings", label: "Settings" },
     ];
     return row(
@@ -101,7 +104,7 @@ function itemsScreen(s: ShopAdminState, kit: RenderKit): Parts {
     container.addSectionComponents((section) =>
         section
             .addTextDisplayComponents((td) =>
-                td.setContent(`**Shop**\n${s.shop.open ? "Open - members buy with `/bh shop`." : "Closed - only admins see it."}`),
+                td.setContent(`## Shop\n${s.shop.open ? "Open - members buy with `/bh shop`." : "Closed - only admins see it."}`),
             )
             .setButtonAccessory(
                 kit.button("toggle", (b) =>
@@ -114,10 +117,10 @@ function itemsScreen(s: ShopAdminState, kit: RenderKit): Parts {
     divider();
     if (s.items.length === 0) container.addTextDisplayComponents((td) => td.setContent("No items yet."));
     s.items.slice(s.page * SHOP_ITEMS_PER_PAGE, (s.page + 1) * SHOP_ITEMS_PER_PAGE).forEach((item, slot, shown) => {
-        const sub = [givesText(item), ...numbers(item)].join(" · ");
+        const sub = [givesText(item), ...numbers(item)].join(", ");
         container.addSectionComponents((section) =>
             section
-                .addTextDisplayComponents((td) => td.setContent(`${nameLine(item)} · ${formatSeeds(item.price)}\n-# ${sub}`))
+                .addTextDisplayComponents((td) => td.setContent(`${nameLine(item)} ${formatSeeds(item.price)}\n-# ${sub}`))
                 .setButtonAccessory(kit.button(`edit:${slot}`, (b) => b.setLabel("Edit"))),
         );
         if (slot < shown.length - 1) divider();
@@ -172,7 +175,7 @@ function editorScreen(s: ShopAdminState, kit: RenderKit): Parts {
         container.addTextDisplayComponents((td) => td.setContent(heading));
     }
     divider();
-    container.addTextDisplayComponents((td) => td.setContent([formatSeeds(item.price), ...numbers(item)].join(" · ")));
+    container.addTextDisplayComponents((td) => td.setContent([formatSeeds(item.price), ...numbers(item)].join(", ")));
     divider();
 
     container.addTextDisplayComponents((td) => td.setContent("**Gives**"));
@@ -188,7 +191,8 @@ function editorScreen(s: ShopAdminState, kit: RenderKit): Parts {
             kit.row(
                 kit.roleSelect("role", (r) => {
                     r.setMinValues(1).setMaxValues(1).setPlaceholder("Pick a role");
-                    return item.role_id ? r.setDefaultRoles(item.role_id) : r;
+                    // Discord sends nothing when the shown role is picked again, so a held one isn't shown as chosen.
+                    return item.role_id && !s.roleHeld ? r.setDefaultRoles(item.role_id) : r;
                 }),
             ),
         );
@@ -218,14 +222,14 @@ function editorScreen(s: ShopAdminState, kit: RenderKit): Parts {
 
 function settingsScreen(s: ShopAdminState, kit: RenderKit): Parts {
     const { container } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent("**Sales channel**\nEvery purchase is posted here."));
+    container.addTextDisplayComponents((td) => td.setContent("## Sales channel\nEvery purchase is posted here."));
     container.addActionRowComponents(
         kit.row(
             kit.channelSelect("salesChannel", (c) => {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(0)
                     .setMaxValues(1)
-                    .setPlaceholder("Pick a channel");
+                    .setPlaceholder("Not set");
                 return s.shop.sales_channel_id ? c.setDefaultChannels(s.shop.sales_channel_id) : c;
             }),
         ),
@@ -237,18 +241,18 @@ const unix = (d: Date) => Math.floor(d.getTime() / 1000);
 
 /** The second line of a purchase in the list: status and when. */
 function purchaseStatus(p: PurchaseRow): string {
-    if (p.status === "pending") return `⏳ Pending · <t:${unix(p.created_at)}:R>`;
+    if (p.status === "pending") return `⏳ Pending <t:${unix(p.created_at)}:R>`;
     if (p.status === "delivered") {
         if (p.kind === "timed_role" && p.role_id && p.role_ends_at)
-            return `✅ Delivered · <@&${p.role_id}> until <t:${unix(p.role_ends_at)}:D>`;
-        return `✅ Delivered · <t:${unix(p.decided_at ?? p.created_at)}:R>`;
+            return `✅ Delivered, <@&${p.role_id}> until <t:${unix(p.role_ends_at)}:D>`;
+        return `✅ Delivered <t:${unix(p.decided_at ?? p.created_at)}:R>`;
     }
-    return `↩️ Refunded${p.decided_by ? ` by <@${p.decided_by}>` : ""} · <t:${unix(p.decided_at ?? p.created_at)}:R>`;
+    return `↩️ Refunded${p.decided_by ? ` by <@${p.decided_by}>` : ""} <t:${unix(p.decided_at ?? p.created_at)}:R>`;
 }
 
 function purchasesScreen(s: ShopAdminState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent("**Purchases**"));
+    container.addTextDisplayComponents((td) => td.setContent("## Purchases"));
     divider();
     if (s.purchases.length === 0) {
         container.addTextDisplayComponents((td) => td.setContent(s.filter === "pending" ? "Nothing pending." : "No purchases yet."));
@@ -258,7 +262,7 @@ function purchasesScreen(s: ShopAdminState, kit: RenderKit): Parts {
                 s.purchases
                     .map(
                         (p) =>
-                            `\`${formatPurchaseCode(p.code)}\` · ${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}** · <@${p.buyer_discord_id}>\n-# ${purchaseStatus(p)}`,
+                            `\`${formatPurchaseCode(p.code)}\` ${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}**, <@${p.buyer_discord_id}>\n-# ${purchaseStatus(p)}`,
                     )
                     .join("\n"),
             ),
@@ -268,7 +272,7 @@ function purchasesScreen(s: ShopAdminState, kit: RenderKit): Parts {
                 kit.stringSelect("open", (m) =>
                     m.setPlaceholder("Open a purchase").addOptions(
                         s.purchases.map((p) => ({
-                            label: `${formatPurchaseCode(p.code)} · ${p.item_name}`.slice(0, 100),
+                            label: `${formatPurchaseCode(p.code)} ${p.item_name}`.slice(0, 100),
                             value: p.code,
                         })),
                     ),

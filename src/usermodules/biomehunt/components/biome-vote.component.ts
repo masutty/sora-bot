@@ -15,7 +15,7 @@ export interface BiomeVoteComponentDeps {
     ownerIds: () => readonly string[];
 }
 
-export function defaultBiomeVoteComponentDeps(): BiomeVoteComponentDeps {
+function defaultBiomeVoteComponentDeps(): BiomeVoteComponentDeps {
     return { castBallot, adminDecide, ownerIds: () => config.bot.ownerIds };
 }
 

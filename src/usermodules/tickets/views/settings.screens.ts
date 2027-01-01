@@ -1,10 +1,11 @@
-import { type ActionRowBuilder, ButtonStyle, ChannelType, ContainerBuilder, MessageFlags } from "discord.js";
+import { type ButtonBuilder, ButtonStyle, ChannelType, ContainerBuilder, MessageFlags } from "discord.js";
 import { addDivider, addItems, type Item, type RenderKit, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { AUTHOR_PERM_KEYS, mergeAuthorPerms } from "../services/author-perms";
 import { settings } from "../settings";
 import type { AuthorPerms, LogEvent } from "../types";
-import type { ConfigState } from "./config.view";
+import { NOT_SET, shortRoles, warningLines } from "./limits";
+import type { SettingsState } from "./settings.view";
 
 export const PERM_INFO: Record<keyof AuthorPerms, { label: string; note: string }> = {
     attachFiles: { label: "Attach files", note: "Authors can upload files in their ticket." },
@@ -28,7 +29,7 @@ export const LOG_EVENTS: Array<{ value: LogEvent; label: string }> = [
 
 export const COMPACT = { dividers: false, notesBeside: true } as const;
 
-type Row = ActionRowBuilder<never>;
+type Row = ReturnType<RenderKit["row"]>;
 
 export const box = (color: number | null = null) => new ContainerBuilder().setAccentColor(color ?? settings.accentColor);
 
@@ -43,10 +44,10 @@ export const note = (text: string) => `-# ${text}`;
 /** The bot-permission warnings of a screen, as one text; nothing when there are none. */
 export function addWarnings(container: ContainerBuilder, warnings: readonly string[]): void {
     if (warnings.length === 0) return;
-    container.addTextDisplayComponents((td) => td.setContent(warnings.map((w) => `⚠️ ${w}`).join("\n")));
     addDivider(container);
+    container.addTextDisplayComponents((td) => td.setContent(warningLines(warnings)));
 }
-export const roles = (ids: readonly string[], empty = "None") => (ids.length > 0 ? ids.map((id) => `<@&${id}>`).join(", ") : empty);
+export const roles = (ids: readonly string[], empty = NOT_SET) => (ids.length > 0 ? ids.map((id) => `<@&${id}>`).join(", ") : empty);
 export const typeTitle = (t: { emoji: string | null; name: string }) => (t.emoji ? `${t.emoji} ${t.name}` : t.name);
 export const status = (enabled: boolean) => (enabled ? "✅ Enabled" : "❌ Disabled");
 export const onOff = (value: boolean) => (value ? "On" : "Off");
@@ -72,57 +73,85 @@ export const permItems = (kit: RenderKit, perms: AuthorPerms, prefix: string): I
         note: note(PERM_INFO[key].note),
     }));
 
-function overview(s: ConfigState, kit: RenderKit, canOpenPanels: boolean): ViewRender {
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** One setting: bold title, the value under it, and its button. */
+function addSetting(container: ContainerBuilder, title: string, value: string, accessory: ButtonBuilder): void {
+    container.addSectionComponents((section) =>
+        section.addTextDisplayComponents((td) => td.setContent(`**${title}**\n${value}`)).setButtonAccessory(accessory),
+    );
+}
+
+function panelsSummary({ panels }: SettingsState): string {
+    if (panels.length === 0) return "None";
+    const posted = panels.filter((p) => p.channel_id);
+    const only = posted[0];
+    if (panels.length === 1) return only ? `Posted in <#${only.channel_id}>` : "1 panel, not posted";
+    return `${panels.length} panels, ${posted.length} posted`;
+}
+
+function logsSummary({ guild }: SettingsState): string {
+    const copy = guild.dm_transcript ? ", and authors get a transcript by DM" : "";
+    if (!guild.log_channel_id) return `${NOT_SET}${copy}`;
+    return `<#${guild.log_channel_id}>, ${guild.log_events.length} of ${LOG_EVENTS.length} events${copy}`;
+}
+
+/** Dividers only between the groups: one per setting would pass Discord's 40 components. */
+function hub(s: SettingsState, kit: RenderKit): ViewRender {
     const { guild, types } = s;
     const effective = mergeAuthorPerms(guild.author_perms);
     const allowed = AUTHOR_PERM_KEYS.filter((key) => effective[key]).length;
     const enabled = types.filter((t) => t.enabled).length;
-    const open = (key: string, disabled = false) => kit.button(key, (b) => b.setLabel("Open").setDisabled(disabled));
-    const max = guild.max_open_per_user;
-    const items: Item[] = [
-        {
-            text: `**General:** up to ${max} open ${max === 1 ? "ticket" : "tickets"} per member`,
-            button: open("general"),
-            note: note("Default category, ticket limit and who can close."),
-        },
-        {
-            text: `**Roles:** ${guild.admin_role_ids.length} admin, ${guild.staff_role_ids.length} staff`,
-            button: open("roles"),
-            note: note("Who manages tickets and who handles them."),
-        },
-        {
-            text: `**Author permissions:** ${allowed} of ${AUTHOR_PERM_KEYS.length} allowed`,
-            button: open("perms"),
-            note: note("What a member can do inside the ticket they opened."),
-        },
-        {
-            text: `**Types:** ${types.length}, ${enabled} enabled`,
-            button: open("types"),
-            note: note("The kinds of ticket members can open."),
-        },
-        { text: "**Panels**", button: open("panels", !canOpenPanels), note: note("The messages members click to open tickets.") },
-        {
-            text: `**Logs:** ${guild.log_channel_id ? `<#${guild.log_channel_id}>` : "None"}`,
-            button: open("logs"),
-            note: note("Where ticket events and transcripts are posted."),
-        },
-    ];
     const container = box();
-    headline(container, "## Ticket settings");
-    addItems(container, items, COMPACT);
-    return wrap(container);
+    const add = (title: string, value: string, key: string, label = "Edit") => addSetting(container, title, value, button(kit, key, label));
+
+    container.addTextDisplayComponents((td) => td.setContent("## Ticket settings"));
+    add("Panels", panelsSummary(s), "panels");
+    add("Ticket types", types.length > 0 ? `${plural(types.length, "type")}, ${enabled} enabled` : "None", "types");
+    addDivider(container);
+    add("Category", guild.default_category_id ? `<#${guild.default_category_id}>` : NOT_SET, "category");
+    add("Roles", `Staff: ${shortRoles(guild.staff_role_ids)}\nAdmins: ${shortRoles(guild.admin_role_ids)}`, "roles");
+    add("Logs", logsSummary(s), "logs");
+    addDivider(container);
+    add("Author permissions", `${allowed} of ${AUTHOR_PERM_KEYS.length} allowed`, "perms");
+    const limit = `${plural(guild.max_open_per_user, "open ticket")} per member`;
+    add("Limits", `${limit}, and authors ${guild.author_can_close ? "can" : "can't"} close their own`, "limits");
+    addDivider(container);
+    add("Setup", "Go through the main settings again, step by step.", "setup", "Run the setup again");
+    if (s.warnings.length > 0) {
+        addDivider(container);
+        container.addTextDisplayComponents((td) => td.setContent(warningLines(s.warnings)));
+    }
+    return wrap(container, kit.row(button(kit, "close", "Close")));
 }
 
-function general(s: ConfigState, kit: RenderKit): ViewRender {
+function categoryScreen(s: SettingsState, kit: RenderKit): ViewRender {
     const { guild } = s;
     const container = box();
-    headline(container, "## General");
+    headline(container, "## Category");
+    container.addTextDisplayComponents((td) => td.setContent("New tickets go here unless their type has its own category."));
+    container.addActionRowComponents(
+        kit.row(
+            kit.channelSelect("defaultCategory", (c) => {
+                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(0).setMaxValues(1).setPlaceholder(NOT_SET);
+                return guild.default_category_id ? c.setDefaultChannels(guild.default_category_id) : c;
+            }),
+        ),
+    );
+    addWarnings(container, s.warnings);
+    return wrap(container, backRow(kit));
+}
+
+function limitsScreen(s: SettingsState, kit: RenderKit): ViewRender {
+    const { guild } = s;
+    const container = box();
+    headline(container, "## Limits");
     addItems(
         container,
         [
             {
                 text: `**Open tickets per member:** ${guild.max_open_per_user}`,
-                button: button(kit, "maxOpen", "Change"),
+                button: button(kit, "maxOpen", "Edit"),
                 note: note("A member must close a ticket before opening more than this."),
             },
             {
@@ -133,67 +162,49 @@ function general(s: ConfigState, kit: RenderKit): ViewRender {
         ],
         COMPACT,
     );
-    addDivider(container);
-    container.addTextDisplayComponents((td) =>
-        td.setContent(
-            `**Default category:** ${guild.default_category_id ? `<#${guild.default_category_id}>` : "None"}\n${note("New tickets go here unless their type has its own category.")}`,
-        ),
-    );
-    container.addActionRowComponents(
-        kit.row(
-            kit.channelSelect("category", (c) => {
-                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(0).setMaxValues(1).setPlaceholder("None");
-                return guild.default_category_id ? c.setDefaultChannels(guild.default_category_id) : c;
-            }),
-        ),
-    );
-    addDivider(container);
-    addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit));
-    return wrap(container);
+    return wrap(container, backRow(kit));
 }
 
-function rolesScreen(s: ConfigState, kit: RenderKit): ViewRender {
+function rolesScreen(s: SettingsState, kit: RenderKit): ViewRender {
     const { guild } = s;
-    const select = (key: string, ids: string[]) =>
+    const select = (key: string, ids: string[], disabled = false) =>
         kit.row(
             kit.roleSelect(key, (r) => {
-                r.setMinValues(0).setMaxValues(25).setPlaceholder("None");
+                r.setMinValues(0).setMaxValues(25).setPlaceholder(NOT_SET).setDisabled(disabled);
                 return ids.length > 0 ? r.setDefaultRoles(...ids.slice(0, 25)) : r;
             }),
         );
     const container = box();
     headline(container, "## Roles");
-    container.addTextDisplayComponents((td) => td.setContent(`**Admin roles**\n${note("Can manage every ticket and these settings.")}`));
-    container.addActionRowComponents(select("adminRoles", guild.admin_role_ids));
+    const locked = s.canEditAdmins ? "" : " Only server administrators can change them.";
+    container.addTextDisplayComponents((td) =>
+        td.setContent(`**Admin roles**\n${note(`Can manage every ticket and these settings.${locked}`)}`),
+    );
+    container.addActionRowComponents(select("adminRoles", guild.admin_role_ids, !s.canEditAdmins));
     addDivider(container);
     container.addTextDisplayComponents((td) =>
         td.setContent(`**Staff roles**\n${note("Handle the tickets of every type without staff roles of its own.")}`),
     );
     container.addActionRowComponents(select("staffRoles", guild.staff_role_ids));
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit));
-    return wrap(container);
+    return wrap(container, backRow(kit));
 }
 
-function permsScreen(s: ConfigState, kit: RenderKit): ViewRender {
+function permsScreen(s: SettingsState, kit: RenderKit): ViewRender {
     const container = box();
     headline(container, "## Author permissions");
     addItems(container, permItems(kit, mergeAuthorPerms(s.guild.author_perms), "perm"), COMPACT);
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit));
-    return wrap(container);
+    return wrap(container, backRow(kit));
 }
 
-function logs(s: ConfigState, kit: RenderKit): ViewRender {
+function logs(s: SettingsState, kit: RenderKit): ViewRender {
     const { guild } = s;
     const container = box();
     headline(container, "## Logs");
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `**Log channel:** ${guild.log_channel_id ? `<#${guild.log_channel_id}>` : "None"}\n${note("Events and close transcripts are posted here.")}`,
+            `**Log channel:** ${guild.log_channel_id ? `<#${guild.log_channel_id}>` : NOT_SET}\n${note("Events and close transcripts are posted here.")}`,
         ),
     );
     container.addActionRowComponents(
@@ -202,7 +213,7 @@ function logs(s: ConfigState, kit: RenderKit): ViewRender {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(0)
                     .setMaxValues(1)
-                    .setPlaceholder("None");
+                    .setPlaceholder(NOT_SET);
                 return guild.log_channel_id ? c.setDefaultChannels(guild.log_channel_id) : c;
             }),
         ),
@@ -232,19 +243,19 @@ function logs(s: ConfigState, kit: RenderKit): ViewRender {
         ],
         COMPACT,
     );
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit));
-    return wrap(container);
+    return wrap(container, backRow(kit));
 }
 
-/** Renders the Overview and the server-wide screens; null for any other screen. */
-export function renderGeneralScreens(s: ConfigState, kit: RenderKit, canOpenPanels: boolean): ViewRender | null {
+/** Renders the hub and the server-wide screens; null for any other screen. */
+export function renderGeneralScreens(s: SettingsState, kit: RenderKit): ViewRender | null {
     switch (s.screen) {
-        case "overview":
-            return overview(s, kit, canOpenPanels);
-        case "general":
-            return general(s, kit);
+        case "hub":
+            return hub(s, kit);
+        case "category":
+            return categoryScreen(s, kit);
+        case "limits":
+            return limitsScreen(s, kit);
         case "roles":
             return rolesScreen(s, kit);
         case "perms":

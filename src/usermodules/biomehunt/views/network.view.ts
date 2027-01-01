@@ -1,14 +1,11 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
 import type { ViewPayload } from "@/define";
 import { NO_PINGS } from "@/utils/format";
-import { formatBiomeName } from "../constants/biomes.constants";
-import { describeGap, type EligibilityGap, getNetworkBiomes, type ServerCard } from "../services/network-eligibility.service";
-import { type NetworkAlertRow, type NetworkGuildRow, type NetworkPingRow, NetworkStatus } from "../types";
+import type { ServerCard } from "../services/network-eligibility.service";
+import type { NetworkAlertRow } from "../types";
 import { serverNameLink } from "./network-mirror.view";
 
 const NETWORK_COLOR = 0x8b5cf6;
-const ERROR_COLOR = 0xf43f5e;
-
 /** Customid prefix of the Approve/Reject buttons on a join request DM - routed by `network-review.component.ts`. */
 export const NETWORK_REVIEW_PREFIX = "biomehunt:network-review";
 
@@ -17,19 +14,10 @@ export function v2(container: ContainerBuilder): ViewPayload {
     return { components: [container], flags: MessageFlags.IsComponentsV2, allowedMentions: NO_PINGS };
 }
 
-export function buildEligibilityContainer(gaps: EligibilityGap[]): ContainerBuilder {
-    const container = new ContainerBuilder().setAccentColor(ERROR_COLOR);
-    const lines = gaps.map((g) => `- ${describeGap(g)}`).join("\n");
-    container.addTextDisplayComponents((td) =>
-        td.setContent(`**Your server is not eligible to join the Network.**\nStill missing:\n${lines}`),
-    );
-    return container;
-}
-
 function cardLines(card: ServerCard): string {
     return [
         `Active members (7d): **${card.activeMembers}**`,
-        `Macro hours: **${card.macroHours7d}h** (7d) · **${card.macroHours30d}h** (30d)`,
+        `Macro hours: **${card.macroHours7d}h** (7d), **${card.macroHours30d}h** (30d)`,
     ].join("\n");
 }
 
@@ -69,45 +57,6 @@ export function buildJoinRequestContainer(p: JoinRequestParams): ContainerBuilde
             new ButtonBuilder().setCustomId(`${NETWORK_REVIEW_PREFIX}:${p.guildId}:reject`).setLabel("Reject").setStyle(ButtonStyle.Danger),
         ),
     );
-    return container;
-}
-
-const STATUS_LABEL: Record<NetworkStatus, string> = {
-    [NetworkStatus.NONE]: "Not in the Network",
-    [NetworkStatus.PENDING]: "Join request waiting for approval",
-    [NetworkStatus.MEMBER]: "Member",
-};
-
-const channel = (id: string | null) => (id ? `<#${id}>` : "not set");
-const role = (id: string | null) => (id ? `<@&${id}>` : "none");
-
-export interface StatusParams {
-    row: NetworkGuildRow | null;
-    gaps: EligibilityGap[];
-    card: ServerCard;
-    pings: NetworkPingRow[];
-}
-
-/** `/network status`: where the guild stands, what it still lacks, its config and its card. */
-export function buildStatusContainer(p: StatusParams): ContainerBuilder {
-    const status = p.row ? STATUS_LABEL[p.row.status] : STATUS_LABEL[NetworkStatus.NONE];
-    const forced = p.row?.forced && p.row.status === NetworkStatus.MEMBER ? " (forced by the bot owner)" : "";
-    const checklist = p.gaps.length === 0 ? "✅ All requirements met" : p.gaps.map((g) => `❌ ${describeGap(g)}`).join("\n");
-    const pingByBiome = new Map(p.pings.map((ping) => [ping.biome, ping.role_id]));
-    const config = [
-        `Network channel: ${channel(p.row?.network_channel_id ?? null)}`,
-        `Staff: ${channel(p.row?.staff_channel_id ?? null)} · ${role(p.row?.staff_role_id ?? null)}`,
-        `Announcements role: ${role(p.row?.announce_role_id ?? null)}`,
-        `Invite: ${p.row?.invite_url ?? "none"}`,
-        ...getNetworkBiomes().map((b) => `${formatBiomeName(b)} ping: ${role(pingByBiome.get(b) ?? null)}`),
-    ].join("\n");
-
-    const container = new ContainerBuilder().setAccentColor(NETWORK_COLOR);
-    container.addTextDisplayComponents((td) => td.setContent(`## 🌐 Network status\n**${status}${forced}**`));
-    container.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addTextDisplayComponents((td) => td.setContent(`**Requirements**\n${checklist}`));
-    container.addTextDisplayComponents((td) => td.setContent(`**Settings**\n${config}`));
-    container.addTextDisplayComponents((td) => td.setContent(`**Activity**\n${cardLines(p.card)}`));
     return container;
 }
 
@@ -158,7 +107,7 @@ function overviewLine(s: OverviewServer): string {
         s.hasChannel ? null : "no Network channel",
         s.botInGuild ? null : "bot not in server",
     ].filter(Boolean);
-    return [`- ${serverNameLink(s.name, s.inviteUrl)}`, `\`${s.guildId}\``, ...flags].join(" · ");
+    return [`- ${serverNameLink(s.name, s.inviteUrl)}`, `\`${s.guildId}\``, ...flags].join(", ");
 }
 
 function overviewPage(title: string, body: string): ContainerBuilder {
@@ -191,11 +140,11 @@ export function buildNetworkOverviewPages(p: {
 }): ContainerBuilder[] {
     const s = p.stats;
     const summary = [
-        `Members: **${p.members.length}** · Pending requests: **${p.pending.length}**`,
+        `Members: **${p.members.length}**\nPending requests: **${p.pending.length}**`,
         "",
-        `Last 7 days: ${count(s.posts7d, "post")} · ${count(s.fakeVerdicts7d, "fake verdict")} · ${count(s.multiMacro7d, "multi macro case")}`,
-        `Right now: ${count(s.queuedPosts, "queued post")} · ${count(s.openVotes, "open vote")}`,
-        `Banned: ${count(s.bannedGuilds, "server")} · ${count(s.bannedUsers, "user")}`,
+        `Last 7 days: ${count(s.posts7d, "post")}, ${count(s.fakeVerdicts7d, "fake verdict")}, ${count(s.multiMacro7d, "multi macro case")}`,
+        `Right now: ${count(s.queuedPosts, "queued post")}, ${count(s.openVotes, "open vote")}`,
+        `Banned: ${count(s.bannedGuilds, "server")}, ${count(s.bannedUsers, "user")}`,
     ].join("\n");
     return [overviewPage("Network overview", summary), ...listPages("Members", p.members), ...listPages("Pending requests", p.pending)];
 }

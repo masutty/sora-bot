@@ -1,9 +1,11 @@
 import { ButtonStyle, ChannelType } from "discord.js";
 import { addDivider, addItems, type Item, paginationRow, type RenderKit, type ViewRender } from "@/define";
 import { mergeAuthorPerms } from "../services/author-perms";
+import type { LiveType } from "../services/live";
 import { settings } from "../settings";
 import type { MentionMode, Question, TypeRow } from "../types";
-import { colorLabel } from "./config.input";
+import { NOT_SET } from "./limits";
+import { colorLabel } from "./settings.input";
 import {
     addWarnings,
     backRow,
@@ -18,8 +20,8 @@ import {
     toggle,
     typeTitle,
     wrap,
-} from "./config.screens";
-import type { ConfigState } from "./config.view";
+} from "./settings.screens";
+import type { SettingsState } from "./settings.view";
 
 export const TYPES_PER_PAGE = settings.listPerPage;
 export const typePageCount = (count: number) => Math.max(1, Math.ceil(count / TYPES_PER_PAGE));
@@ -30,12 +32,14 @@ const MENTION_LABEL: Record<MentionMode, { label: string; description: string }>
     roles: { label: "Chosen roles", description: "Ping the roles you pick" },
 };
 
-export const currentType = (s: ConfigState): TypeRow | undefined => s.types.find((t) => t.id === s.typeId);
+export const currentType = (s: SettingsState): LiveType | undefined => s.types.find((t) => t.id === s.typeId);
+
+const typeCategory = (t: LiveType) => (t.category_id ? `<#${t.category_id}>` : "Server default");
 
 const mentionText = (t: TypeRow) =>
     t.mention_mode === "roles" ? `Chosen roles (${roles(t.mention_role_ids)})` : MENTION_LABEL[t.mention_mode].label;
 
-function typeList(s: ConfigState, kit: RenderKit): ViewRender {
+function typeList(s: SettingsState, kit: RenderKit): ViewRender {
     const from = s.page * TYPES_PER_PAGE;
     const shown = s.types.slice(from, from + TYPES_PER_PAGE);
     const container = box();
@@ -50,24 +54,21 @@ function typeList(s: ConfigState, kit: RenderKit): ViewRender {
         })),
         COMPACT,
     );
-    addDivider(container);
-    container.addActionRowComponents(
-        backRow(
-            kit,
-            "back",
-            kit.button("create", (b) =>
-                b
-                    .setLabel("Create")
-                    .setStyle(ButtonStyle.Success)
-                    .setDisabled(s.types.length >= settings.maxTypes),
-            ),
+    const row = backRow(
+        kit,
+        "back",
+        kit.button("create", (b) =>
+            b
+                .setLabel("Create")
+                .setStyle(ButtonStyle.Success)
+                .setDisabled(s.types.length >= settings.maxTypes),
         ),
     );
     const pages = typePageCount(s.types.length);
-    return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages) as never) : wrap(container);
+    return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages) as never, row) : wrap(container, row);
 }
 
-function typeEditor(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
+function typeEditor(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
     const index = s.types.findIndex((x) => x.id === t.id);
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}`);
@@ -84,18 +85,18 @@ function typeEditor(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
     const items: Item[] = [
         { text: "**Details**", button: button(kit, "details", "Edit"), note: note("Name, emoji, description and color.") },
         {
-            text: `**Staff roles:** ${roles(t.staff_role_ids, "General staff")}`,
-            button: button(kit, "typeRoles", "Change"),
+            text: `**Staff roles:** ${t.lostStaff ? NOT_SET : roles(t.staff_role_ids, "General staff")}`,
+            button: button(kit, "typeRoles", "Edit"),
             note: note("Who handles these tickets; the general staff when empty."),
         },
         {
-            text: `**Category:** ${t.category_id ? `<#${t.category_id}>` : "Server default"}`,
-            button: button(kit, "typeCategoryOpen", "Change"),
+            text: `**Category:** ${typeCategory(t)}`,
+            button: button(kit, "typeCategoryOpen", "Edit"),
             note: note("Where these tickets are created."),
         },
         {
             text: `**Author permissions:** ${t.author_perms ? "Custom" : "Server default"}`,
-            button: button(kit, "typePermsOpen", "Change"),
+            button: button(kit, "typePermsOpen", "Edit"),
             note: note("What the author can do in these tickets."),
         },
         {
@@ -110,11 +111,12 @@ function typeEditor(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
         },
         {
             text: `**Mentions:** ${mentionText(t)}`,
-            button: button(kit, "mention", "Change"),
+            button: button(kit, "mention", "Edit"),
             note: note("Who gets pinged when a ticket opens."),
         },
     ];
     addItems(container, items, COMPACT);
+    addWarnings(container, s.warnings);
     addDivider(container);
     container.addActionRowComponents(
         kit.row(
@@ -124,76 +126,77 @@ function typeEditor(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
             button(kit, "duplicate", "Duplicate"),
             kit.button("moveUp", (b) => b.setLabel("Move up").setDisabled(index <= 0)),
             kit.button("moveDown", (b) => b.setLabel("Move down").setDisabled(index === s.types.length - 1)),
-        ),
-    );
-    container.addActionRowComponents(
-        kit.row(
             kit.button("delete", (b) => b.setLabel("Delete").setStyle(ButtonStyle.Danger)),
-            button(kit, "types", "Back"),
         ),
     );
-    return wrap(container);
+    return wrap(container, kit.row(button(kit, "types", "Back")));
 }
 
-function staffRoles(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
+function staffRoles(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: staff roles`);
     container.addTextDisplayComponents((td) => td.setContent(note("Leave it empty to use the general staff roles.")));
     container.addActionRowComponents(
         kit.row(
             kit.roleSelect("typeStaff", (r) => {
-                r.setMinValues(0).setMaxValues(25).setPlaceholder("General staff");
+                r.setMinValues(0)
+                    .setMaxValues(25)
+                    .setPlaceholder(t.lostStaff ? NOT_SET : "General staff");
                 return t.staff_role_ids.length > 0 ? r.setDefaultRoles(...t.staff_role_ids.slice(0, 25)) : r;
             }),
         ),
     );
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit, "type"));
-    return wrap(container);
+    const usesOwn = t.staff_role_ids.length > 0 || Boolean(t.lostStaff);
+    return wrap(
+        container,
+        backRow(
+            kit,
+            "type",
+            kit.button("staffDefault", (b) => b.setLabel("Use general staff").setDisabled(!usesOwn)),
+        ),
+    );
 }
 
-function category(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
+function category(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: category`);
-    container.addTextDisplayComponents((td) => td.setContent(`**Category:** ${t.category_id ? `<#${t.category_id}>` : "Server default"}`));
+    container.addTextDisplayComponents((td) => td.setContent(`**Category:** ${typeCategory(t)}`));
     container.addActionRowComponents(
         kit.row(
             kit.channelSelect("typeCategory", (c) => {
-                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(1).setPlaceholder("Pick a category");
+                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(1).setPlaceholder("Server default");
                 return t.category_id ? c.setDefaultChannels(t.category_id) : c;
             }),
         ),
     );
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(
+    return wrap(
+        container,
         backRow(
             kit,
             "type",
             kit.button("categoryDefault", (b) => b.setLabel("Use server default").setDisabled(!t.category_id)),
         ),
     );
-    return wrap(container);
 }
 
-function typePerms(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
+function typePerms(s: SettingsState, kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: author permissions`);
     addItems(container, permItems(kit, mergeAuthorPerms(s.guild.author_perms, t.author_perms), "typePerm"), COMPACT);
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(
+    return wrap(
+        container,
         backRow(
             kit,
             "type",
             kit.button("permsDefault", (b) => b.setLabel("Use server default").setDisabled(!t.author_perms)),
         ),
     );
-    return wrap(container);
 }
 
-function mention(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
+function mention(s: SettingsState, kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: mentions`);
     container.addTextDisplayComponents((td) => td.setContent(note("The author is always pinged.")));
@@ -214,16 +217,14 @@ function mention(s: ConfigState, kit: RenderKit, t: TypeRow): ViewRender {
         container.addActionRowComponents(
             kit.row(
                 kit.roleSelect("mentionRoles", (r) => {
-                    r.setMinValues(0).setMaxValues(25).setPlaceholder("Pick roles");
+                    r.setMinValues(0).setMaxValues(25).setPlaceholder(NOT_SET);
                     return t.mention_role_ids.length > 0 ? r.setDefaultRoles(...t.mention_role_ids.slice(0, 25)) : r;
                 }),
             ),
         );
     }
-    addDivider(container);
     addWarnings(container, s.warnings);
-    container.addActionRowComponents(backRow(kit, "type"));
-    return wrap(container);
+    return wrap(container, backRow(kit, "type"));
 }
 
 const questionSummary = (q: Question) => `${q.long ? "Paragraph" : "Short"}, ${q.required ? "required" : "optional"}`;
@@ -236,13 +237,13 @@ function questions(kit: RenderKit, t: TypeRow): ViewRender {
     addItems(
         container,
         t.questions.map((q, i) => ({
-            text: `**${i + 1}. ${q.label}:** ${questionSummary(q)}`,
+            text: `**${i + 1}\\. ${q.label}:** ${questionSummary(q)}`,
             button: button(kit, `question:${i}`, "Edit"),
         })),
         COMPACT,
     );
-    addDivider(container);
-    container.addActionRowComponents(
+    return wrap(
+        container,
         backRow(
             kit,
             "type",
@@ -254,7 +255,6 @@ function questions(kit: RenderKit, t: TypeRow): ViewRender {
             ),
         ),
     );
-    return wrap(container);
 }
 
 function question(kit: RenderKit, t: TypeRow, q: Question, index: number): ViewRender {
@@ -281,8 +281,8 @@ function question(kit: RenderKit, t: TypeRow, q: Question, index: number): ViewR
         ],
         COMPACT,
     );
-    addDivider(container);
-    container.addActionRowComponents(
+    return wrap(
+        container,
         kit.row(
             kit.button("qUp", (b) => b.setLabel("Move up").setDisabled(index === 0)),
             kit.button("qDown", (b) => b.setLabel("Move down").setDisabled(index === t.questions.length - 1)),
@@ -290,11 +290,10 @@ function question(kit: RenderKit, t: TypeRow, q: Question, index: number): ViewR
             button(kit, "questions", "Back"),
         ),
     );
-    return wrap(container);
 }
 
 /** Renders the Types list and every type screen; null for any other screen. */
-export function renderTypeScreens(s: ConfigState, kit: RenderKit): ViewRender | null {
+export function renderTypeScreens(s: SettingsState, kit: RenderKit): ViewRender | null {
     if (s.screen === "types") return typeList(s, kit);
     const t = currentType(s);
     if (!t) return typeList(s, kit);

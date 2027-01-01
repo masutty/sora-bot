@@ -37,7 +37,6 @@ const limit = (value: number | null) => (value === null ? "no limit" : String(va
 function main(s: SettingsState, kit: RenderKit): ViewRender {
     const { config } = s;
     const edit = (target: string) => labeled(kit, `open:${target}`, "Edit");
-    const change = (key: string) => labeled(kit, key, "Change");
     const groups: Item[][] = [
         [
             {
@@ -54,17 +53,17 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
         [
             {
                 text: `**Channels per member:** ${limit(config.member_limit)}`,
-                button: change("memberLimit"),
+                button: labeled(kit, "memberLimit", "Edit"),
                 note: "-# How many channels one member can own at the same time.",
             },
             {
                 text: `**Channels in the server:** ${limit(config.server_limit)}`,
-                button: change("serverLimit"),
+                button: labeled(kit, "serverLimit", "Edit"),
                 note: "-# How many temporary channels can be open at the same time.",
             },
             {
                 text: `**Delete when empty:** ${config.empty_delay_s === 0 ? "right away" : `after ${formatTime(config.empty_delay_s)}`}`,
-                button: change("emptyDelay"),
+                button: labeled(kit, "emptyDelay", "Edit"),
                 note: "-# A short wait keeps the channel when someone's connection drops.",
             },
         ],
@@ -75,20 +74,21 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
                 note: "-# Members who can't create channels.",
             },
             {
-                text: `**Alert channel:** ${config.alert_channel_id ? `<#${config.alert_channel_id}>` : "none"}`,
+                text: `**Alert channel:** ${config.alert_channel_id ? `<#${config.alert_channel_id}>` : "Not set"}`,
                 button: edit("alert"),
                 note: "-# Where staff see blocks and channels I couldn't create.",
             },
         ],
         [{ text: "**Flags**", button: edit("flags"), note: "-# Optional features you can turn on or off." }],
     ];
-    const container = heading("**Temp voice settings**");
+    const container = heading("## Temp voice settings");
     for (const group of groups) addItems(addDivider(container), group, compact);
+    addDivider(container).addActionRowComponents(kit.row(labeled(kit, "close", "Close")));
     return screen(container, s, kit);
 }
 
 function generators(s: SettingsState, kit: RenderKit): ViewRender {
-    const container = heading(s.generators.length ? "**Generators**" : "**Generators**\nNo generators.");
+    const container = heading(s.generators.length ? "## Generators" : "## Generators\nNo generators.");
     if (s.generators.length) addDivider(container);
     addItems(
         container,
@@ -110,7 +110,7 @@ function names(s: SettingsState, kit: RenderKit): ViewRender {
     const { config } = s;
     const byServer = config.name_mode === "server";
     const example = fillTemplate(config.name_template, { ...s.viewer, number: 1 }, flagOn(config, "BLOCK_LINKS_IN_NAMES"));
-    const container = addDivider(heading("**Channel names**"));
+    const container = addDivider(heading("## Channel names"));
     addItems(
         container,
         [
@@ -121,7 +121,7 @@ function names(s: SettingsState, kit: RenderKit): ViewRender {
             },
             {
                 text: `**${byServer ? "Name" : "Default name"}:** \`${config.name_template}\``,
-                button: labeled(kit, "template", "Change"),
+                button: labeled(kit, "template", "Edit"),
                 note: `-# For you this makes "${example}".`,
             },
         ],
@@ -152,10 +152,10 @@ function names(s: SettingsState, kit: RenderKit): ViewRender {
 function alertChannel(s: SettingsState, kit: RenderKit): ViewRender {
     const current = s.config.alert_channel_id;
     const select = kit.channelSelect("alert", (c) => {
-        c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(1).setPlaceholder("None");
+        c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(1).setPlaceholder("Not set");
         return current ? c.setDefaultChannels(current) : c;
     });
-    return screen(heading("**Alert channel**").addActionRowComponents(kit.row(select), backRow(kit)), s, kit);
+    return screen(heading("## Alert channel").addActionRowComponents(kit.row(select), backRow(kit)), s, kit);
 }
 
 function blockItem(block: BlockRow, button: ButtonBuilder): Item {
@@ -169,7 +169,7 @@ function blockItem(block: BlockRow, button: ButtonBuilder): Item {
 }
 
 function blocks(s: SettingsState, kit: RenderKit): ViewRender {
-    const container = heading(s.blocks.length ? "**Blocked members**" : "**Blocked members**\nNobody is blocked.");
+    const container = heading(s.blocks.length ? "## Blocked members" : "## Blocked members\nNobody is blocked.");
     if (s.blocks.length) addDivider(container);
     addItems(
         container,

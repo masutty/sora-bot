@@ -1,5 +1,6 @@
 import type { Client, MessageCreateOptions, MessageEditOptions } from "discord.js";
 import { MessageFlags } from "discord.js";
+import { createFairRunner, type FairRunner, waitAtMost } from "@/utils/fair-runner";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
@@ -16,6 +17,7 @@ import {
     insertNetworkBallot,
 } from "../repository/network-posts.repository";
 import { insertVoteHistory } from "../repository/vote-history.repository";
+import { settings } from "../settings";
 import {
     type NetworkBallotRow,
     type NetworkGuildRow,
@@ -260,8 +262,10 @@ async function publishResult(closed: NetworkPostRow, status: NetworkVoteResult, 
     // Read after the close committed - a ballot racing it is either counted here or was rejected.
     const final = resolveNetworkVote(await deps.getNetworkBallots(closed.id));
     const vote = { status, scoreboard: final.scoreboard, decidedBy: closed.vote_decided_by };
-    for (const mirror of await deps.getNetworkMirrors(closed.id))
-        await deps.editMirror(mirror, mirrorPayload(closed, mirror, vote, await deps.quickJoin(mirror.guild_id)));
+    for (const mirror of await deps.getNetworkMirrors(closed.id)) {
+        const payload = mirrorPayload(closed, mirror, vote, await deps.quickJoin(mirror.guild_id));
+        await waitAtMost(settings.network.mirrorWaitMs, deps.editMirror(mirror, payload));
+    }
 
     if (status === "fake") await reportFakeVerdict(closed, final.scoreboard, deps);
 }
@@ -304,13 +308,16 @@ async function reportFakeVerdict(post: NetworkPostRow, scoreboard: Scoreboard, d
     if (!decidedBy) await deps.notifyOwners({ content: `❌ **Fake verdict**\n${details}`, allowedMentions: NO_PINGS });
 }
 
-/** The `network-vote-close` Worker's tick - each vote on its own, so one failure never skips the rest. */
-export async function closeDueNetworkVotes(deps: NetworkVoteDeps): Promise<void> {
-    for (const post of await deps.getDueOpenNetworkVotes(deps.now())) {
-        try {
-            await closeNetworkVote(post.id, null, deps);
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { postId: post.id });
-        }
-    }
+/** The `network-vote-close` Worker's tick - servers take turns and each vote is on its own, so one failure never skips the rest. */
+export async function closeDueNetworkVotes(
+    deps: NetworkVoteDeps,
+    runner: FairRunner = createFairRunner(settings.queues.networkVotes),
+): Promise<void> {
+    const { perGuild, total } = settings.queues.networkVotes;
+    const due = await deps.getDueOpenNetworkVotes({ now: deps.now(), perGuild, total, skip: runner.skip() });
+    await runner.run(
+        due,
+        (post) => ({ guildId: post.origin_guild_id, key: post.id }),
+        (post) => closeNetworkVote(post.id, null, deps),
+    );
 }

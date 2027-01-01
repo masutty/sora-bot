@@ -2,7 +2,7 @@ import { ChannelType, ContainerBuilder, type MessageCreateOptions, MessageFlags 
 import type { BotClient } from "@/core/bot-client";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
-import { newTraceRef } from "@/utils/trace";
+import { currentTrace, errorIdLine, newTraceRef, runWithTrace } from "@/utils/trace";
 import { getOrCreateGuildConfig } from "../repository/guilds.repository";
 import { BiomeHuntError } from "../types";
 
@@ -37,7 +37,7 @@ export function clearLogDedup(guildId: string, dedupKey: string): void {
     posted.delete(dedupId(guildId, dedupKey));
 }
 
-export function defaultGuildLogDeps(client: BotClient): GuildLogDeps {
+function defaultGuildLogDeps(client: BotClient): GuildLogDeps {
     return {
         getLogChannelId: async (guildId) => (await getOrCreateGuildConfig(guildId)).log_channel_id,
         send: async (channelId, payload) => {
@@ -79,6 +79,13 @@ export async function guildLog(
     } catch (err) {
         logger.warn(`Could not post to the log channel of ${guildId}`, { error: err instanceof Error ? err.message : String(err) });
     }
+}
+
+/** Logs an error in full and returns the footer that lets staff quote it: a server's log never shows the error's own text. */
+export function logWithErrorId(log: Logger, err: unknown, meta?: Record<string, unknown>): string {
+    const trace = currentTrace() ?? { ref: newTraceRef() };
+    runWithTrace(trace, () => log.error(err instanceof Error ? err : new Error(String(err)), meta));
+    return errorIdLine(trace.ref).replace(/^-# /, "");
 }
 
 /**

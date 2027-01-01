@@ -40,5 +40,3 @@ export function createUndoTracker(removeButton: (ref: PostRef) => Promise<void>,
         has: (caseId: string): boolean => posts.has(caseId),
     };
 }
-
-export type UndoTracker = ReturnType<typeof createUndoTracker>;

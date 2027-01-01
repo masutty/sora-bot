@@ -70,7 +70,7 @@ function makeDeps(
         markNoticeSent: async (id) => {
             calls.noticeMarked.push(id);
         },
-        getDueTimedPauses: async () => opts.due ?? [],
+        getDueTimedPauses: async () => (opts.due ?? []).map((p) => ({ ...p, guildId: "g" })),
         markCurrentSessionUncounted: async (userId) => {
             calls.uncounted.push(userId);
         },

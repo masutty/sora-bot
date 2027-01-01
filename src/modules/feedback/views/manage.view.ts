@@ -174,7 +174,7 @@ export function manageView(client: Client, deps: Partial<ManageDeps> = {}) {
 }
 
 function renderList(s: State, kit: RenderKit): ContainerBuilder {
-    const container = addText(new ContainerBuilder().setAccentColor(settings.colors.waiting), "### Feedback");
+    const container = addText(new ContainerBuilder().setAccentColor(settings.colors.waiting), "## Feedback");
     const filters = Object.keys(FILTERS) as ListFilter[];
     container.addActionRowComponents(
         kit.row(

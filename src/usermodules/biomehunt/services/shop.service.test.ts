@@ -68,6 +68,7 @@ function fakeDeps(over: Partial<ShopDeps> = {}) {
         getPurchaseByCode: rec("getPurchaseByCode", async () => purchase()),
         refundRoleImpact: rec("refundRoleImpact", async () => ({ removeRole: false, lostSeconds: 0 })),
         checkRole: rec("checkRole", async () => null),
+        mayGiveRole: rec("mayGiveRole", async () => true),
         addRole: rec("addRole", async () => {}),
         removeRole: rec("removeRole", async () => {}),
         postSale: rec("postSale", async () => {}),
@@ -131,6 +132,23 @@ describe("purchaseItem", () => {
         await purchaseItem(manual.deps, input);
         expect(manual.calls.checkRole).toBeUndefined();
     });
+    test("a staff role nobody approved is refused before the charge, and the server's log says how to fix it", async () => {
+        const { deps, calls } = fakeDeps({ getItem: async () => item({ kind: "role", role_id: "r1" }), mayGiveRole: async () => false });
+        expect(await purchaseItem(deps, input)).toEqual({ kind: "role_unavailable" });
+        expect(calls.buyItem).toBeUndefined();
+        expect(calls.log[0][1]).toMatchObject({ kind: "warning", dedupKey: "staff-role:shop:r1" });
+        expect((calls.log[0][1] as { body: string }).body).toContain("opens its item in `/admin shop` and picks it again");
+    });
+    test("an item whose role changed to a staff role during the purchase is refunded, not given", async () => {
+        const { deps, calls } = fakeDeps({
+            getItem: async () => item({ kind: "role", role_id: "old" }),
+            buyItem: roleOk("role"),
+            mayGiveRole: async (_guildId, roleId) => roleId === "old",
+        });
+        expect((await purchaseItem(deps, input)).kind).toBe("role_failed");
+        expect(calls.addRole).toBeUndefined();
+        expect(calls.refundPurchase).toHaveLength(1);
+    });
     test("passes a buy blocker through", async () => {
         const { deps, calls } = fakeDeps({ buyItem: async () => ({ kind: "sold_out" }) });
         expect(await purchaseItem(deps, input)).toEqual({ kind: "sold_out" });
@@ -190,7 +208,8 @@ describe("purchaseItem", () => {
         expect(arg).toMatchObject({ guildId: "g1", code: "ABC234", reason: "role_failed", by: null });
         expect(calls.log).toHaveLength(1);
         expect(calls.postSale).toHaveLength(1);
-        const entry = calls.log[0][1] as { kind: string; title: string; body: string };
+        const entry = calls.log[0][1] as { kind: string; title: string; body: string; footer: string };
+        expect(entry.footer).toMatch(/^Error ID: `\w+`$/);
         expect(entry.kind).toBe("warning");
         expect(entry.title).toBe("⚠️ Couldn't give a shop role");
         expect(entry.body).toContain("<@&r1>");
@@ -276,4 +295,15 @@ describe("deliverFlow", () => {
         expect((await deliverFlow(deps, "g1", "ABC234", "admin")).kind).toBe("not_pending");
         expect(calls.updateSalePost).toBeUndefined();
     });
+});
+
+test("a server's log gets an Error ID, never the error's own text", async () => {
+    const { deps, calls } = fakeDeps({
+        postSale: async () => {
+            throw new Error("connect ECONNREFUSED 10.0.0.5:5432");
+        },
+    });
+    expect((await purchaseItem(deps, input)).kind).toBe("ok");
+    expect(JSON.stringify(calls.log)).not.toContain("ECONNREFUSED");
+    expect((calls.log[0][1] as { footer: string }).footer).toMatch(/^Error ID: `\w+`$/);
 });

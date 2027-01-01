@@ -17,6 +17,8 @@ export const settings = {
     maxTemplateName: 32,
     /** The most messages one `clear` deletes. */
     maxClear: 500,
+    /** Each minute: `perGuild` ended cases of one server, `total` in all. One past `timeoutMs` no longer holds the others up, and one that fails waits. */
+    expiry: { perGuild: 10, total: 100, guildsAtOnce: 5, timeoutMs: 20_000, retryFirstMs: 60_000, retryMaxMs: 30 * 60_000 },
     warnColor: 0xf0b232,
     punishColor: 0xda373c,
     endColor: 0x23a55a,

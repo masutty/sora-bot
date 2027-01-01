@@ -10,6 +10,9 @@ export type VanityRepo = Pick<
 export interface VanityDiscord {
     /** Why `actorId` can't have the bot give the role, or null. */
     canGive(guildId: string, actorId: string, roleId: string): Promise<string | null>;
+    /** Why `actorId` may not hand this role to others, or null: also a staff role of any module. */
+    handOutProblem(guildId: string, actorId: string, roleId: string): Promise<string | null>;
+    isStaffRole(guildId: string, roleId: string): Promise<boolean>;
     /** False when the role is gone, managed, or not below the bot's highest role. */
     canBotGive(guildId: string, roleId: string): Promise<boolean>;
     /** The warning for a role carrying staff permissions, or null. */
@@ -47,23 +50,30 @@ export function vanityService(repo: VanityRepo, discord: VanityDiscord) {
         const refusal = await discord.canGive(guildId, by, roleId);
         if (refusal) throw new VanityError(refusal);
     };
-    /** A member may turn a role on only while the bot can give it and it carries no staff permission. */
+    /** Giving also asks about staff roles; taking one away doesn't, as it makes no one staff. */
+    const mustGive = async (guildId: string, by: string, roleId: string) => {
+        await mustManage(guildId, by, roleId);
+        const refusal = await discord.handOutProblem(guildId, by, roleId);
+        if (refusal) throw new VanityError(refusal);
+    };
+    /** A member may turn a role on only while the bot can give it, it carries no staff permission and no module made it a staff role. */
     const canTurnOn = async (guildId: string, roleId: string) =>
-        (await discord.canBotGive(guildId, roleId)) && !discord.danger(guildId, roleId);
+        (await discord.canBotGive(guildId, roleId)) && !discord.danger(guildId, roleId) && !(await discord.isStaffRole(guildId, roleId));
 
     return {
         mustManage,
 
         /** Makes a role a vanity role: whoever does it must be able to give it. */
         async makeVanity(guildId: string, by: string, roleId: string, opts: { orExisting?: boolean } = {}): Promise<string> {
-            const refusal = await discord.canGive(guildId, by, roleId);
-            if (refusal) throw new VanityError(refusal);
+            await mustGive(guildId, by, roleId);
             if (!(await repo.addVanityRole(guildId, roleId, by))) {
                 const already = `<@&${roleId}> is already a vanity role.`;
                 if (opts.orExisting) return already;
                 throw new VanityError(already);
             }
-            const danger = discord.danger(guildId, roleId);
+            const danger = (await discord.isStaffRole(guildId, roleId))
+                ? "⚠️ It is a staff role, so members can't turn it on."
+                : discord.danger(guildId, roleId);
             return `<@&${roleId}> is now a vanity role.${danger ? `\n${danger}` : ""}`;
         },
 
@@ -106,8 +116,7 @@ export function vanityService(repo: VanityRepo, discord: VanityDiscord) {
             roleId: string;
         }): Promise<{ kind: "notVanity" } | { kind: "done"; text: string }> {
             if (!(await repo.isVanityRole(guildId, roleId))) return { kind: "notVanity" };
-            const refusal = await discord.canGive(guildId, by, roleId);
-            if (refusal) throw new VanityError(refusal);
+            await mustGive(guildId, by, roleId);
             const added: string[] = [];
             const had: string[] = [];
             for (const userId of userIds) ((await repo.grant(guildId, userId, roleId, by)) ? added : had).push(userId);

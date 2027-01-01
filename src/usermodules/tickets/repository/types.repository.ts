@@ -31,11 +31,6 @@ export async function getType(id: number): Promise<TypeRow | null> {
     return result.rows[0] ?? null;
 }
 
-export async function countTypes(guildId: string): Promise<number> {
-    const result = await query<{ count: string }>(`SELECT COUNT(*) AS count FROM tk_types WHERE guild_id = $1`, [guildId]);
-    return Number(result.rows[0]?.count ?? 0);
-}
-
 /** Inserts at the end of the guild's list. */
 export async function insertType(guildId: string, data: NewType): Promise<TypeRow> {
     const result = await query<TypeRow>(

@@ -22,7 +22,7 @@ function setup(opts: {
     sub: string | null;
     stickies?: StickyRow[];
     limit?: number;
-    access?: ChannelAccess;
+    access?: ChannelAccess | ((id: string) => ChannelAccess);
     args?: Record<string, string>;
 }) {
     const stickies = opts.stickies ?? [];
@@ -43,7 +43,8 @@ function setup(opts: {
         reply: async (p: unknown) => void replies.push(p),
         open: async (...x: unknown[]) => void opened.push(x),
     } as unknown as GuildCommandContext;
-    const deps = { service, access: () => opts.access ?? ("ok" as ChannelAccess) };
+    const { access = "ok" } = opts;
+    const deps = { service, access: (id: string) => (typeof access === "function" ? access(id) : access) };
     return { ctx, deps, opened, replies };
 }
 
@@ -135,6 +136,19 @@ describe("runSticky", () => {
     test("delete without a sticky is an error", async () => {
         const t = setup({ sub: "delete" });
         await expect(runSticky(t.ctx, t.deps)).rejects.toThrow("This channel has no sticky.");
+    });
+
+    test("list leaves out the channels the person can't see, and keeps the server's count", async () => {
+        const t = setup({
+            sub: "list",
+            stickies: [row("c1"), row("secret")],
+            access: (id) => (id === "secret" ? "user_cannot_see" : "ok"),
+        });
+        await runSticky(t.ctx, t.deps);
+        const text = JSON.stringify(t.replies[0]);
+        expect(text).toContain("Stickies (2/5)");
+        expect(text).toContain("<#c1>");
+        expect(text).not.toContain("secret");
     });
 
     test("list replies with the list text and nothing to click", async () => {

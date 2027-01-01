@@ -81,7 +81,7 @@ test("reports a fake find once per vote", async () => {
     await reportFakeFind(client, vote(), reverted, deps);
     expect(macroPosts).toHaveLength(1);
     expect(logged).toHaveLength(1);
-    expect(logged[0]).toMatchObject({ kind: "fake", footer: "fakefind · [Forward](https://discord.com/channels/g1/fc/fm)" });
+    expect(logged[0]).toMatchObject({ kind: "fake", footer: "fakefind, [Forward](https://discord.com/channels/g1/fc/fm)" });
     expect(logged[0].body).toContain("<@111>");
     expect(macroPosts[0]).toMatchObject({ allowedMentions: { parse: [] } });
 });

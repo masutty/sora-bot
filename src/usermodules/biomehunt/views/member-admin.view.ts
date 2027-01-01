@@ -3,31 +3,21 @@ import type { BotClient } from "@/core/bot-client";
 import { describeCommandError } from "@/core/command/user-facing-error";
 import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
 import { EmbedFormatter, formatTime, NO_PINGS } from "@/utils/format";
-import { Logger } from "@/utils/logging";
 import { getBadgeMeta } from "../constants/badges.constants";
 import { formatBiomeName } from "../constants/biomes.constants";
-import { countSessionsForUser, deleteAllSessionsForUser, getBiomeCountForUser, getBiomeCounts } from "../repository/activity.repository";
-import { getGuildBadgeRoles, getUserBadges } from "../repository/badges.repository";
+import { countSessionsForUser, deleteAllSessionsForUser, getBiomeCountForUser } from "../repository/activity.repository";
+import { getGuildBadgeRoles } from "../repository/badges.repository";
 import { isFlagEnabled } from "../repository/flags.repository";
 import { getOrCreateGuildConfig } from "../repository/guilds.repository";
-import { insertMemberLog } from "../repository/member-log.repository";
 import { getActivePause, type PauseRow } from "../repository/pauses.repository";
 import { getMacroChannelByUserId, getUserByDiscordId } from "../repository/users.repository";
 import { awardBadge, takeBadge } from "../services/badge.service";
 import { grantEconomy } from "../services/economy.service";
-import {
-    deleteMemberEverything,
-    deleteSessions,
-    forceSetupMember,
-    type ResetTotals,
-    resetMemberProgress,
-    setBiomeCount,
-    unlinkChannel,
-    unlinkMember,
-} from "../services/member.service";
+import { deleteSessions, forceSetupMember, setBiomeCount, unlinkChannel } from "../services/member.service";
 import { loadMemberQuality, type MemberQuality } from "../services/member-quality.service";
 import { defaultPauseDeps, forcePause, unpauseByAdmin } from "../services/pause.service";
-import { BiomeHuntError, type MemberLogEntry } from "../types";
+import { checkOwnBadge, checkOwnSeeds } from "../services/self-gift.service";
+import { BiomeHuntError } from "../types";
 import { defaultLinkChannelDeps, linkChannelView } from "./link-channel.view";
 import {
     badgeOnPage,
@@ -43,14 +33,13 @@ import {
     renderMemberAdmin,
     reviewIdOf,
 } from "./member-admin.screens";
+import { type DangerDeps, dangerHandlers, defaultDangerDeps, memberLogger } from "./member-danger.screens";
 import { loadProfileData } from "./profile.view";
 import { canBotAssignRole } from "./role-check";
 import { openSessionFromTab } from "./session.view";
 import { type ProfileData, sessionPages, sessionsOnPage } from "./stats-builders";
 import { reviewDepsFor } from "./vote-review.open";
 import { voteReviewView } from "./vote-review.view";
-
-const logger = new Logger("biomehunt.views.member-admin");
 
 const RED = 0xda373c;
 
@@ -79,7 +68,7 @@ export interface MemberAdminSnapshot {
 }
 
 /** What the View needs that would otherwise be a DB/Discord call, injected so its tests never hit any of them. */
-export interface MemberAdminDeps {
+export interface MemberAdminDeps extends DangerDeps {
     load(): Promise<MemberAdminSnapshot>;
     /** A Forced Pause with the `/admin pause` defaults (not counted, Notice now, until the member presses the button). */
     pause(message: string): Promise<string>;
@@ -92,13 +81,8 @@ export interface MemberAdminDeps {
     linkChannel(): ReturnType<typeof linkChannelView>;
     /** False once the member has left the server. */
     stillInGuild(): Promise<boolean>;
-    unlink(): Promise<void>;
     /** Takes the macro channel from them and leaves it in the server. */
     unlinkChannel(): Promise<void>;
-    /** What a reset would erase, read now. */
-    resetPreview(): Promise<ResetTotals>;
-    reset(): Promise<ResetTotals>;
-    deleteEverything(): Promise<void>;
     /** Adds or removes finds of a biome; never goes below zero. */
     adjustBiome(biome: string, delta: number): Promise<void>;
     setBiomeCount(biome: string, count: number): Promise<void>;
@@ -138,15 +122,13 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
         if (!user) throw new BiomeHuntError("That user has no profile yet.");
         return user.id;
     };
-    const log = async (entry: MemberLogEntry) => {
-        await insertMemberLog(guild.id, member.id, adminId, entry).catch((err) =>
-            logger.warn("Could not write the member log", { kind: entry.kind, error: String(err) }),
-        );
-    };
+    const ownProfile = member.id === adminId;
+    const log = memberLogger(guild.id, member.id, adminId);
     const findsChanged = async (biome: string, from: number, to: number) => {
         if (from !== to) await log({ kind: "finds_changed", detail: { biome, from, to } });
     };
     return {
+        ...defaultDangerDeps(client, guild.id, member.id, adminId),
         load: async () => {
             const [data, autoDelete, config, roles] = await Promise.all([
                 loadProfileData(guild.id, member.id),
@@ -190,6 +172,7 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
             await log({ kind: "unpaused", detail: { reason: "admin" } });
         },
         grant: async (seeds, xp) => {
+            if (ownProfile && seeds > 0) await checkOwnSeeds(guild, adminId);
             await grantEconomy(guild.id, member.id, seeds || null, xp || null);
             await log({ kind: "seeds_xp", detail: { seeds, xp } });
         },
@@ -211,35 +194,6 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
             await unlinkChannel(guild.id, member.id);
             await log({ kind: "unlinked", detail: {} });
         },
-        unlink: async () => {
-            await unlinkMember(client, guild.id, member.id);
-            await log({ kind: "unlinked", detail: {} });
-        },
-        resetPreview: async () => {
-            const user = await getUserByDiscordId(guild.id, member.id);
-            if (!user) throw new BiomeHuntError("That user has no profile yet.");
-            const [sessions, biomes, badges] = await Promise.all([
-                countSessionsForUser(user.id),
-                getBiomeCounts(user.id),
-                getUserBadges(user.id),
-            ]);
-            return {
-                sessions,
-                finds: biomes.reduce((sum, b) => sum + b.count, 0),
-                badges: badges.length,
-                seeds: user.seeds,
-                xp: user.xp,
-            };
-        },
-        reset: async () => {
-            const totals = await resetMemberProgress(guild.id, member.id);
-            await log({ kind: "reset", detail: { ...totals } });
-            return totals;
-        },
-        deleteEverything: async () => {
-            await deleteMemberEverything(client, guild.id, member.id);
-            await log({ kind: "deleted_everything", detail: {} });
-        },
         adjustBiome: async (biome, delta) => {
             const id = await userId();
             const current = await getBiomeCountForUser(id, biome);
@@ -254,6 +208,7 @@ export function defaultMemberAdminDeps(client: BotClient, guild: Guild, member: 
             await findsChanged(biome, current, count);
         },
         giveBadge: async (badge) => {
+            if (ownProfile) await checkOwnBadge(guild, adminId, badge);
             await awardBadge(guild.id, member.id, badge);
             await log({ kind: "badge_given", detail: { badge } });
         },
@@ -286,17 +241,6 @@ function fieldAmount(raw: string | undefined): number | undefined {
     const text = (raw ?? "").trim();
     if (text === "") return 0;
     return WHOLE_NUMBER.test(text) ? Number(text) : undefined;
-}
-
-/** The "Gone: ..." line of a reset. */
-function formatTotals(t: ResetTotals): string {
-    return [
-        plural(t.sessions, "session"),
-        plural(t.finds, "biome find"),
-        plural(t.badges, "badge"),
-        `\`${t.seeds.toLocaleString("en-US")} 🌱\``,
-        `\`${t.xp.toLocaleString("en-US")} XP\``,
-    ].join(", ");
 }
 
 /**
@@ -350,7 +294,7 @@ const tabPages = (s: MemberAdminState) => {
 };
 
 const PAGINATION = paginationHandlers<MemberAdminState>({ pages: tabPages });
-const MODERATOR_KEYS = [...Object.keys(PAGINATION), "back", "pause", "resume", "inspectSession"];
+const MODERATOR_KEYS = [...Object.keys(PAGINATION), "back", "close", "pause", "resume", "inspectSession"];
 const isModeratorKey = (key: string) => MODERATOR_KEYS.includes(key) || key.startsWith("tab:") || key.startsWith("review:");
 
 /**
@@ -398,29 +342,6 @@ export function memberAdminView(
     const home = (c: Ctx) => {
         Object.assign(c.state, { tab: "profile", screen: "main", page: 0, biome: null });
     };
-
-    /** A danger-zone form: the description, then the member's name to confirm. */
-    async function nameForm(c: Ctx, title: string, text: string, run: () => Promise<void>): Promise<void> {
-        const values = await c.modal({
-            title: `${title}: ${name}`.slice(0, 45),
-            text,
-            fields: [
-                {
-                    key: "confirm",
-                    label: `Type ${name} to confirm`.length > 45 ? "Type their username to confirm" : `Type ${name} to confirm`,
-                    placeholder: name,
-                    required: true,
-                    maxLength: 40,
-                },
-            ],
-        });
-        if (!values) return;
-        if ((values.confirm ?? "").trim() !== name) {
-            await c.notify(`Nothing was done. Type \`${name}\` to confirm.`);
-            return;
-        }
-        await run();
-    }
 
     // --- Profile tab ---
 
@@ -510,9 +431,11 @@ export function memberAdminView(
         const done = await c.open(
             confirm({
                 name: "biomehunt.member-unlink-channel",
-                title: `Unlink <#${channelId}> from <@${member.id}>?`,
+                title: `Unlink <#${channelId}> from <@${member.id}> and keep the channel?`,
                 body: "Their macro stops counting there. The channel, its webhook and their data all stay, and they can still see the channel.",
-                confirmLabel: "Unlink",
+                confirmLabel: "Unlink, keep channel",
+                color: RED,
+                confirmStyle: ButtonStyle.Danger,
                 cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
                     await deps.unlinkChannel();
@@ -627,7 +550,7 @@ export function memberAdminView(
                 name: "biomehunt.member-delete-sessions",
                 title: `Delete ${plural(chosen.length, "session")}?`,
                 body: [
-                    chosen.map((x) => `\`#${x.id}\` · \`${formatTime(x.duration_seconds)}\``).join("\n"),
+                    chosen.map((x) => `\`#${x.id}\` \`${formatTime(x.duration_seconds)}\``).join("\n"),
                     "-# If these sessions are recent, deleting them may affect their quotas.",
                 ],
                 color: RED,
@@ -682,54 +605,10 @@ export function memberAdminView(
 
     // --- Danger zone ---
 
-    const unlink = (c: Ctx) =>
-        nameForm(
-            c,
-            "Unlink member",
-            "Deletes their macro channel. Profile, sessions, biomes, badges, quota status, Seeds and XP all stay. If they come back, `/bh setup` gives them a new channel and everything is still there.",
-            async () => {
-                if (!(await attempt(c, () => deps.unlink()))) return;
-                await reload(c.state);
-                home(c);
-                await c.notify(`Unlinked ${name}. Their data stays.`);
-            },
-        );
-
-    const reset = async (c: Ctx) => {
-        let gone = "";
-        try {
-            gone = formatTotals(await deps.resetPreview());
-        } catch (err) {
-            if (describeCommandError(err).kind !== "user") throw err;
-            await c.notify("That user has no profile yet.");
-            return;
-        }
-        await nameForm(
-            c,
-            "Reset member",
-            `Erases their progress here: sessions, biomes, badges, quota status, Seeds and XP. Their macro channel and Flower stay, so they keep macroing from zero. Works on unlinked members too.\n\nGone: ${gone}.`,
-            async () => {
-                const erased = await attempt(c, () => deps.reset());
-                if (!erased) return;
-                await reload(c.state);
-                home(c);
-                await c.notify(`Reset ${name}. Gone: ${formatTotals(erased.value)}.`);
-            },
-        );
-    };
-
-    const deleteAll = (c: Ctx) =>
-        nameForm(
-            c,
-            "Delete everything",
-            "Deletes their whole profile here, macro channel included. If they run `/bh setup` again, they start as a new member.",
-            async () => {
-                if (!(await attempt(c, () => deps.deleteEverything()))) return;
-                await reload(c.state);
-                home(c);
-                await c.notify(`Deleted everything for ${name}.`);
-            },
-        );
+    const danger = dangerHandlers<MemberAdminState>(name, deps, async (c) => {
+        await reload(c.state);
+        home(c);
+    });
 
     const view = defineView<MemberAdminState, void, MemberAdminInput>({
         name: "biomehunt.member",
@@ -756,6 +635,7 @@ export function memberAdminView(
                 if (c.state.screen === "biome") Object.assign(c.state, { screen: "main", biome: null });
                 else home(c);
             },
+            close: (c) => c.done(),
 
             manage: goTo("channel"),
             pause,
@@ -798,9 +678,7 @@ export function memberAdminView(
 
             ...Object.fromEntries(Array.from({ length: QUALITY_PER_PAGE }, (_, slot) => [`review:${slot}`, reviewFind(slot)])),
 
-            unlink,
-            reset,
-            deleteAll,
+            ...danger,
         },
     });
     if (!opts.limited) return view;

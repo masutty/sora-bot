@@ -23,7 +23,7 @@ export interface CasualVoteDeps {
     getCasualTally: typeof getCasualTally;
 }
 
-export function defaultCasualVoteDeps(): CasualVoteDeps {
+function defaultCasualVoteDeps(): CasualVoteDeps {
     return { getCasualVote, insertCasualBallot, getCasualTally };
 }
 

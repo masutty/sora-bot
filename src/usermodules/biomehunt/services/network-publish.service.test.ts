@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import type { MessageCreateOptions } from "discord.js";
+import { createFairRunner } from "@/utils/fair-runner";
 import type { InsertNetworkAlertParams } from "../repository/network-posts.repository";
+import { settings } from "../settings";
 import {
     type BiomeDelayedForwardRow,
     type NetworkBanKind,
@@ -130,7 +132,7 @@ function createFakeDeps(opts: FakeOptions = {}) {
             calls.ownerDms.push(payload);
         },
         newPostId: () => `p${++ids}`,
-        getDuePendingPosts: async (now) => [...posts.values()].filter((p) => p.status === "pending" && p.publish_at <= now),
+        getDuePendingPosts: async ({ now }) => [...posts.values()].filter((p) => p.status === "pending" && p.publish_at <= now),
         getStalePublishingPosts: async (before) => [...posts.values()].filter((p) => p.status === "publishing" && p.publish_at < before),
         claimNetworkPost: async (id) => {
             const p = posts.get(id);
@@ -250,6 +252,25 @@ test("publishDuePosts: sends a Mirror to every member (the origin too), with eac
     const post = posts.get("p1");
     expect(post?.status).toBe("published");
     expect(post?.vote_closes_at).toEqual(new Date(T0.getTime() + 11_000 + 60_000));
+});
+
+test("publishDuePosts: a post still being sent is not finalized as left behind", async () => {
+    const { deps, setClock } = createFakeDeps();
+    await scheduleNetworkPost(input(), deps);
+    setClock(new Date(T0.getTime() + 11_000));
+    let end = () => {};
+    deps.sendMirror = () => new Promise((resolve) => (end = () => resolve(null)));
+    const runner = createFairRunner({ ...settings.queues.networkPosts, timeoutMs: 5 });
+    await publishDuePosts(deps, runner);
+
+    const busy: string[][] = [];
+    deps.getStalePublishingPosts = async (_before, busyGuilds) => {
+        busy.push(busyGuilds);
+        return [];
+    };
+    await publishDuePosts(deps, runner);
+    expect(busy).toEqual([["gA"]]);
+    end();
 });
 
 test("publishDuePosts: a destination that fails is skipped and the others still get it", async () => {

@@ -1,7 +1,7 @@
-import { SlashCommandBuilder } from "discord.js";
+import { ButtonStyle, SlashCommandBuilder } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { transaction } from "@/database/connection";
-import { type CommandContext, confirm, defineCommand, UserFacingError } from "@/define";
+import { type CommandContext, confirm, defineCommand, ownerGuard, UserFacingError } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
@@ -58,7 +58,7 @@ function formatGuildList(guilds: StaleGuildSummary[]): string {
 
 export default defineCommand({
     name: "owner",
-    description: "Bot-owner housekeeping for hunting data across all guilds.",
+    description: "Bot-owner housekeeping for hunting data across all servers.",
     category: CommandCategory.ADMIN,
     botOwnerOnly: true,
     showOnHelp: false,
@@ -66,20 +66,20 @@ export default defineCommand({
     subcommandModes: { "biome:import": "slash" },
 
     options: new SlashCommandBuilder()
-        .addSubcommand((s) => s.setName("stale").setDescription("Lists guilds with hunting data the bot is no longer a member of."))
+        .addSubcommand((s) => s.setName("stale").setDescription("Lists servers with hunting data the bot is no longer a member of."))
         .addSubcommand((s) =>
             s
                 .setName("stale-cleanup")
-                .setDescription("Deletes a guild's hunting data - all stale guilds if none is given.")
+                .setDescription("Deletes a server's hunting data - all stale servers if none is given.")
                 .addStringOption((o) =>
-                    o.setName("guild_id").setDescription("Specific guild ID to clean up (omit for all stale guilds)").setRequired(false),
+                    o.setName("guild_id").setDescription("Specific server ID to clean up (omit for all stale servers)").setRequired(false),
                 ),
         )
         .addSubcommand((s) =>
             s
                 .setName("recalculate-user")
                 .setDescription("Backfills Seeds/XP for a user's confirmed biome finds that don't have a reward yet.")
-                .addStringOption((o) => o.setName("guild_id").setDescription("Guild ID the user's profile is in").setRequired(true))
+                .addStringOption((o) => o.setName("guild_id").setDescription("Server ID the user's profile is in").setRequired(true))
                 .addStringOption((o) => o.setName("discord_user_id").setDescription("Target user's Discord ID").setRequired(true))
                 .addStringOption((o) => o.setName("after_date").setDescription("Only events on/after this date (YYYY-MM-DD)"))
                 .addStringOption((o) => o.setName("biome").setDescription("Only this specific biome").setAutocomplete(true))
@@ -98,7 +98,7 @@ export default defineCommand({
                 .addStringOption((o) =>
                     o
                         .setName("guild_id")
-                        .setDescription("Guild ID - only needed if the user has a profile in more than one guild")
+                        .setDescription("Server ID - only needed if the user has a profile in more than one server")
                         .setRequired(false),
                 ),
         )
@@ -123,7 +123,7 @@ export default defineCommand({
                     o
                         .setName("network_relays")
                         .setDescription(
-                            "Network guild ids (comma-separated) that get this rare find - only those. dry decides test or real",
+                            "Network server ids (comma-separated) that get this rare find - only those. dry decides test or real",
                         ),
                 ),
         )
@@ -301,19 +301,22 @@ async function runParseMessage(ctx: CommandContext): Promise<void> {
     const tracked = lookupChannel(message.channelId);
     const recorded = await getEventByMessageId(message.id);
     const merchantEvent = await getMerchantEventByMessageId(message.id);
-    await ctx.open(parseReportView(), {
-        inspection: inspectMessage(message),
-        webhookId: message.webhookId,
-        tracked,
-        memberId: tracked ? ((await getUserById(tracked.userId))?.discord_user_id ?? null) : null,
-        url: message.url,
-        messageId: message.id,
-        recorded,
-        record: await loadFindRecord(message.url, recorded, tracked?.userId ?? null, message.createdAt),
-        merchantEvent,
-        pause: tracked ? await getActivePause(tracked.userId) : null,
-        raw: JSON.stringify(raw, null, 2),
-    });
+    await ctx.open(
+        { ...parseReportView(), allowed: ownerGuard },
+        {
+            inspection: inspectMessage(message),
+            webhookId: message.webhookId,
+            tracked,
+            memberId: tracked ? ((await getUserById(tracked.userId))?.discord_user_id ?? null) : null,
+            url: message.url,
+            messageId: message.id,
+            recorded,
+            record: await loadFindRecord(message.url, recorded, tracked?.userId ?? null, message.createdAt),
+            merchantEvent,
+            pause: tracked ? await getActivePause(tracked.userId) : null,
+            raw: JSON.stringify(raw, null, 2),
+        },
+    );
 }
 
 interface RecalculateUserArgs {
@@ -342,7 +345,7 @@ async function runRecalculateUser(ctx: CommandContext, args: RecalculateUserArgs
 
     const user = await getUserByDiscordId(args.guildId, args.discordUserId);
     if (!user) {
-        await ctx.reply(EmbedFormatter.info(`<@${args.discordUserId}> has no profile in guild \`${args.guildId}\`.`));
+        await ctx.reply(EmbedFormatter.info(`<@${args.discordUserId}> has no profile in server \`${args.guildId}\`.`));
         return;
     }
 
@@ -363,27 +366,34 @@ async function runRecalculateUser(ctx: CommandContext, args: RecalculateUserArgs
 
     // Titles echo `<@discordUserId>` - View payloads get NO_PINGS by default, so it shows without pinging.
     await ctx.open(
-        confirm({
-            name: "biomehunt.recalculate-user",
-            title: `Backfill Seeds/XP for <@${discordUserId}> in guild \`${guildId}\`?`,
-            fields: [
-                { label: "Events to backfill", value: String(plan.events.length) },
-                { label: "Seeds to grant", value: String(plan.totalSeeds) },
-                { label: "XP to grant", value: String(plan.totalXp) },
-                { label: "Filters", value: filterParts.length > 0 ? filterParts.join(", ") : "none" },
-                ...(plan.skippedUnknownCount > 0 ? [{ label: "Skipped (unknown biome)", value: String(plan.skippedUnknownCount) }] : []),
-            ],
-            onConfirm: async () => {
-                const updated = await applyUserRewardBackfill(user.id, plan);
-                logger.info(
-                    `Backfilled ${plan.events.length} event(s) for user ${user.id} in guild ${guildId}: +${plan.totalSeeds} seeds, +${plan.totalXp} xp`,
-                );
-                return EmbedFormatter.success(
-                    `Backfilled ${plan.events.length} event(s) for <@${discordUserId}>: +${plan.totalSeeds} 🌱, +${plan.totalXp} XP.\n` +
-                        `New balance: ${updated.seeds} 🌱, ${updated.xp} XP.`,
-                );
-            },
-        }),
+        {
+            ...confirm({
+                name: "biomehunt.recalculate-user",
+                title: `Backfill Seeds/XP for <@${discordUserId}> in server \`${guildId}\`?`,
+                fields: [
+                    { label: "Events to backfill", value: String(plan.events.length) },
+                    { label: "Seeds to grant", value: String(plan.totalSeeds) },
+                    { label: "XP to grant", value: String(plan.totalXp) },
+                    { label: "Filters", value: filterParts.length > 0 ? filterParts.join(", ") : "none" },
+                    ...(plan.skippedUnknownCount > 0
+                        ? [{ label: "Skipped (unknown biome)", value: String(plan.skippedUnknownCount) }]
+                        : []),
+                ],
+                confirmLabel: "Backfill",
+                cancelStyle: ButtonStyle.Secondary,
+                onConfirm: async () => {
+                    const updated = await applyUserRewardBackfill(user.id, plan);
+                    logger.info(
+                        `Backfilled ${plan.events.length} event(s) for user ${user.id} in guild ${guildId}: +${plan.totalSeeds} seeds, +${plan.totalXp} xp`,
+                    );
+                    return EmbedFormatter.success(
+                        `Backfilled ${plan.events.length} event(s) for <@${discordUserId}>: +${plan.totalSeeds} 🌱, +${plan.totalXp} XP.\n` +
+                            `New balance: ${updated.seeds} 🌱, ${updated.xp} XP.`,
+                    );
+                },
+            }),
+            allowed: ownerGuard,
+        },
         undefined,
     );
 }
@@ -402,10 +412,16 @@ async function resolveOwnerTargetGuild(discordUserId: string, guildId: string | 
     if (guildId) return { guildId };
 
     const profiles = await getUsersByDiscordId(discordUserId);
-    if (profiles.length === 0) return { error: `<@${discordUserId}> has no hunter profile in any guild.` };
+    if (profiles.length === 0) return { error: `<@${discordUserId}> has no hunter profile in any server.` };
     if (profiles.length > 1) {
         return {
-            error: `<@${discordUserId}> has profiles in multiple guilds - specify guild_id: ${profiles.map((p) => `\`${p.guild_id}\``).join(", ")}.`,
+            error: `<@${discordUserId}> has profiles in multiple servers - specify \`guild_id\`: ${profiles
+                .map(
+                    (p) => `\`${p.guild_id}
+        \``,
+                )
+                .join(", ")}
+    .`,
         };
     }
     return { guildId: profiles[0].guild_id };
@@ -431,15 +447,13 @@ async function runOwnerRerollFlower(
     const { guildId } = resolved;
 
     if (!(await isFlagEnabled(guildId, "EXPERIMENT_WEBHOOK_FLOWERS"))) {
-        await replyPlain(
-            EmbedFormatter.error(`Flowers aren't enabled in guild \`${guildId}\`. Enable \`EXPERIMENT_WEBHOOK_FLOWERS\` there first.`),
-        );
+        await replyPlain(EmbedFormatter.error(`Flowers are off in server \`${guildId}\`. Turn them on there first, in \`/admin flags\`.`));
         return;
     }
 
     const user = await getUserByDiscordId(guildId, discordUserId);
     if (!user) {
-        await replyPlain(EmbedFormatter.error(`<@${discordUserId}> has no profile in guild \`${guildId}\`.`));
+        await replyPlain(EmbedFormatter.error(`<@${discordUserId}> has no profile in server \`${guildId}\`.`));
         return;
     }
 
@@ -448,7 +462,7 @@ async function runOwnerRerollFlower(
     logger.info(`Rerolled Flower for user ${user.id} (guild ${guildId}): ${flower}`);
     await replyPlain(
         EmbedFormatter.success(
-            `<@${discordUserId}>'s flower rerolled in guild \`${guildId}\`: **${FLOWER_META[flower].label}** (${FLOWER_META[flower].rarity}).`,
+            `<@${discordUserId}>'s flower rerolled in server \`${guildId}\`: **${FLOWER_META[flower].label}** (${FLOWER_META[flower].rarity}).`,
         ),
     );
 }
@@ -553,8 +567,8 @@ async function runSimulateBiome(ctx: CommandContext): Promise<void> {
 
 async function renderStaleList(client: BotClient): Promise<FormattedReply> {
     const stale = await findStaleGuilds(client);
-    if (!stale.length) return EmbedFormatter.plain("No stale guilds - every guild with hunting data still has the bot in it.");
-    return EmbedFormatter.plain(`**${stale.length} stale guild(s):**\n${formatGuildList(stale)}`);
+    if (!stale.length) return EmbedFormatter.plain("No stale servers - every server with hunting data still has the bot in it.");
+    return EmbedFormatter.plain(`**${stale.length} stale server(s):**\n${formatGuildList(stale)}`);
 }
 
 /**
@@ -566,7 +580,7 @@ async function runStaleCleanup(ctx: CommandContext, client: BotClient, guildId: 
     const targets = guildId ? await getGuildDataSummary([guildId]) : await findStaleGuilds(client);
 
     if (!targets.length) {
-        await ctx.reply(EmbedFormatter.info(guildId ? `Guild \`${guildId}\` has no hunting data.` : "No stale guilds to clean up."));
+        await ctx.reply(EmbedFormatter.info(guildId ? `Server \`${guildId}\` has no hunting data.` : "No stale servers to clean up."));
         return;
     }
 
@@ -574,26 +588,32 @@ async function runStaleCleanup(ctx: CommandContext, client: BotClient, guildId: 
     const totalChannels = targets.reduce((sum, g) => sum + g.macro_channel_count, 0);
 
     await ctx.open(
-        confirm({
-            name: "biomehunt.stale-cleanup",
-            title:
-                targets.length === 1
-                    ? `Delete all hunting data for guild \`${targets[0].guild_id}\`?`
-                    : `Delete all hunting data for ${targets.length} stale guild(s)?`,
-            fields: [
-                { label: "Guilds", value: targets.map((g) => g.guild_id).join(", ") },
-                { label: "Users tracked", value: String(totalUsers) },
-                { label: "Macro channels", value: String(totalChannels) },
-            ],
-            color: 0xed4245,
-            onConfirm: async () => {
-                const guildIds = targets.map((g) => g.guild_id);
-                const deleted = await deleteGuildData(guildIds);
-                await loadStaffRoles();
-                logger.info(`Deleted hunting data for ${deleted} guild(s): ${guildIds.join(", ")}`);
-                return EmbedFormatter.success(`Deleted hunting data for ${deleted} guild(s).`);
-            },
-        }),
+        {
+            ...confirm({
+                name: "biomehunt.stale-cleanup",
+                title:
+                    targets.length === 1
+                        ? `Delete all hunting data for server \`${targets[0].guild_id}\`?`
+                        : `Delete all hunting data for ${targets.length} stale server(s)?`,
+                fields: [
+                    { label: "Servers", value: targets.map((g) => g.guild_id).join(", ") },
+                    { label: "Users tracked", value: String(totalUsers) },
+                    { label: "Macro channels", value: String(totalChannels) },
+                ],
+                color: 0xda373c,
+                confirmLabel: "Delete",
+                confirmStyle: ButtonStyle.Danger,
+                cancelStyle: ButtonStyle.Secondary,
+                onConfirm: async () => {
+                    const guildIds = targets.map((g) => g.guild_id);
+                    const deleted = await deleteGuildData(guildIds);
+                    await loadStaffRoles();
+                    logger.info(`Deleted hunting data for ${deleted} guild(s): ${guildIds.join(", ")}`);
+                    return EmbedFormatter.success(`Deleted hunting data for ${deleted} server(s).`);
+                },
+            }),
+            allowed: ownerGuard,
+        },
         undefined,
     );
 }

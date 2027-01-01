@@ -4,7 +4,7 @@ import {
     type SlashCommandSubcommandBuilder,
     type SlashCommandSubcommandGroupBuilder,
 } from "discord.js";
-import type { CommandContext } from "@/define";
+import { type CommandContext, ownerGuard } from "@/define";
 import { type FormattedReply, NO_PINGS } from "@/utils/format";
 import { getAllMerchants, type MerchantEntry } from "../constants/merchants.constants";
 import { addMerchant, editMerchant, setMerchantActive } from "../services/merchant-admin.service";
@@ -50,7 +50,7 @@ export function merchantAdminSubcommandGroup(g: SlashCommandSubcommandGroupBuild
         .addSubcommand((s) => s.setName("list").setDescription("Lists every merchant and edits them."));
 }
 
-export function merchantAutocompleteChoices(typed: string): Array<{ name: string; value: string }> {
+function merchantAutocompleteChoices(typed: string): Array<{ name: string; value: string }> {
     const wanted = typed.trim().toLowerCase();
     return getAllMerchants()
         .filter((m) => m.label.toLowerCase().includes(wanted))
@@ -92,7 +92,7 @@ export async function runMerchantAdminSubcommand(ctx: CommandContext): Promise<v
             await ctx.reply(card(await setMerchantActive(args.getString("merchant", true), args.getSubcommand() === "enable")));
             return;
         case "list":
-            await ctx.open(merchantListView(), undefined);
+            await ctx.open({ ...merchantListView(), allowed: ownerGuard }, undefined);
             return;
         default:
             throw new BiomeHuntError(`Unknown subcommand: ${args.getSubcommand()}`);

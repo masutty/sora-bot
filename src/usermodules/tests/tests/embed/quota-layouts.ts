@@ -49,13 +49,13 @@ const LAYOUTS: Record<string, Layout> = {
         label: "Current",
         description: "Inline list with a text target line (what's live now)",
         body: () => [
-            `> ${hits.map((m) => `${name(m)} ${time(m)}`).join(" · ")}\n-# ── target \`5h\` ──\n> ${misses.map((m) => `${name(m)} ${time(m)}`).join(" · ")}`,
+            `> ${hits.map((m) => `${name(m)} ${time(m)}`).join(", ")}\n-# ── target \`5h\` ──\n> ${misses.map((m) => `${name(m)} ${time(m)}`).join(", ")}`,
         ],
     },
     vertical: {
         label: "One per line",
         description: "Each member on its own line, a real divider at the target",
-        body: () => [hits.map((m) => `${name(m)} · ${time(m)}`).join("\n"), null, misses.map((m) => `${name(m)} · ${time(m)}`).join("\n")],
+        body: () => [hits.map((m) => `${name(m)}, ${time(m)}`).join("\n"), null, misses.map((m) => `${name(m)}, ${time(m)}`).join("\n")],
     },
     ranked: {
         label: "Ranked",
@@ -75,8 +75,8 @@ const LAYOUTS: Record<string, Layout> = {
         label: "Labelled groups",
         description: "'- `✅ Hit`' / '- `⏳ Not yet`' headers, one member per line",
         body: () => [
-            `- \`✅ Hit · ${hits.length}\`\n${hits.map((m) => `> ${time(m)} ${name(m)}`).join("\n")}`,
-            `- \`⏳ Not yet · ${misses.length}\`\n${misses.map((m) => `> ${time(m)} ${name(m)}`).join("\n")}`,
+            `- \`✅ Hit: ${hits.length}\`\n${hits.map((m) => `> ${time(m)} ${name(m)}`).join("\n")}`,
+            `- \`⏳ Not yet: ${misses.length}\`\n${misses.map((m) => `> ${time(m)} ${name(m)}`).join("\n")}`,
         ],
     },
     progress: {
@@ -91,7 +91,7 @@ function buildCard(layout: Layout): ContainerBuilder {
     const c = new ContainerBuilder().setAccentColor(0x5865f2);
     c.addTextDisplayComponents((td) =>
         td.setContent(
-            `## Quotas · Today\n> -# from <t:${unix(new Date(now.getTime() - 2 * 3_600_000))}:f> to <t:${unix(new Date(now.getTime() + 22 * 3_600_000 - 60_000))}:f>`,
+            `## Quotas: today\n> -# from <t:${unix(new Date(now.getTime() - 2 * 3_600_000))}:f> to <t:${unix(new Date(now.getTime() + 22 * 3_600_000 - 60_000))}:f>`,
         ),
     );
     c.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));

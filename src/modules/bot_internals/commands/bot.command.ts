@@ -6,7 +6,7 @@ import type { CommandContext } from "@/core/command/command-context";
 import { slashSync } from "@/core/command/slash-sync";
 import { listWorkerStats } from "@/core/worker/worker";
 import { getPoolStats, query } from "@/database/connection";
-import { defineCommand } from "@/define";
+import { defineCommand, ownerGuard } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter } from "@/utils/format";
 import { getLogLevels, LOG_LEVELS, LOG_RETENTION_DAYS, Logger, type LogLevel, setLogLevel } from "@/utils/logging";
@@ -210,7 +210,7 @@ export default defineCommand({
             }
             await ctx.defer({ ephemeral: true });
             const { manageView } = await import("@/modules/feedback/views/manage.view");
-            await ctx.open(manageView(ctx.client), {}, { ephemeral: true });
+            await ctx.open({ ...manageView(ctx.client), allowed: ownerGuard }, {}, { ephemeral: true });
             return;
         }
 
@@ -378,7 +378,7 @@ async function runTrace(ctx: CommandContext): Promise<void> {
         await ctx.reply(EmbedFormatter.plain(`No log lines for Error ID \`${id}\` in the last ${days} days of logs.`));
         return;
     }
-    await ctx.open(traceView(), { id, lines }, { ephemeral: true });
+    await ctx.open({ ...traceView(), allowed: ownerGuard }, { id, lines }, { ephemeral: true });
 }
 
 // ─── Live log feed ──────────────────────────────────────────────────────────────
@@ -473,7 +473,7 @@ const unix = (date: Date) => Math.floor(date.getTime() / 1000);
 /** `v1.0.0-052-38069fd <t:R>` + the commit subject as subtext - "commit unknown" when the build had none. */
 function versionLines(): string[] {
     const build = getBuildInfo();
-    if (!build.commit) return [`**Version:** ${versionLabel(build)} · commit unknown`];
+    if (!build.commit) return [`**Version:** ${versionLabel(build)}, commit unknown`];
     const when = build.committedAt ? ` <t:${unix(build.committedAt)}:R>` : "";
     return [`**Version:** \`${versionLabel(build)}\`${when}`, ...(build.subject ? [`-# ${build.subject}`] : [])];
 }
@@ -497,7 +497,7 @@ function buildStatusContainer(client: BotClient): ContainerBuilder {
 
     addSection(
         container,
-        [`**Cogs:** ${client.cogs.size}`, `**Commands:** ${client.commands.size}`, `**Guilds:** ${client.guilds.cache.size}`].join("\n"),
+        [`**Cogs:** ${client.cogs.size}`, `**Commands:** ${client.commands.size}`, `**Servers:** ${client.guilds.cache.size}`].join("\n"),
     );
 
     addSection(

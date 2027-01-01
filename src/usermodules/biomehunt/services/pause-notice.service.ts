@@ -19,7 +19,7 @@ export interface PauseNoticeDeps {
     guildLog: typeof guildLog;
 }
 
-export function defaultPauseNoticeDeps(client: BotClient): PauseNoticeDeps {
+function defaultPauseNoticeDeps(client: BotClient): PauseNoticeDeps {
     return {
         getUserById,
         getMacroChannel: getMacroChannelByUserId,

@@ -82,7 +82,7 @@ test("the table shows every category, then category -> biome opens its card and 
     await fake.flush();
 
     const list = text(fake.lastPayload());
-    expect(list).toContain("Biomes · 20 enabled · 0 disabled");
+    expect(list).toContain("Biomes\n20 enabled, 0 disabled");
     expect(list).toContain("**Rare (4)**");
     expect(list).toContain("SANDSTORM");
     expect(hasComponent(fake.lastPayload(), "biome")).toBe(false);
@@ -97,7 +97,7 @@ test("the table shows every category, then category -> biome opens its card and 
     expect(flatten(card).some((c) => c.media?.url === "https://i.imgur.com/qf4ih2k.png")).toBe(true);
 
     await fake.emit(fake.click("back", OWNER));
-    expect(text(fake.lastPayload())).toContain("Biomes · 20 enabled");
+    expect(text(fake.lastPayload())).toContain("Biomes\n20 enabled");
 });
 
 test("a disabled biome is counted and drawn gray in the table", () => {

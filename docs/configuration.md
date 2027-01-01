@@ -51,7 +51,9 @@ Without these the bot won't start (`Missing required env var: ...`).
 | `LOG_LEVEL` | `debug` | Level written to `logs/combined-*.log` |
 | `CONSOLE_LOG_LEVEL` | `info` | Level printed to the terminal |
 | `LOG_RETENTION_DAYS` | `14` | Days of logs kept before deletion |
-| `LOG_MAX_SIZE` | — | Rotates before the day ends if a file passes this size (e.g. `20m`) |
+| `LOG_MAX_SIZE` | `20m` | Starts a new file before the day ends when one passes this size |
+
+All log files together take at most 500 MiB: the oldest are deleted first.
 
 Levels, least to most detail: `error`, `warn`, `info`, `debug`, `verbose`. You can change them at runtime with `/bot log set`. See [operations.md](operations.md#logs).
 
@@ -67,9 +69,21 @@ Three places in the code tune behavior. Pick the right one:
 
 | Where | What goes there | Example |
 |---|---|---|
-| `config.ui` in [`src/config/index.ts`](../src/config/index.ts) | UI defaults for **every** module | `viewTimeoutMs`, `confirmTimeoutMs`, `flowStepTimeoutMs` |
+| `config.ui` in [`src/config/index.ts`](../src/config/index.ts) | UI defaults and limits for **every** module | `viewTimeoutMs`, `confirmTimeoutMs`, `commandLimits` |
 | `settings.ts` at the module root | How **this module** behaves: timing, limits | A worker's interval |
 | The module's `constants/` | What the domain **is**. Never changes at runtime | Biome names, level table |
+
+### Limits for each user
+
+They stop one person from slowing the bot down for everyone. Bot owners are exempt.
+
+| What | Limit | Where |
+|---|---|---|
+| Commands, slash and prefix together | 5 in 10 seconds, 30 in a minute | `config.ui.commandLimits` |
+| Clicks on buttons and selects | 15 in 10 seconds | `config.ui.clickLimits` |
+| One command or action | Its own `cooldown` | The command, or the module's `settings.ts` |
+
+A database query is stopped after 10 seconds (`src/database/connection.ts`).
 
 > [!TIP]
 > Rule of thumb: if you can change the value without changing what the feature *means*, it goes in `settings.ts`. If it changes a game rule, it goes in `constants/`.

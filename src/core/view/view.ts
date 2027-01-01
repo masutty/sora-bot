@@ -43,7 +43,7 @@ export interface ModalSpec {
     title: string;
     /** Markdown shown above the fields - e.g. what submitting does. A modal still needs at least one field. */
     text?: string;
-    /** How long to wait for the submit. Default config.ui.modalTimeoutMs - raise it for a form people write a lot in. */
+    /** How long to wait for the submit. Default config.ui.modalTimeoutMs. A later submit is answered with the typed text. */
     timeoutMs?: number;
     fields: Array<{
         key: string;
@@ -180,6 +180,16 @@ export interface ViewDefinition<S, R = void, I = void> {
     beforeExpire?: (state: S) => Promise<void>;
     /** Default "invoker". */
     access?: "invoker" | "anyone" | ((user: User) => boolean);
+    /**
+     * Who may still use this View, asked again on every use: `true`, or the text of the refusal. Runs before
+     * every handler (`onText` too) and after every form submit, before its values are used. A refusal is a
+     * private notice and nothing else runs: after a submit, `c.modal` resolves `null`. A throw refuses too.
+     * `access` is who the View belongs to; this is for a right that can be taken away while the View is open.
+     * A child opened with `c.open` inherits it unless it sets its own. Keep it to cached or quick reads: it
+     * spends the 3 seconds Discord gives a click, and a handler that shows a form needs what is left.
+     * `start` is not checked: the command, or the handler that opened the View, already was.
+     */
+    allowed?: (userId: string) => true | string | Promise<true | string>;
     /** Deletes the typed message after consuming it (needs Manage Messages; fails silently without). Default false. */
     deleteTextInput?: boolean;
 }

@@ -1,13 +1,12 @@
 import { ButtonStyle, type Guild } from "discord.js";
 import { config as botConfig } from "@/config";
 import type { BotClient } from "@/core/bot-client";
-import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
+import { confirm, defineView, type HandlerContext, paginationHandlers, UserFacingError, useCooldown, type ViewDefinition } from "@/define";
 import { cut, EmbedFormatter } from "@/utils/format";
 import { defaultCardColor, formatHexColor } from "../services/color";
 import { canMention, type PostStatus, postStatus } from "../services/post-status";
 import { type BadgePreview, defaultTrackerConfig, type TrackerConfig, type TrackerOverview } from "../services/tracker-config.service";
 import { settings } from "../settings";
-import { BadgeTrackerError } from "../types";
 import { badgePages, renderTrackerSettings } from "./settings.screens";
 
 export { renderOverviewReadOnly, renderTrackerSettings } from "./settings.screens";
@@ -65,13 +64,13 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
         s.page = Math.min(s.page, badgePages(s.overview) - 1);
     }
 
-    /** Runs a mutation; a BadgeTrackerError is told to the user and leaves the state as it was. */
+    /** Runs a mutation; a UserFacingError is told to the user and leaves the state as it was. */
     async function attempt(c: Ctx, action: () => Promise<void>): Promise<boolean> {
         try {
             await action();
             return true;
         } catch (err) {
-            if (!(err instanceof BadgeTrackerError)) throw err;
+            if (!(err instanceof UserFacingError)) throw err;
             await c.notify(err.message);
             return false;
         }
@@ -111,6 +110,9 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
     };
 
     const addBadge = async (c: Ctx) => {
+        const who = { userId: c.user.id, guildId };
+        // Said before the form, not after someone filled it in.
+        if (!(await attempt(c, async () => useCooldown(settings.previewCooldown, who, { charge: false })))) return;
         const values = await c.modal({
             title: "Track a badge",
             fields: [
@@ -125,6 +127,7 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
         if (!values) return;
         let found: BadgePreview | undefined;
         await attempt(c, async () => {
+            useCooldown(settings.previewCooldown, who);
             found = await config.previewBadge(guildId, values.badge);
         });
         if (found) Object.assign(c.state, { preview: found, previewRoleId: null, screen: "preview" });
@@ -201,7 +204,6 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
                 color: RED,
                 confirmLabel: "Remove",
                 confirmStyle: ButtonStyle.Danger,
-                cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
                     const name = await config.removeBadge(guildId, badge.badge_id);
                     return EmbedFormatter.success(`${name} is no longer tracked.`);
@@ -260,6 +262,7 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
             cancel: (c) => {
                 Object.assign(c.state, { preview: null, previewRoleId: null, screen: "overview" });
             },
+            close: (c) => c.done(),
             editRole: async (c) => {
                 const badge = currentBadge(c.state);
                 const roleId = await pickRole(c);

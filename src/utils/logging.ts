@@ -2,6 +2,7 @@ import { stripVTControlCharacters } from "node:util";
 import winston from "winston";
 import DailyRotateFile from "winston-daily-rotate-file";
 import { BufferTransport, logBuffer } from "./log-buffer";
+import { pruneLogFiles } from "./log-files";
 import { currentTrace, formatTrace, type TraceContext } from "./trace";
 
 const { combine, timestamp, printf, colorize, errors } = winston.format;
@@ -22,8 +23,48 @@ winston.addColors(customLevels.colors);
 
 const LEVEL_WIDTH = 7; // longest used level: "verbose"
 
+/** Longest part of each kind a log entry keeps. Members type much of what ends up here. */
+const MAX_MESSAGE = 2_000;
+const MAX_META_VALUE = 1_000;
+const MAX_META = 4_000;
+const MAX_STACK = 8_000;
+
+const clipLong = (text: string, max: number) =>
+    text.length > max ? `${text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "")}… (${text.length - max} more characters)` : text;
+
 function stringify(value: unknown): string {
-    return JSON.stringify(value, (_, v) => (typeof v === "bigint" ? v.toString() : v), 2);
+    return JSON.stringify(
+        value,
+        (_, v) => (typeof v === "bigint" ? v.toString() : typeof v === "string" ? clipLong(redactTokens(v), MAX_META_VALUE) : v),
+        2,
+    );
+}
+
+const ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+
+/** One line, whatever a member typed: a line break could otherwise write a log entry that never happened, and ESC could drive the terminal. */
+export function oneLine(text: string): string {
+    return text.replace(/[\p{Cc}\u2028\u2029]/gu, (c) => ESCAPES[c] ?? `\\u${(c.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`);
+}
+
+/** A stack keeps its line breaks, but an error's message is in it too: no line of it may look like the start of an entry. */
+function stackLines(stack: string): string {
+    return stack
+        .split(/\r\n|[\n\r\u2028\u2029]/)
+        .map((line) => oneLine(line.replace(/^(?=\d{4}-\d{2}-\d{2} )/, "  ")))
+        .join("\n");
+}
+
+/** Before the colors, so a cut never lands inside one, and after the tokens are gone, so it never leaves half of one. */
+const safeText = winston.format((info) => {
+    info.message = clipLong(oneLine(redactTokens(String(info.message))), MAX_MESSAGE);
+    if (info.stack) info.stack = clipLong(stackLines(redactTokens(String(info.stack))), MAX_STACK);
+    return info;
+});
+
+/** A webhook's or interaction's token is part of its URL, and whoever has it can post there. Discord.js errors carry that URL. */
+export function redactTokens(text: string): string {
+    return text.replace(/((?:webhooks|interactions)\/\d+\/)[\w-]{30,}/g, "$1[token]");
 }
 
 const logFormat = printf(({ level, message, timestamp, namespace, stack, trace: traceCtx, ...meta }) => {
@@ -33,14 +74,14 @@ const logFormat = printf(({ level, message, timestamp, namespace, stack, trace: 
     const traceText = formatTrace(traceCtx as TraceContext | undefined);
     const ns = (namespace ? ` [${namespace}]` : "") + (traceText ? ` (${traceText})` : "");
     const trace = stack ? `\n${stack}` : "";
-    const metadata = Object.keys(meta).length ? `\n${stringify(meta)}` : "";
+    const metadata = Object.keys(meta).length ? `\n${clipLong(stringify(meta), MAX_META)}` : "";
     message = message + metadata;
 
-    return `${timestamp} ${level}${padding}${ns}: ${message}${trace}`;
+    return redactTokens(`${timestamp} ${level}${padding}${ns}: ${message}${trace}`);
 });
 
 // Shared, colorize-free base - safe to reuse across transports since it never adds ANSI codes.
-const commonFormat = combine(errors({ stack: true }), timestamp({ format: "YYYY-MM-DD HH:mm:ss" }));
+const commonFormat = combine(errors({ stack: true }), safeText(), timestamp({ format: "YYYY-MM-DD HH:mm:ss" }));
 
 export const plainFormat = combine(commonFormat, logFormat);
 
@@ -64,8 +105,18 @@ const consoleTransport = new winston.transports.Console({
 // Rotation knobs, shared by both rotated files below.
 export const LOG_RETENTION_DAYS = process.env.LOG_RETENTION_DAYS ?? "14";
 
-// Optional extra rotation trigger by size (e.g. "20m") - unset means date-based rotation only.
-const LOG_MAX_SIZE = process.env.LOG_MAX_SIZE;
+// A file also ends when it reaches this size (e.g. "20m"): the next one gets a number at the end of its name.
+const LOG_MAX_SIZE = process.env.LOG_MAX_SIZE || "20m";
+
+/** Every log file together. The library counts days or files but never bytes, so `pruneLogFiles` does it each time a file starts. */
+const LOG_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+
+function pruneLogs(): void {
+    // Tests log to the same folder as the bot.
+    if (process.env.NODE_ENV === "test") return;
+    const keepSince = new Date(Date.now() - Number.parseInt(LOG_RETENTION_DAYS, 10) * 86_400_000).toISOString().slice(0, 10);
+    pruneLogFiles("logs", { maxBytes: LOG_MAX_TOTAL_BYTES, keepSince }).catch(() => {});
+}
 
 // Full detail (whatever `shared.level` allows), dated files - the place to look for verbose/debug
 // traces after the fact.
@@ -76,6 +127,9 @@ const combinedFileTransport = new DailyRotateFile({
     maxSize: LOG_MAX_SIZE,
     format: plainFormat,
 });
+
+// On start, and then whenever a day or a full file ends.
+combinedFileTransport.on("new", pruneLogs);
 
 const shared = winston.createLogger({
     levels: customLevels.levels,

@@ -19,7 +19,7 @@ import { VoteStatus } from "../types";
 import { localVoteVerdict, type VoteOutcome, voteResultLine } from "./vote-outcome";
 
 /** Customid prefix of the Real/Fake buttons on a forward - routed by `biome-vote.component.ts`. */
-export const BIOME_VOTE_PREFIX = "biomehunt:vote";
+const BIOME_VOTE_PREFIX = "biomehunt:vote";
 
 export interface VoteRenderInfo {
     /** The vote's id - the middle segment of its buttons' customIds, and what "?" shows (unless `hideId`). */
@@ -321,7 +321,7 @@ function titleBlock(params: ForwardContainerParams): string {
     const lines: string[] = [isRare ? `## 🎉 ${title} found!` : `# ${title}`];
     if (params.flavorText) lines.push(flavorLine(params.flavorText));
     const ping = [params.roleId ? `<@&${params.roleId}>` : null, params.sentAt ? `<t:${epochOf(params.sentAt)}:R>` : null].filter(Boolean);
-    if (ping.length > 0) lines.push(ping.join(" · "));
+    if (ping.length > 0) lines.push(ping.join(" "));
     return lines.join("\n");
 }
 
@@ -344,7 +344,7 @@ function detailLines(params: ForwardContainerParams): string[] {
 }
 
 /** The emoji-only Quick Join button for a converted server link (see `quickJoinUrl`). */
-export function quickJoinButton(url: string): ButtonBuilder {
+function quickJoinButton(url: string): ButtonBuilder {
     return new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setEmoji("⚡");
 }
 

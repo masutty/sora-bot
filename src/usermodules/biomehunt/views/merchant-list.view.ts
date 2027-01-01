@@ -37,7 +37,7 @@ export function buildMerchantCard(m: MerchantEntry): ContainerBuilder {
 
 function listContainer(): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
-    container.addTextDisplayComponents((td) => td.setContent("### Merchants"));
+    container.addTextDisplayComponents((td) => td.setContent("## Merchants"));
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
     const lines = getAllMerchants().map((m) => `- ${m.enabled ? "✅" : "❌"} **${named(m)}**`);
     container.addTextDisplayComponents((td) => td.setContent(lines.join("\n") || "None registered."));

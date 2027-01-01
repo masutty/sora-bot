@@ -5,7 +5,7 @@ import { type MemberLogRow, type NetworkPostRow, type RareFind, VoteStatus } fro
 const DAY_MS = 86_400_000;
 
 /** Fewer decided rare finds than this and there is no level yet. */
-export const QUALITY_MIN_DECIDED = 3;
+const QUALITY_MIN_DECIDED = 3;
 const RECENT_DAYS = 30;
 
 export type QualityLevel = "none" | "trusted" | "watch" | "untrusted";

@@ -56,7 +56,7 @@ export function fullStamp(date: Date): string {
 }
 
 /** The DM outcome with its emoji and failure reason; `null` when no DM was attempted. */
-export function dmValue(row: CaseRow): string | null {
+function dmValue(row: CaseRow): string | null {
     if (row.dm_delivered === null) return null;
     if (row.dm_delivered) return "`✅ Delivered`";
     return `\`❌ Not delivered${row.dm_error ? ` (${row.dm_error})` : ""}\``;

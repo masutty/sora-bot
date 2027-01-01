@@ -33,8 +33,10 @@ async function open(ladder: Threshold[] = [], initialTemplates: WarnTemplate[] =
     let cfg: ModSettings = defaultSettings("g1");
     let stored = ladder;
     let templates = initialTemplates;
+    const admin = { now: true };
     const deps: SettingsDeps = {
         guildId: "g1",
+        isAdministrator: async () => admin.now,
         getSettings: async () => cfg,
         updateSettings: async (_g, patch) => {
             cfg = { ...cfg, ...patch };
@@ -58,7 +60,7 @@ async function open(ladder: Threshold[] = [], initialTemplates: WarnTemplate[] =
     const fake = createFakeViewTransport();
     void fake.run(settingsView(deps), undefined, OWNER);
     await fake.flush();
-    return { fake, settings: () => cfg, ladder: () => stored, templates: () => templates };
+    return { fake, admin, settings: () => cfg, ladder: () => stored, templates: () => templates };
 }
 
 async function submit(fake: Awaited<ReturnType<typeof open>>["fake"], key: string, values: Record<string, string>) {
@@ -71,20 +73,22 @@ test("the main screen is one Section per setting in three groups, each with its 
     const { fake } = await open();
     const p = fake.lastPayload();
     const t = text(p);
-    expect(t).toContain("**Moderator settings**");
-    expect(t).toContain("**Moderator roles:** none");
+    expect(t).toContain("## Moderator settings");
+    expect(t).toContain("**Moderator roles:** Not set");
     expect(t).toContain("-# Members with one of these roles can use every moderation command, and so can admins.");
-    expect(t).toContain("**Case Channel:** none");
+    expect(t).toContain("**Case Channel:** Not set");
     expect(t).toContain("**Warn expiry:** 30 days");
     expect(t).toContain("**Auto-Punishment:** Off, no Thresholds");
     expect(t).toContain("-# Where every new or ended case is posted.");
     expect(t).toContain("-# Mutes, kicks or bans a member when their active warns reach a Threshold.");
     expect(t).toContain("**Auto-undo:** On");
-    expect(t).toContain("**Appeal line:** none");
+    expect(t).toContain("**Appeal line:** Not set");
     expect(t).toContain("**Confirmation before bans:** Off");
+    expect(btn(p, "close")).toMatchObject({ label: "Close" });
+    expect(nodes(p).filter((n) => n.type !== undefined).length).toBeLessThanOrEqual(40);
     expect(nodes(p).filter((n) => n.type === 9)).toHaveLength(8);
     expect(nodes(p).filter((n) => n.type === 14)).toHaveLength(3);
-    expect(btn(p, "pickRole")).toMatchObject({ label: "Change" });
+    expect(btn(p, "pickRole")).toMatchObject({ label: "Edit" });
     expect(btn(p, "ladder")).toMatchObject({ label: "Edit Thresholds" });
     expect(btn(p, "auto")).toMatchObject({ label: "Turn on", style: ButtonStyle.Success });
     expect(btn(p, "undo")).toMatchObject({ label: "Turn off", style: ButtonStyle.Danger });
@@ -165,7 +169,7 @@ test("the Appeal line saves and an empty one clears it", async () => {
     expect(text(t.fake.lastPayload())).toContain(">>> Appeal at example.com");
     await submit(t.fake, "appeal", { line: "" });
     expect(t.settings().appeal_line).toBeNull();
-    expect(text(t.fake.lastPayload())).toContain("**Appeal line:** none");
+    expect(text(t.fake.lastPayload())).toContain("**Appeal line:** Not set");
 });
 
 test("the Thresholds screen lists one Section per Threshold with Edit, and the footer buttons", async () => {
@@ -183,13 +187,13 @@ test("the Thresholds screen lists one Section per Threshold with Edit, and the f
     expect(btn(p, "edit:3")).toBeUndefined();
     for (const key of ["add", "example", "back"]) expect(btn(p, key)).toBeDefined();
     await t.fake.emit(t.fake.click("back", OWNER));
-    expect(text(t.fake.lastPayload())).toContain("**Moderator settings**");
+    expect(text(t.fake.lastPayload())).toContain("## Moderator settings");
 });
 
 test("an empty ladder says No Thresholds.", async () => {
     const t = await open();
     await t.fake.emit(t.fake.click("ladder", OWNER));
-    expect(text(t.fake.lastPayload())).toContain("No Thresholds.");
+    expect(text(t.fake.lastPayload())).toContain("There are no Thresholds.");
 });
 
 test("adds a Threshold, refuses a repeated count and a mute without duration", async () => {
@@ -247,7 +251,7 @@ test("warn templates: add, edit, and an emptied text removes", async () => {
     const { fake, templates } = await open();
     expect(text(fake.lastPayload())).toContain("**Warn templates:** 0");
     await fake.emit(fake.click("templates", OWNER));
-    expect(text(fake.lastPayload())).toContain("No templates.");
+    expect(text(fake.lastPayload())).toContain("There are no templates.");
 
     await submit(fake, "addTemplate", { name: "spam", text: "1x Spamming" });
     expect(templates()).toEqual([{ number: 1, name: "spam", text: "1x Spamming" }]);
@@ -266,4 +270,24 @@ test("warn templates: a refused name changes nothing", async () => {
     await submit(fake, "addTemplate", { name: "SPAM", text: "again" });
     await submit(fake, "addTemplate", { name: "12", text: "a number" });
     expect(templates()).toHaveLength(1);
+});
+
+test("only an Administrator changes the moderator roles, also with the picker already open", async () => {
+    const { fake, admin, settings } = await open();
+    admin.now = false;
+    await fake.emit(fake.click("pickRole", OWNER));
+    expect(has(fake.lastPayload(), "role")).toBe(false);
+
+    admin.now = true;
+    await fake.emit(fake.click("pickRole", OWNER));
+    expect(has(fake.lastPayload(), "role")).toBe(true);
+    admin.now = false;
+    await fake.emit(fake.click("role", OWNER, ["r1"]));
+    expect(settings().moderator_role_ids).toEqual([]);
+
+    admin.now = true;
+    await fake.emit(fake.click("role", OWNER, ["g1"]));
+    expect(settings().moderator_role_ids).toEqual([]);
+    await fake.emit(fake.click("role", OWNER, ["r1"]));
+    expect(settings().moderator_role_ids).toEqual(["r1"]);
 });

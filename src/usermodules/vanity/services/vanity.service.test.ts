@@ -6,6 +6,8 @@ let grants: Set<string>;
 let held: Map<string, Set<string>>;
 let refusal: string | null;
 let unreachable: Set<string>;
+let staff: Set<string>;
+let handOut: string | null;
 let danger: string | null;
 /** When set, only this role carries `danger`. */
 let dangerOnly: string | null;
@@ -38,6 +40,8 @@ const repo: VanityRepo = {
 
 const discord: VanityDiscord = {
     canGive: async () => refusal,
+    handOutProblem: async () => handOut,
+    isStaffRole: async (_g, r) => staff.has(r),
     canBotGive: async (_g, r) => !unreachable.has(r),
     danger: (_g, r) => (dangerOnly && r !== dangerOnly ? null : danger),
     roleExists: (_g, r) => existing === null || existing.has(r),
@@ -67,10 +71,29 @@ beforeEach(() => {
     ]);
     refusal = null;
     unreachable = new Set();
+    staff = new Set();
+    handOut = null;
     danger = null;
     dangerOnly = null;
     failing = new Set();
     existing = null;
+});
+
+test("a staff role is handed out only by who may, and never turned on by a member", async () => {
+    handOut = "Only members with Discord's Administrator permission can hand out a staff role.";
+    await expect(svc.makeVanity("g", "s", "a")).rejects.toThrow("hand out a staff role");
+    vanity.add("a");
+    await expect(svc.grant({ guildId: "g", by: "s", userIds: ["u"], roleId: "a" })).rejects.toThrow("hand out a staff role");
+    expect(grants.size).toBe(0);
+    await svc.unmakeVanity("g", "s", "a");
+
+    handOut = null;
+    staff.add("a");
+    expect(await svc.makeVanity("g", "admin", "a")).toContain("members can't turn it on");
+    await svc.grant({ guildId: "g", by: "admin", userIds: ["u"], roleId: "a" });
+    expect(await svc.choices("g", "u")).toEqual({ roles: [], unreachable: ["a"] });
+    await svc.apply({ guildId: "g", userId: "u", pageRoles: ["a"], picked: ["a"] });
+    expect(held.get("u")?.has("a")).toBe(false);
 });
 
 test("making a vanity role checks the giver, and adds the danger line", async () => {

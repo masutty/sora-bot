@@ -3,7 +3,8 @@ import { Logger } from "@/utils/logging";
 import ticketCommand from "./commands/ticket.command";
 import { openComponent, pickComponent } from "./components/open.component";
 import { ticketActionsComponent } from "./components/ticket-actions.component";
-import { TICKETS_SCHEMA } from "./migrations";
+import { TICKETS_CLOSING, TICKETS_SCHEMA } from "./migrations";
+import { listStaffRoleIds } from "./repository/guilds.repository";
 import { defaultTicketDeps, markChannelDeleted } from "./services/ticket.service";
 
 const logger = new Logger("tickets");
@@ -16,6 +17,7 @@ export default defineCog({
     toggle: { default: false, cleanupEvents: ["channelDelete"] },
 
     commands: [ticketCommand],
+    staffRoles: listStaffRoleIds,
     components: [openComponent(), pickComponent(), ticketActionsComponent()],
 
     events: {
@@ -27,5 +29,5 @@ export default defineCog({
         },
     },
 
-    migrations: [TICKETS_SCHEMA],
+    migrations: [TICKETS_SCHEMA, TICKETS_CLOSING],
 });

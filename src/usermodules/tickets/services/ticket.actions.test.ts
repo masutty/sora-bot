@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { DiscordAPIError, PermissionFlagsBits } from "discord.js";
 import type { GuildRow, TicketRow, TypeRow } from "../types";
 import type { AccessMember } from "./access";
@@ -7,6 +7,7 @@ import {
     addMember,
     claimTicket,
     closeTicket,
+    type DmResult,
     markChannelDeleted,
     removeMember,
     setPriority,
@@ -86,7 +87,11 @@ interface Options {
     guild?: Partial<GuildRow>;
     messages?: TranscriptMessage[];
     members?: Record<string, AccessMember>;
-    dm?: boolean;
+    dm?: DmResult;
+    /** The log channel can't be posted in. */
+    cantLog?: boolean;
+    /** The channel check passes and posting the log fails. */
+    logFails?: boolean;
     downloadFails?: boolean;
     editFails?: boolean;
     /** Role overwrites on the channel (the @everyone role included). */
@@ -102,7 +107,7 @@ interface Options {
 }
 
 function setup(opts: Options = {}) {
-    const state = { ticket: baseTicket(opts.ticket) };
+    const state = { ticket: baseTicket(opts.ticket), closing: false };
     const g = { ...guild, ...opts.guild } as GuildRow;
     const order: string[] = [];
     const logs: TicketLogEvent[] = [];
@@ -135,7 +140,11 @@ function setup(opts: Options = {}) {
         isBot: async (id: string) => id === "robot",
         listOpenByGuild: async () => opts.open ?? [state.ticket],
         roleOverwriteIds: async () => opts.present ?? ["g", "billing", "admin"],
-        inspectTarget: async (_g: string, categoryId: string | null) => ({ bits: ALL, where: "Tickets", parentId: categoryId }),
+        inspectTarget: async (_g: string, ids: Array<string | null>) => ({
+            bits: ALL,
+            where: "Tickets",
+            parentId: ids.find(Boolean) ?? null,
+        }),
         createChannel: async () => "chan",
         deleteChannel: async (id: string) => {
             order.push(`delete:${id}`);
@@ -145,6 +154,7 @@ function setup(opts: Options = {}) {
         log: async (_g: GuildRow, e: TicketLogEvent) => {
             order.push(`log:${e.kind}`);
             logs.push(e);
+            return !opts.logFails;
         },
         getTicket: async () => state.ticket,
         getTicketByChannel: async (id: string) => (state.ticket.channel_id === id ? state.ticket : null),
@@ -163,6 +173,17 @@ function setup(opts: Options = {}) {
             state.ticket = { ...state.ticket, claimed_by: userId };
             return state.ticket;
         },
+        beginClose: async () => {
+            order.push("beginClose");
+            if (state.ticket.status !== "open" || state.closing) return null;
+            state.closing = true;
+            return state.ticket;
+        },
+        cancelClose: async () => {
+            order.push("cancelClose");
+            state.closing = false;
+        },
+        canLog: async () => !opts.cantLog,
         closeRow: async (_id: number, by: string | null, reason: string | null) => {
             order.push("closeRow");
             if (state.ticket.status !== "open") return null;
@@ -207,13 +228,13 @@ function setup(opts: Options = {}) {
         },
         fetchMessages: async () => {
             order.push("fetchMessages");
-            return opts.messages ?? [];
+            return { messages: opts.messages ?? [], cut: false };
         },
         download: async (url: string) => (opts.downloadFails ? null : new Uint8Array(Number(url.split("#")[1]))),
         dm: async (userId: string, message: { files: { name: string }[] }) => {
             order.push("dm");
             dms.push({ userId, files: message.files.map((f) => f.name) });
-            return opts.dm ?? true;
+            return opts.dm ?? "sent";
         },
     } as unknown as TicketActionDeps;
     return { deps, state, order, logs, events, overwriteCalls, parents, notices, edits, dms };
@@ -432,11 +453,14 @@ describe("transfer", () => {
 });
 
 describe("close", () => {
+    beforeAll(() => void setSystemTime(new Date("2026-01-01T01:30:00Z")));
+    afterAll(() => void setSystemTime());
+
     test("runs in order: guarded close, transcript, DM, log, delete", async () => {
         const t = setup({ ticket: { claimed_by: "adm" }, guild: { dm_transcript: true } });
         const res = await closeTicket(t.deps, { ticketId: 7, actor: admin, reason: " done " });
         expect(res).toMatchObject({ ok: true, dmFailed: false });
-        expect(t.order).toEqual(["closeRow", "fetchMessages", "dm", "log:close", "delete:chan"]);
+        expect(t.order).toEqual(["beginClose", "fetchMessages", "dm", "log:close", "closeRow", "delete:chan"]);
         expect(t.dms).toEqual([{ userId: "auth", files: ["ticket-12.html"] }]);
         const log = t.logs[0];
         expect(log).toMatchObject({
@@ -454,7 +478,7 @@ describe("close", () => {
         const t = setup({ deleteError: new Error("Missing Permissions") });
         const res = await closeTicket(t.deps, { ticketId: 7, actor: admin });
         expect(res.ok).toBe(true);
-        expect(t.notices).toEqual(["This ticket is closed. I couldn't delete this channel."]);
+        expect(t.notices).toEqual(["This ticket is closed, but I couldn't delete this channel. Close it again to retry."]);
         expect(t.state.ticket.status).toBe("closed");
     });
 
@@ -483,20 +507,23 @@ describe("close", () => {
         expect(t.logs[0]).toMatchObject({ files: [expect.anything()], attachments: [] });
     });
 
-    test("a failed DM is flagged for the log", async () => {
-        const t = setup({ guild: { dm_transcript: true }, dm: false });
+    test("an author who can't be messaged doesn't stop the close, with or without a log", async () => {
+        const t = setup({ guild: { dm_transcript: true }, dm: "refused" });
         const res = await closeTicket(t.deps, { ticketId: 7, actor: admin });
         expect(res).toMatchObject({ ok: true, dmFailed: true });
         expect(t.logs[0]).toMatchObject({ dmFailed: true });
+        const only = setup({ guild: { dm_transcript: true, log_channel_id: null }, dm: "refused" });
+        expect(await closeTicket(only.deps, { ticketId: 7, actor: admin })).toMatchObject({ ok: true, dmFailed: true });
     });
 
     test("a second close loses the guarded update and does nothing else", async () => {
         const t = setup();
-        t.deps.getTicket = async () => baseTicket();
+        const reads = [baseTicket(), baseTicket({ status: "closed" })];
+        t.deps.getTicket = async () => reads.shift() ?? null;
         t.state.ticket = baseTicket({ status: "closed" });
         const res = await closeTicket(t.deps, { ticketId: 7, actor: admin });
         expect(res).toEqual({ ok: false, reason: "This ticket is closed." });
-        expect(t.order).toEqual(["closeRow"]);
+        expect(t.order).toEqual(["beginClose"]);
     });
 
     test("claimed tickets can be closed by the claimer and admins only", async () => {
@@ -509,7 +536,7 @@ describe("close", () => {
     test("no transcript is built when nothing would use it", async () => {
         const t = setup({ guild: { log_channel_id: null } });
         await closeTicket(t.deps, { ticketId: 7, actor: admin });
-        expect(t.order).toEqual(["closeRow", "log:close", "delete:chan"]);
+        expect(t.order).toEqual(["beginClose", "log:close", "closeRow", "delete:chan"]);
         expect(t.logs[0]).toMatchObject({ transcript: undefined, files: undefined });
     });
 
@@ -554,13 +581,82 @@ describe("close", () => {
         expect(new TextDecoder().decode(log.files?.[0]?.data)).toContain("(not saved)");
     });
 
-    test("a transcript failure does not stop the close", async () => {
+    test("two people closing at once: one close, one log, and the other is told", async () => {
         const t = setup();
-        t.deps.fetchMessages = async () => Promise.reject(new Error("boom"));
+        const both = await Promise.all([admin, billing].map((actor) => closeTicket(t.deps, { ticketId: 7, actor })));
+        expect(both.filter((r) => r.ok)).toHaveLength(1);
+        expect(both.find((r) => !r.ok)).toMatchObject({ reason: expect.stringContaining("already being closed") });
+        expect(t.logs).toHaveLength(1);
+        expect(t.events).toHaveLength(1);
+    });
+
+    /** The close fails with `reason`, the ticket and its channel stay, and nothing blocks another try. */
+    async function expectKept(t: ReturnType<typeof setup>, reason: string) {
         const res = await closeTicket(t.deps, { ticketId: 7, actor: admin });
-        expect(res.ok).toBe(true);
-        expect(t.logs[0]).toMatchObject({ transcript: undefined });
-        expect(t.order).toContain("delete:chan");
+        expect(res).toMatchObject({ ok: false, reason: expect.stringContaining(reason) });
+        expect(t.state).toMatchObject({ closing: false, ticket: { status: "open" } });
+        expect(t.order).not.toContain("delete:chan");
+        expect(t.events).toEqual([]);
+    }
+
+    test("a transcript that can't be built keeps the ticket, and a later close works", async () => {
+        const t = setup();
+        const read = t.deps.fetchMessages;
+        t.deps.fetchMessages = async () => Promise.reject(new Error("boom"));
+        await expectKept(t, "I couldn't read the messages");
+        t.deps.fetchMessages = read;
+        expect((await closeTicket(t.deps, { ticketId: 7, actor: admin })).ok).toBe(true);
+    });
+
+    test("two transcripts at once: a third close waits before it starts, so its lease doesn't run", async () => {
+        const ends: (() => void)[] = [];
+        const tickets = [setup(), setup(), setup()];
+        for (const t of tickets) {
+            t.deps.fetchMessages = async () => {
+                await new Promise<void>((resolve) => ends.push(resolve));
+                return { messages: [], cut: false };
+            };
+        }
+        const closes = tickets.map((t) => closeTicket(t.deps, { ticketId: 7, actor: admin }));
+        await Bun.sleep(5);
+        expect(ends).toHaveLength(2);
+        expect(tickets[2]?.order).toEqual([]);
+        ends[0]?.();
+        await closes[0];
+        await Bun.sleep(5);
+        expect(tickets[2]?.order[0]).toBe("beginClose");
+        ends[1]?.();
+        ends[2]?.();
+        expect((await Promise.all(closes)).every((r) => r.ok)).toBe(true);
+    });
+
+    test("a log channel that can't be posted in keeps the ticket, before the author gets a DM", async () => {
+        const t = setup({ cantLog: true, guild: { dm_transcript: true } });
+        await expectKept(t, "I couldn't post the transcript in <#log>");
+        expect(t.dms).toEqual([]);
+        await expectKept(setup({ logFails: true }), "I couldn't post the transcript in <#log>");
+    });
+
+    test("a DM that failed for now keeps the ticket only when no log has the transcript", async () => {
+        await expectKept(setup({ dm: "failed", guild: { dm_transcript: true, log_channel_id: null } }), "I couldn't send the author");
+        const logged = setup({ dm: "failed", guild: { dm_transcript: true } });
+        expect(await closeTicket(logged.deps, { ticketId: 7, actor: admin })).toMatchObject({ ok: true, dmFailed: true });
+    });
+
+    test("an unexpected error keeps the ticket closable", async () => {
+        const t = setup();
+        t.deps.closeRow = async () => Promise.reject(new Error("db"));
+        await expect(closeTicket(t.deps, { ticketId: 7, actor: admin })).rejects.toThrow("db");
+        expect(t.state.closing).toBe(false);
+    });
+
+    test("a closed ticket whose channel was left behind: closing again only deletes it", async () => {
+        const t = setup({ ticket: { status: "closed" } });
+        expect((await closeTicket(t.deps, { ticketId: 7, actor: admin })).ok).toBe(true);
+        expect(t.order).toEqual(["delete:chan"]);
+        expect((await closeTicket(t.deps, { ticketId: 7, actor: outsider })).ok).toBe(false);
+        t.deps.channelExists = async () => false;
+        expect(await closeTicket(t.deps, { ticketId: 7, actor: admin })).toEqual({ ok: false, reason: "This ticket is closed." });
     });
 });
 

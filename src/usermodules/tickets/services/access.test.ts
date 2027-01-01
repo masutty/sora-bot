@@ -89,7 +89,14 @@ test("claimed ticket: only the claimer and admins can close, with a reason", () 
     expect(canClose(member("s", ["billing"]), guild, type, t).ok).toBe(false);
 });
 
-test("closed tickets refuse everything", () => {
+test("closed tickets refuse every other action", () => {
     const t = ticket({ status: "closed" });
-    expect(canClose(member("a", ["admin"]), guild, type, t)).toEqual({ ok: false, reason: "This ticket is closed." });
+    for (const check of [canClaim, canTakeover, canManage])
+        expect(check(member("a", ["admin"]), guild, type, t)).toEqual({ ok: false, reason: "This ticket is closed." });
+});
+
+test("closing a closed ticket again is checked like any close: its channel may still be there", () => {
+    const t = ticket({ status: "closed" });
+    expect(canClose(member("a", ["admin"]), guild, type, t).ok).toBe(true);
+    expect(canClose(member("x"), guild, type, t).ok).toBe(false);
 });

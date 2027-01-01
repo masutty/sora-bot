@@ -15,6 +15,7 @@ function fakeInteraction(isAdmin: boolean, onEdit: (payload: unknown) => void = 
     const interaction = {
         isButton: () => true,
         guildId: "g1",
+        guild: { id: "g1", members: { fetch: async () => ({ guild: { id: "g1" }, permissions: { has: () => isAdmin } }) } },
         user: { id: "a1" },
         memberPermissions: { has: () => isAdmin },
         reply: async (p: unknown) => void replies.push(p),

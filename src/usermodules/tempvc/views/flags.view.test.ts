@@ -4,7 +4,7 @@ import { defaultConfig } from "../settings";
 import type { GuildConfig } from "../types";
 import { flagsView } from "./flags.view";
 
-async function setup(back = true) {
+async function setup(back = true, setterLacks: string[] = []) {
     const saved: unknown[] = [];
     let config: GuildConfig = { ...defaultConfig("g"), flags: { LOG_CHANNELS: true } };
     const fake = createFakeViewTransport();
@@ -17,6 +17,7 @@ async function setup(back = true) {
                     return config;
                 },
                 lacks: (perms) => (perms.includes("ManageMessages") ? ["Manage Messages"] : []),
+                setterLacks: async (perms) => perms.filter((perm) => setterLacks.includes(perm)),
             },
             { back },
         ),
@@ -72,7 +73,26 @@ test("OWNER_PERMS has its own screen to turn it off and pick the permissions", a
     await t.click("yes");
     expect(t.saved.at(-1)).toEqual({ flags: { LOG_CHANNELS: true, OWNER_PERMS: false } });
     await t.click("back");
-    expect(t.json()).toContain("**Flags**");
+    expect(t.json()).toContain("## Flags");
+});
+
+test("owner permissions can only be given by someone who has them", async () => {
+    const t = await setup(true, ["MuteMembers", "MoveMembers"]);
+    await t.click("open:OWNER_PERMS");
+    await t.click("perms", ["MuteMembers"]);
+    expect(t.saved).toEqual([]);
+    await t.click("perms", ["ManageMessages"]);
+    expect(t.saved).toEqual([{ owner_perms: ["ManageMessages"] }]);
+
+    const on = await setup(true, ["MoveMembers"]);
+    await on.click("open:OWNER_PERMS");
+    await on.click("perms", []);
+    await on.click("toggle:OWNER_PERMS");
+    await on.click("yes");
+    expect(on.saved.at(-1)).toMatchObject({ flags: { OWNER_PERMS: false } });
+    await on.click("toggle:OWNER_PERMS");
+    await on.click("yes");
+    expect(on.saved.at(-1)).toMatchObject({ flags: { OWNER_PERMS: true } });
 });
 
 test("opened on its own, the list has no Back", async () => {

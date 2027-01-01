@@ -2,7 +2,7 @@ import { MessageFlags } from "discord.js";
 import { defineComponent, type RunViewOptions, runView } from "@/define";
 import { normalizePurchaseCode } from "../constants/shop.constants";
 import type { ShopDeps } from "../services/shop.service";
-import { clickerLevel } from "../services/staff.service";
+import { clickerLevel, forStaff } from "../services/staff.service";
 import { purchaseCardView, SHOP_MANAGE_PREFIX } from "../views/shop-purchase.view";
 
 /**
@@ -13,7 +13,7 @@ export function shopManageComponent(deps?: ShopDeps, viewTransport?: RunViewOpti
     return defineComponent({
         prefix: SHOP_MANAGE_PREFIX,
         handle: async (interaction, parts, client) => {
-            if (!interaction.isButton()) return;
+            if (!interaction.isButton() || !interaction.guild) return;
             if (clickerLevel(interaction) !== "admin") {
                 await interaction.reply({ content: "Only admins can manage purchases.", flags: MessageFlags.Ephemeral });
                 return;
@@ -22,14 +22,14 @@ export function shopManageComponent(deps?: ShopDeps, viewTransport?: RunViewOpti
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             const shopDeps = deps ?? (await import("../services/shop-deps.service")).defaultShopDeps(client);
             const code = normalizePurchaseCode(parts[0] ?? "");
-            const purchase = code && interaction.guildId ? await shopDeps.getPurchaseByCode(interaction.guildId, code) : null;
-            if (!code || !interaction.guildId || !purchase) {
+            const purchase = code ? await shopDeps.getPurchaseByCode(interaction.guild.id, code) : null;
+            if (!code || !purchase) {
                 await interaction.editReply({ content: "This purchase no longer exists." });
                 return;
             }
             await runView(
-                purchaseCardView(shopDeps),
-                { guildId: interaction.guildId, code, fromMenu: false },
+                forStaff(interaction.guild, "admin", purchaseCardView(shopDeps)),
+                { guildId: interaction.guild.id, code, fromMenu: false },
                 {
                     respond: (payload) => interaction.editReply(payload as never),
                     invoker: interaction.user,

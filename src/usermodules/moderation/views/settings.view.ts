@@ -20,6 +20,8 @@ export interface SettingsState {
 /** The repository calls the panel needs, injected so its tests never hit the database. */
 export interface SettingsDeps {
     guildId: string;
+    /** Has Discord's Administrator permission, read now. */
+    isAdministrator(userId: string): Promise<boolean>;
     getSettings(guildId: string): Promise<ModSettings>;
     updateSettings(guildId: string, patch: Partial<Omit<ModSettings, "guild_id">>): Promise<ModSettings>;
     getThresholds(guildId: string): Promise<Threshold[]>;
@@ -39,6 +41,13 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
 
     const patch = async (c: Ctx, change: Partial<Omit<ModSettings, "guild_id">>) => {
         c.state.settings = await deps.updateSettings(guildId, change);
+    };
+
+    /** Moderator roles can ban and kick, so Manage Server alone must not be a way to get one. */
+    const mayPickRoles = async (c: Ctx): Promise<boolean> => {
+        if (await deps.isAdministrator(c.user.id)) return true;
+        await c.notify("Only members with Discord's Administrator permission can change the moderator roles.");
+        return false;
     };
 
     const saveLadder = async (c: Ctx, ladder: Threshold[]) => {
@@ -175,6 +184,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
         }),
         render: renderSettings,
         on: {
+            close: (c) => c.done(),
             ...paginationHandlers<SettingsState>({ pages: settingsPageCount }),
             ...Object.fromEntries(Array.from({ length: THRESHOLDS_PER_PAGE }, (_, i) => [`edit:${i}`, edit(i)])),
             ...Object.fromEntries(Array.from({ length: TEMPLATES_PER_PAGE }, (_, i) => [`tpl:${i}`, editTemplate(i)])),
@@ -182,13 +192,18 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                 Object.assign(c.state, { screen: "templates", page: 0 });
             },
             addTemplate: (c) => templateModal(c, null),
-            pickRole: (c) => {
-                c.state.screen = "role";
+            pickRole: async (c) => {
+                if (await mayPickRoles(c)) c.state.screen = "role";
             },
             pickChannel: (c) => {
                 c.state.screen = "channel";
             },
             role: async (c) => {
+                if (!(await mayPickRoles(c))) return;
+                if (c.values.includes(guildId)) {
+                    await c.notify("That role is everyone. Pick another one.");
+                    return;
+                }
                 await patch(c, { moderator_role_ids: [...c.values] });
                 c.state.screen = "main";
             },

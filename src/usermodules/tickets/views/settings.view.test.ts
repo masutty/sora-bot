@@ -3,9 +3,9 @@ import { PermissionFlagsBits as P } from "discord.js";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import { defaultGuild } from "../repository/guilds.repository";
 import { settings } from "../settings";
-import type { GuildRow, Question, TypeRow } from "../types";
-import { parseColor, parseEmoji, parseQuestionText, parseTypeDetails } from "./config.input";
-import { type ConfigDeps, configView } from "./config.view";
+import type { GuildRow, PanelRow, Question, TypeRow } from "../types";
+import { parseColor, parseEmoji, parseQuestionText, parseTypeDetails } from "./settings.input";
+import { type SettingsDeps, settingsView } from "./settings.view";
 
 const OWNER = "owner";
 
@@ -56,14 +56,21 @@ interface ProbeOptions {
     unmentionable?: string[];
 }
 
-async function open(seed: TypeRow[] = [type(1)], withPanels = false, probe: ProbeOptions = {}) {
+async function open(seed: TypeRow[] = [type(1)], probe: ProbeOptions = {}) {
+    const actor = { ticketAdmin: true, administrator: true, mentionEveryone: true, canSee: (_id: string) => true };
+    const panels: Partial<PanelRow>[] = [];
+    /** Channels and roles deleted in Discord. */
+    const gone = new Set<string>();
     let guild: GuildRow = defaultGuild("g1");
     let types = seed;
     const calls: string[] = [];
     const opened: string[] = [];
     const resyncs: string[] = [];
-    const deps: ConfigDeps = {
+    const deps: SettingsDeps = {
         guildId: "g1",
+        who: async () => actor,
+        exists: { channel: (id) => !gone.has(id), role: (id) => !gone.has(id) },
+        listPanels: async () => [...panels] as PanelRow[],
         getGuild: async () => guild,
         upsertGuild: async (_g, patch) => {
             guild = { ...guild, ...(patch as Partial<GuildRow>) };
@@ -109,12 +116,13 @@ async function open(seed: TypeRow[] = [type(1)], withPanels = false, probe: Prob
             roles: (ids) => ids.map((id) => ({ id, mentionable: !probe.unmentionable?.includes(id) })),
         },
         resyncRoles: async (id) => void resyncs.push(id),
-        openPanels: withPanels ? async () => void opened.push("panels") : undefined,
+        openPanels: async () => void opened.push("panels"),
+        openSetup: async () => void opened.push("setup"),
     };
     const fake = createFakeViewTransport();
-    void fake.run(configView(deps), undefined, OWNER);
+    void fake.run(settingsView(deps), undefined, OWNER);
     await fake.flush();
-    return { fake, guild: () => guild, types: () => types, calls, opened, resyncs };
+    return { fake, guild: () => guild, types: () => types, calls, opened, resyncs, actor, panels, gone };
 }
 
 type Fake = Awaited<ReturnType<typeof open>>["fake"];
@@ -131,25 +139,96 @@ async function toEditor(fake: Fake, slot = 0) {
     await click(fake, `open:${slot}`);
 }
 
-test("the overview lists the six sections and Panels is disabled without a hook", async () => {
-    const { fake } = await open();
-    const p = fake.lastPayload();
-    const t = text(p);
-    for (const label of ["General", "Roles", "Author permissions", "Types", "Panels", "Logs"]) expect(t).toContain(`**${label}`);
-    expect(byKey(p, "panels")?.disabled).toBe(true);
+test("the hub shows one line per setting with its current value", async () => {
+    const { fake } = await open([type(1), type(2, { enabled: false })]);
+    const t = text(fake.lastPayload());
+    for (const line of [
+        "**Panels**\nNone",
+        "**Ticket types**\n2 types, 1 enabled",
+        "**Category**\nNot set",
+        "**Roles**\nStaff: Not set\nAdmins: Not set",
+        "**Logs**\nNot set",
+        "**Author permissions**\n5 of 7 allowed",
+        "**Limits**\n1 open ticket per member, and authors can close their own",
+        "**Setup**",
+    ]) {
+        expect(t).toContain(line);
+    }
     expect(t).not.toContain("·");
+    await click(fake, "close");
+    expect(byKey(fake.lastPayload(), "panels")).toBeUndefined();
 });
 
-test("the Panels section calls the hook when given", async () => {
-    const { fake, opened } = await open([type(1)], true);
-    expect(byKey(fake.lastPayload(), "panels")?.disabled).toBe(false);
+test("Panels and Run the setup again open their menus and read the result back", async () => {
+    const { fake, opened, panels } = await open();
+    panels.push({ channel_id: "c9" });
     await click(fake, "panels");
-    expect(opened).toEqual(["panels"]);
+    expect(text(fake.lastPayload())).toContain("**Panels**\nPosted in <#c9>");
+    await click(fake, "setup");
+    expect(opened).toEqual(["panels", "setup"]);
+});
+
+test("the hub stays within Discord's limits with everything at its largest", async () => {
+    const many = (prefix: string) => Array.from({ length: 25 }, (_, i) => `${prefix}00000000000000000${i}`);
+    const types = Array.from({ length: settings.maxTypes }, (_, i) =>
+        type(i + 1, { staff_role_ids: many("1"), mention_mode: "roles", mention_role_ids: many("2") }),
+    );
+    const { fake, guild } = await open(types, { have: P.ViewChannel, unmentionable: many("3") });
+    Object.assign(guild(), {
+        staff_role_ids: many("3"),
+        admin_role_ids: many("4"),
+        default_category_id: "12345678901234567890",
+        log_channel_id: "12345678901234567891",
+        dm_transcript: true,
+    });
+    await click(fake, "panels");
+    const p = fake.lastPayload();
+    expect(nodes(p).length).toBeLessThanOrEqual(40);
+    expect(text(p).length).toBeLessThanOrEqual(4000);
+    expect(text(p)).toContain("and 22 more");
+});
+
+test("only the person who opened the hub can use it", async () => {
+    const { fake, guild } = await open();
+    await fake.emit(fake.click("roles", "someone-else"));
+    expect(text(fake.lastPayload())).toContain("## Ticket settings");
+    expect(guild().staff_role_ids).toEqual([]);
+});
+
+test("losing Ticket Admin while the menu is open stops every change", async () => {
+    const { fake, guild, actor, types } = await open();
+    await click(fake, "limits");
+    actor.ticketAdmin = false;
+    await click(fake, "authorClose");
+    expect(guild().author_can_close).toBe(true);
+    expect(fake.notifies.at(-1)?.content).toBe("Only Ticket Admins can use this.");
+
+    actor.ticketAdmin = true;
+    await click(fake, "back");
+    await click(fake, "types");
+    fake.modalResult = async () => {
+        actor.ticketAdmin = false;
+        return { values: { name: "Late" }, ack: fake.modalSubmit(OWNER) };
+    };
+    await click(fake, "create");
+    expect(types()).toHaveLength(1);
+});
+
+test("only a server administrator changes the admin roles, and everyone is never a role", async () => {
+    const { fake, guild, actor } = await open();
+    actor.administrator = false;
+    await click(fake, "roles");
+    await click(fake, "adminRoles", ["r1"]);
+    expect(guild().admin_role_ids).toEqual([]);
+    expect(fake.notifies.at(-1)?.content).toBe("Only server administrators can change admin roles.");
+    await click(fake, "staffRoles", ["g1"]);
+    expect(guild().staff_role_ids).toEqual([]);
+    expect(fake.notifies.at(-1)?.content).toBe("The everyone role can't be a staff or admin role.");
 });
 
 test("a switch saves at once", async () => {
     const { fake, guild } = await open();
-    await click(fake, "general");
+    await click(fake, "limits");
     expect(text(fake.lastPayload())).toContain("**Authors can close:** On");
     await click(fake, "authorClose");
     expect(guild().author_can_close).toBe(false);
@@ -158,7 +237,7 @@ test("a switch saves at once", async () => {
 
 test("open tickets per member: a valid number saves, an invalid one is refused", async () => {
     const { fake, guild } = await open();
-    await click(fake, "general");
+    await click(fake, "limits");
     await submit(fake, "maxOpen", { max: "3" });
     expect(guild().max_open_per_user).toBe(3);
     await submit(fake, "maxOpen", { max: "99" });
@@ -196,10 +275,10 @@ test("every change of a role list resyncs the overwrites of the open tickets", a
     expect(resyncs).toEqual(["g1", "g1", "g1"]);
 });
 
-test("the general, roles and permissions screens warn about what the bot can't do in the category", async () => {
+test("the category, roles and permissions screens warn about what the bot can't do in the category", async () => {
     const have = (1n << 50n) - 1n - P.Administrator - P.ManageChannels - P.SendVoiceMessages;
-    const { fake } = await open([type(1)], false, { have });
-    await click(fake, "general");
+    const { fake } = await open([type(1)], { have });
+    await click(fake, "category");
     expect(text(fake.lastPayload())).toContain("⚠️ I need **Manage Channels** in **Guild** to open tickets.");
     expect(text(fake.lastPayload())).toContain("I can't set **Send Voice Messages**");
     await click(fake, "back");
@@ -212,12 +291,12 @@ test("the general, roles and permissions screens warn about what the bot can't d
 
 test("no warning shows when the bot has what it needs", async () => {
     const { fake } = await open();
-    await click(fake, "general");
+    await click(fake, "category");
     expect(text(fake.lastPayload())).not.toContain("⚠️");
 });
 
 test("the logs screen warns when the bot can't post in the log channel", async () => {
-    const { fake } = await open([type(1)], false, { have: P.ViewChannel });
+    const { fake } = await open([type(1)], { have: P.ViewChannel });
     await click(fake, "logs");
     expect(text(fake.lastPayload())).not.toContain("⚠️");
     await click(fake, "logChannel", ["c1"]);
@@ -228,7 +307,7 @@ test("the logs screen warns when the bot can't post in the log channel", async (
 
 test("a type's category, permissions and mention screens warn too", async () => {
     const have = (1n << 50n) - 1n - P.Administrator - P.ManageRoles - P.MentionEveryone;
-    const { fake } = await open([type(1, { mention_mode: "roles", mention_role_ids: ["r1"] })], false, { have, unmentionable: ["r1"] });
+    const { fake } = await open([type(1, { mention_mode: "roles", mention_role_ids: ["r1"] })], { have, unmentionable: ["r1"] });
     await toEditor(fake);
     await click(fake, "typeCategoryOpen");
     expect(text(fake.lastPayload())).toContain("**Manage Roles**");
@@ -415,4 +494,151 @@ test("input parsers", () => {
     expect(parseTypeDetails({ name: "x".repeat(81) }).ok).toBe(false);
     expect(parseTypeDetails({ name: "A", description: "d".repeat(101) }).ok).toBe(false);
     expect(parseQuestionText({ label: "A", placeholder: "" })).toEqual({ ok: true, value: { label: "A" } });
+});
+
+test("deleted channels and roles read as not set, and the saved settings stay", async () => {
+    const { fake, guild, gone } = await open([type(1, { category_id: "typecat" })]);
+    Object.assign(guild(), { default_category_id: "cat", log_channel_id: "log", staff_role_ids: ["r1"], admin_role_ids: ["r2"] });
+    for (const id of ["cat", "log", "r1", "r2", "typecat"]) gone.add(id);
+    await click(fake, "panels");
+    const hub = text(fake.lastPayload());
+    for (const line of ["**Category**\nNot set", "**Logs**\nNot set", "**Roles**\nStaff: Not set\nAdmins: Not set"]) {
+        expect(hub).toContain(line);
+    }
+    await click(fake, "category");
+    expect(byKey(fake.lastPayload(), "defaultCategory")?.default_values).toBeUndefined();
+    await click(fake, "back");
+    await click(fake, "roles");
+    expect(byKey(fake.lastPayload(), "staffRoles")?.default_values).toBeUndefined();
+    await click(fake, "back");
+    await toEditor(fake);
+    expect(text(fake.lastPayload())).toContain("**Category:** Server default");
+    expect(guild()).toMatchObject({ default_category_id: "cat", log_channel_id: "log", staff_role_ids: ["r1"] });
+});
+
+test("a type whose own staff roles were deleted says so and can go back to general staff", async () => {
+    const { fake, gone, types, resyncs } = await open([type(1, { staff_role_ids: ["dead"] })]);
+    gone.add("dead");
+    await click(fake, "panels");
+    await toEditor(fake);
+    expect(text(fake.lastPayload())).toContain("**Staff roles:** Not set");
+    expect(text(fake.lastPayload())).toContain("its staff roles were deleted, so only Ticket Admins can answer.");
+    expect(types()[0]?.staff_role_ids).toEqual(["dead"]);
+    await click(fake, "typeRoles");
+    await click(fake, "staffDefault");
+    expect(types()[0]?.staff_role_ids).toEqual([]);
+    expect(resyncs).toEqual(["g1"]);
+    expect(text(fake.lastPayload())).not.toContain("were deleted");
+});
+
+test("a refused form opens again with what was typed", async () => {
+    const { fake } = await open([]);
+    await click(fake, "types");
+    await submit(fake, "create", { name: "Billing", color: "red", emoji: "" });
+    await click(fake, "create");
+    const fields = Object.fromEntries(fake.modals.at(-1)?.spec.fields.map((f) => [f.key, f.value]) ?? []);
+    expect(fields).toEqual({ name: "Billing", color: "red", emoji: undefined, description: undefined });
+    await submit(fake, "create", { name: "Billing", color: "" });
+    await click(fake, "types");
+    await click(fake, "create");
+    expect(fake.modals.at(-1)?.spec.fields.map((f) => f.value)).toEqual([undefined, undefined, undefined, undefined]);
+});
+
+test.each([P.Administrator, P.ViewChannel])("Back and Close sit below the container on every screen (bot has %s)", async (have) => {
+    const { fake } = await open([type(1, { questions: [question("Q")] })], { have });
+    const leaves = (part: unknown[]) => nodes({ components: part } as ViewPayload).some((n) => n.label === "Back" || n.label === "Close");
+    const outside = () => {
+        const [container, ...rows] = fake.lastPayload().components as unknown[];
+        expect(leaves([container])).toBe(false);
+        expect(leaves(rows)).toBe(true);
+        // No divider left hanging at the end of the container.
+        expect(
+            (nodes({ components: [container] } as ViewPayload)[0]?.components as { toJSON?(): { type: number }; type?: number }[])
+                .map((x) => x.toJSON?.().type ?? x.type)
+                .at(-1),
+        ).not.toBe(14);
+    };
+    outside();
+    for (const key of ["category", "limits", "roles", "perms", "logs"]) {
+        await click(fake, key);
+        outside();
+        await click(fake, "back");
+    }
+    await click(fake, "types");
+    outside();
+    await click(fake, "open:0");
+    outside();
+    for (const key of ["typeRoles", "typeCategoryOpen", "typePermsOpen", "mention"]) {
+        await click(fake, key);
+        outside();
+        await click(fake, "type");
+    }
+    await click(fake, "questions");
+    outside();
+    await click(fake, "question:0");
+    outside();
+});
+
+test("without Mention Everyone, a role nobody can mention isn't set for the bot to mention", async () => {
+    const own = type(1, { mention_mode: "none", staff_role_ids: ["closed"] });
+    const t = await open([own], { unmentionable: ["closed", "closed2"] });
+    t.actor.mentionEveryone = false;
+    await click(t.fake, "roles");
+    await click(t.fake, "staffRoles", ["closed2"]);
+    expect(t.guild().staff_role_ids).toEqual([]);
+    await click(t.fake, "staffRoles", ["open1"]);
+    expect(t.guild().staff_role_ids).toEqual(["open1"]);
+
+    await click(t.fake, "back");
+    await toEditor(t.fake);
+    await click(t.fake, "mention");
+    // "staff" would mention the type's own staff role.
+    await click(t.fake, "mentionMode", ["staff"]);
+    expect(t.types()[0]?.mention_mode).toBe("none");
+    await click(t.fake, "mentionMode", ["roles"]);
+    await click(t.fake, "mentionRoles", ["closed"]);
+    expect(t.types()[0]).toMatchObject({ mention_mode: "roles", mention_role_ids: [] });
+
+    t.actor.mentionEveryone = true;
+    await click(t.fake, "mentionRoles", ["closed"]);
+    expect(t.types()[0]?.mention_role_ids).toEqual(["closed"]);
+});
+
+test("letting ticket authors mention everyone takes Mention Everyone, taking it away doesn't", async () => {
+    const t = await open();
+    await click(t.fake, "perms");
+    t.actor.mentionEveryone = false;
+    await click(t.fake, "perm:mentionEveryone");
+    expect(t.guild().author_perms).toEqual({});
+    t.actor.mentionEveryone = true;
+    await click(t.fake, "perm:mentionEveryone");
+    expect(t.guild().author_perms).toMatchObject({ mentionEveryone: true });
+    t.actor.mentionEveryone = false;
+    await click(t.fake, "perm:mentionEveryone");
+    expect(t.guild().author_perms).toMatchObject({ mentionEveryone: false });
+
+    await click(t.fake, "back");
+    await toEditor(t.fake);
+    await click(t.fake, "typePermsOpen");
+    await click(t.fake, "typePerm:mentionEveryone");
+    expect(t.types()[0]?.author_perms).toBeNull();
+});
+
+test("a channel the admin can't see can't be picked", async () => {
+    const t = await open();
+    t.actor.canSee = (id) => id !== "hidden";
+    await click(t.fake, "logs");
+    await click(t.fake, "logChannel", ["hidden"]);
+    expect(t.guild().log_channel_id).toBeNull();
+    await click(t.fake, "logChannel", ["c1"]);
+    expect(t.guild().log_channel_id).toBe("c1");
+    await click(t.fake, "back");
+    await click(t.fake, "category");
+    await click(t.fake, "defaultCategory", ["hidden"]);
+    expect(t.guild().default_category_id).toBeNull();
+    await click(t.fake, "back");
+    await toEditor(t.fake);
+    await click(t.fake, "typeCategoryOpen");
+    await click(t.fake, "typeCategory", ["hidden"]);
+    expect(t.types()[0]?.category_id).toBeNull();
 });

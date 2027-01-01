@@ -22,6 +22,10 @@ export const config = {
         // Pool sizing rule of thumb: (cores * 2) + 1
         poolMax: parseInt(process.env.DB_POOL_MAX ?? "10", 10),
         poolIdleTimeout: 30_000,
+        /** The server stops a query after this. `withoutStatementTimeout` lifts it for a job known to take longer. */
+        statementTimeoutMs: 10_000,
+        /** Connections for those jobs, on top of the pool. */
+        untimedPoolMax: 2,
         // Independent of NODE_ENV - managed Postgres (Heroku, RDS, Supabase...) usually requires
         // SSL, but a local/self-hosted Postgres (including the bundled docker-compose service)
         // usually doesn't.
@@ -61,10 +65,21 @@ export const config = {
         viewTimeoutMs: 60_000,
         /** Idle timeout of the `confirm` helper - short on purpose, a confirmation is a yes/no. */
         confirmTimeoutMs: 20_000,
-        /** How long a View waits for a modal to be submitted before treating it as closed. */
-        modalTimeoutMs: 60_000,
-        /** Idle timeout of each step of the `flow` helper - steps may need the user to go look something up. */
+        /** How long a form can stay open. Discord doesn't report a dismissed one, so a View with a dismissed form stays open this long too. */
+        modalTimeoutMs: 15 * 60_000,
+        /** Idle timeout of a menu that sets something up in steps - they may need the user to go look something up. */
         flowStepTimeoutMs: 5 * 60_000,
+        /** What a `cooldown` that doesn't say otherwise means: one use per window, for each user. */
+        cooldown: { uses: 1, scope: "user" as "user" | "server" },
+        /** The most commands one user can run, slash and prefix together. Bot owners are exempt here and below. */
+        commandLimits: [
+            { uses: 5, windowMs: 10_000 },
+            { uses: 30, windowMs: 60_000 },
+        ],
+        /** The same for clicks on buttons and selects. Form submits never count. */
+        clickLimits: [{ uses: 15, windowMs: 10_000 }],
+        /** How long the "slow down" reply to a prefix command stays. */
+        slowDownNoticeMs: 10_000,
     },
 } as const;
 

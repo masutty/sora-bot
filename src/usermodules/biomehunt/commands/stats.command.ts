@@ -1,6 +1,6 @@
 import type { Message, User } from "discord.js";
 import { ContainerBuilder, MessageFlags, PermissionFlagsBits, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
-import { type CommandContext, defineCommand, type ReplyPayload } from "@/define";
+import { defineCommand, type GuildCommandContext, type ReplyPayload } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, formatCodeblock, formatTime, NO_PINGS, unix } from "@/utils/format";
 import {
@@ -21,7 +21,7 @@ import {
 } from "../repository/activity.repository";
 import { getUserByDiscordId } from "../repository/users.repository";
 import { loadRareStats } from "../services/rare-stats.service";
-import { STAFF_ACCESS, staffAccess } from "../services/staff.service";
+import { forStaff, STAFF_ACCESS, staffAccess } from "../services/staff.service";
 import { loadQuotaStatsInput } from "../views/quota-report.open";
 import { quotaStatsView } from "../views/quota-report.view";
 import { biomesStatsView, sessionsStatsView, usersStatsView } from "../views/stats.view";
@@ -59,7 +59,7 @@ function biomeLinesByCategory(
 async function buildBiomesOverviewContainer(guildId: string): Promise<ContainerBuilder> {
     const counts = await getGuildBiomeCounts(guildId);
     const container = baseContainer();
-    container.addTextDisplayComponents((td) => td.setContent("## 🌍 Guild Biome Stats"));
+    container.addTextDisplayComponents((td) => td.setContent("## 🌍 Server biome stats"));
     addDivider(container);
 
     if (counts.length === 0) {
@@ -117,13 +117,13 @@ async function buildUserBiomesContainer(discordUserId: string, userRowId: number
     return container;
 }
 
-async function runBiomesStats(ctx: CommandContext, guildId: string): Promise<void> {
+async function runBiomesStats(ctx: GuildCommandContext, guildId: string): Promise<void> {
     const [overview, contributors, rares] = await Promise.all([
         buildBiomesOverviewContainer(guildId),
         buildBiomesContributorsContainer(guildId),
         loadRareStats(guildId),
     ]);
-    await ctx.open(biomesStatsView, { overview, contributors, rares });
+    await ctx.open(forStaff(ctx.guild, "mod", biomesStatsView), { overview, contributors, rares });
 }
 
 async function runUserBiomesStats(guildId: string, target: User, send: (payload: StatsPayload) => Promise<Message>): Promise<void> {
@@ -141,7 +141,7 @@ async function runUserBiomesStats(guildId: string, target: User, send: (payload:
 async function buildSessionsOverviewContainer(guildId: string): Promise<ContainerBuilder> {
     const stats = await getGuildSessionOverview(guildId);
     const container = baseContainer();
-    container.addTextDisplayComponents((td) => td.setContent("## ⏱️ Guild Session Stats"));
+    container.addTextDisplayComponents((td) => td.setContent("## ⏱️ Server session stats"));
     addDivider(container);
     container.addTextDisplayComponents((td) =>
         td.setContent(
@@ -168,7 +168,7 @@ async function buildLongestSessionsContainer(guildId: string): Promise<Container
     }
 
     const lines = rows.map(
-        (r, i) => `**${i + 1}.** <@${r.discordUserId}> — \`${formatTime(r.duration_seconds)}\` · <t:${unix(r.started_at)}:D>`,
+        (r, i) => `**${i + 1}.** <@${r.discordUserId}> — \`${formatTime(r.duration_seconds)}\`, <t:${unix(r.started_at)}:D>`,
     );
     container.addTextDisplayComponents((td) => td.setContent(lines.join("\n")));
     return container;
@@ -185,23 +185,23 @@ async function buildUserSessionsContainer(guildId: string, discordUserId: string
         return container;
     }
 
-    const lines = recent.map((s) => `\`#${s.id}\` \`${formatTime(s.duration_seconds)}\` · ended <t:${unix(s.ended_at)}:R>`);
+    const lines = recent.map((s) => `\`#${s.id}\` \`${formatTime(s.duration_seconds)}\`, ended <t:${unix(s.ended_at)}:R>`);
     container.addTextDisplayComponents((td) => td.setContent(`**Recent sessions**\n${lines.join("\n")}`));
 
     if (rank) {
         addDivider(container);
         container.addTextDisplayComponents((td) =>
             td.setContent(
-                `🏆 Longest session: \`${formatTime(rank.longestSeconds)}\` — **#${rank.rank}** of ${rank.totalSessions} in the guild`,
+                `🏆 Longest session: \`${formatTime(rank.longestSeconds)}\` — **#${rank.rank}** of ${rank.totalSessions} in this server`,
             ),
         );
     }
     return container;
 }
 
-async function runSessionsStats(ctx: CommandContext, guildId: string): Promise<void> {
+async function runSessionsStats(ctx: GuildCommandContext, guildId: string): Promise<void> {
     const [overview, longest] = await Promise.all([buildSessionsOverviewContainer(guildId), buildLongestSessionsContainer(guildId)]);
-    await ctx.open(sessionsStatsView, { overview, longest });
+    await ctx.open(forStaff(ctx.guild, "mod", sessionsStatsView), { overview, longest });
 }
 
 async function runUserSessionsStats(guildId: string, target: User, send: (payload: StatsPayload) => Promise<Message>): Promise<void> {
@@ -216,14 +216,14 @@ async function runUserSessionsStats(guildId: string, target: User, send: (payloa
 
 // ─── Users ──────────────────────────────────────────────────────────────────
 
-async function runUsersStats(ctx: CommandContext, guildId: string): Promise<void> {
+async function runUsersStats(ctx: GuildCommandContext, guildId: string): Promise<void> {
     const [overview, active, idle, inactive] = await Promise.all([
         buildGuildStatsContainer(guildId),
         getUserListPage(guildId, "active"),
         getUserListPage(guildId, "idle"),
         getUserListPage(guildId, "inactive"),
     ]);
-    await ctx.open(usersStatsView, { overview, usersByStatus: { active, idle, inactive } });
+    await ctx.open(forStaff(ctx.guild, "mod", usersStatsView), { overview, usersByStatus: { active, idle, inactive } });
 }
 
 // ─── Command ────────────────────────────────────────────────────────────────
@@ -243,16 +243,16 @@ export default defineCommand({
         .addSubcommand((s) =>
             s
                 .setName("biomes")
-                .setDescription("Guild-wide biome stats, or one user's if given.")
-                .addUserOption((o) => o.setName("user").setDescription("Scope to one user instead of the whole guild")),
+                .setDescription("Server-wide biome stats, or one user's if given.")
+                .addUserOption((o) => o.setName("user").setDescription("Scope to one user instead of the whole server")),
         )
         .addSubcommand((s) =>
             s
                 .setName("sessions")
-                .setDescription("Guild-wide session stats, or one user's if given.")
-                .addUserOption((o) => o.setName("user").setDescription("Scope to one user instead of the whole guild")),
+                .setDescription("Server-wide session stats, or one user's if given.")
+                .addUserOption((o) => o.setName("user").setDescription("Scope to one user instead of the whole server")),
         )
-        .addSubcommand((s) => s.setName("users").setDescription("Browse guild members by activity status."))
+        .addSubcommand((s) => s.setName("users").setDescription("Browse members by activity status."))
         .addSubcommand((s) => s.setName("quotas").setDescription("Who hit each quota, and who is below the weekly minimum.")),
 
     async run(ctx) {
@@ -272,7 +272,7 @@ export default defineCommand({
             return;
         }
         if (sub === "quotas") {
-            await ctx.open(quotaStatsView, await loadQuotaStatsInput(ctx.guild));
+            await ctx.open(forStaff(ctx.guild, "mod", quotaStatsView), await loadQuotaStatsInput(ctx.guild));
             return;
         }
         await runUsersStats(ctx, guildId);

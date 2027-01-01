@@ -4,17 +4,20 @@ import {
     defineView,
     type GuildCommandContext,
     type HandlerContext,
-    type HandlerResult,
+    type ModalSpec,
     paginationHandlers,
     UserFacingError,
     type ViewDefinition,
 } from "@/define";
 import { EmbedFormatter } from "@/utils/format";
+import * as guildRepo from "../repository/guilds.repository";
 import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
+import { type Exists, existsIn, livePanel, liveType } from "../services/live";
 import { defaultPanelDeps, type PanelService, panelService, panelWrites } from "../services/panel.service";
 import { settings } from "../settings";
 import type { ButtonStyleName, Layout, PanelGroup } from "../types";
+import { actorOf, adminOnly, assertAdmin, assertSees, form, type Who } from "./guard";
 import { capacity } from "./panel.render";
 import { BUTTON_STYLES, GROUP_STYLES, NO_GROUP } from "./panel-entries.screens";
 import { renderManager } from "./panel-manager.screens";
@@ -41,6 +44,8 @@ import {
 /** What the manager needs from the DB and Discord, injected so tests never touch either. */
 export interface PanelManagerDeps {
     guildId: string;
+    who: Who;
+    exists: Exists;
     store: Pick<typeof panelRepo, "listPanels" | "updatePanel" | "listEntries" | "addEntry" | "updateEntry" | "removeEntry" | "moveEntry">;
     listTypes: typeof typeRepo.listTypes;
     service: Pick<
@@ -52,6 +57,8 @@ export interface PanelManagerDeps {
 export function buildPanelManagerDeps(ctx: GuildCommandContext): PanelManagerDeps {
     return {
         guildId: ctx.guild.id,
+        who: actorOf(ctx.guild, ctx.user.id, guildRepo.getGuild),
+        exists: existsIn(ctx.guild),
         store: { listPanels: panelRepo.listPanels, listEntries: panelRepo.listEntries, ...panelWrites },
         listTypes: typeRepo.listTypes,
         service: panelService(defaultPanelDeps(ctx.client)),
@@ -65,8 +72,8 @@ const GROUP_TITLE = "Group title";
 
 /**
  * The panel manager: the panels list and, per panel, its editor (content, images, color, layout, dividers,
- * types, groups), preview, publish/update, move, duplicate and delete. Works as a root view (Close ends it)
- * and as a child (`c.open`, Back hands the message back to the opener).
+ * types, groups), preview, publish/update, move, duplicate and delete. Opened from settings with
+ * `c.open`: Back on the list hands the message back.
  */
 export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<ManagerState, void, void> {
     const { guildId, store, service } = deps;
@@ -74,8 +81,8 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
     /** Re-reads everything the screens show; falls back a screen when what was open is gone. */
     async function reload(s: ManagerState): Promise<void> {
         const [panels, types] = await Promise.all([store.listPanels(guildId), deps.listTypes(guildId)]);
-        s.panels = panels;
-        s.types = types;
+        s.panels = panels.map((p) => livePanel(p, deps.exists));
+        s.types = types.map((t) => liveType(t, deps.exists));
         const panel = currentPanel(s);
         if (!panel) {
             const lost = s.panelId !== null;
@@ -99,19 +106,6 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         s.page = Math.min(s.page, pageCount(listLength(s)) - 1);
     }
 
-    /** Runs a handler; an expected error is told to the admin and the screen stays as it was. */
-    const guarded =
-        (fn: (c: Ctx) => HandlerResult<ManagerState>) =>
-        // biome-ignore lint/suspicious/noConfusingVoidType: mirrors HandlerResult - a handler that only mutates the state returns nothing.
-        async (c: Ctx): Promise<ManagerState | void> => {
-            try {
-                return await fn(c);
-            } catch (err) {
-                if (!(err instanceof UserFacingError)) throw err;
-                await c.notify(err.message);
-            }
-        };
-
     /** Moves to another screen, back to the first page. */
     const go = (s: ManagerState, screen: ManagerState["screen"]) => {
         s.screen = screen;
@@ -122,10 +116,10 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         Object.fromEntries(
             Array.from({ length: settings.listPerPage }, (_, slot) => [
                 `${prefix}:${slot}`,
-                guarded(async (c: Ctx) => {
+                async (c: Ctx) => {
                     open(c.state, c.state.page * settings.listPerPage + slot);
                     await reload(c.state);
-                }),
+                },
             ]),
         );
 
@@ -139,26 +133,27 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
     async function editContent(c: Ctx): Promise<void> {
         const panel = currentPanel(c.state);
         if (!panel) return;
-        const values = await c.modal({
+        const spec: ModalSpec = {
             title: "Content",
             fields: [
                 { key: "title", label: "Title", value: panel.title ?? undefined, placeholder: panel.name, required: false, maxLength: 256 },
                 { key: "body", label: "Text", style: "paragraph", value: panel.body ?? undefined, required: false, maxLength: 4000 },
                 { key: "footer", label: "Footer", value: panel.footer ?? undefined, required: false, maxLength: 256 },
             ],
-        });
-        if (!values) return;
-        await patchPanel(c, {
-            title: parseOptionalText(values.title),
-            body: parseOptionalText(values.body),
-            footer: parseOptionalText(values.footer),
-        });
+        };
+        await form(c, deps.who, `content:${panel.id}`, spec, (values) =>
+            patchPanel(c, {
+                title: parseOptionalText(values.title),
+                body: parseOptionalText(values.body),
+                footer: parseOptionalText(values.footer),
+            }),
+        );
     }
 
     async function editImages(c: Ctx): Promise<void> {
         const panel = currentPanel(c.state);
         if (!panel) return;
-        const values = await c.modal({
+        const spec: ModalSpec = {
             title: "Images",
             fields: [
                 {
@@ -178,18 +173,19 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                     maxLength: 512,
                 },
             ],
-        });
-        if (!values) return;
-        await patchPanel(c, {
-            banner_url: parseImageUrl(values.banner, "banner"),
-            thumbnail_url: parseImageUrl(values.thumbnail, "thumbnail"),
-        });
+        };
+        await form(c, deps.who, `images:${panel.id}`, spec, async (values) =>
+            patchPanel(c, {
+                banner_url: parseImageUrl(values.banner, "banner"),
+                thumbnail_url: parseImageUrl(values.thumbnail, "thumbnail"),
+            }),
+        );
     }
 
     async function editColor(c: Ctx): Promise<void> {
         const panel = currentPanel(c.state);
         if (!panel) return;
-        const values = await c.modal({
+        const spec: ModalSpec = {
             title: "Color",
             fields: [
                 {
@@ -201,9 +197,8 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                     maxLength: 7,
                 },
             ],
-        });
-        if (!values) return;
-        await patchPanel(c, { color: parseColor(values.color) });
+        };
+        await form(c, deps.who, `color:${panel.id}`, spec, async (values) => patchPanel(c, { color: parseColor(values.color) }));
     }
 
     async function setLayout(c: Ctx): Promise<void> {
@@ -251,6 +246,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         const { channelId, channelAction } = c.state;
         const panel = currentPanel(c.state);
         if (!channelId) return;
+        await assertSees(deps.who, channelId);
         if (channelAction === "onePerType") {
             const result = await service.onePanelPerType(guildId, channelId);
             if (!result.ok) return void (await c.notify(refusalText(result)));
@@ -281,8 +277,8 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 confirmLabel: "Delete",
                 confirmStyle: ButtonStyle.Danger,
                 cancelLabel: "Cancel",
-                cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
+                    await assertAdmin(deps.who);
                     await service.deletePanel(panel.id);
                     return EmbedFormatter.info("Panel deleted.");
                 },
@@ -309,7 +305,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         const panel = currentPanel(c.state);
         const entry = currentEntry(c.state);
         if (!panel || !entry) return;
-        const values = await c.modal({
+        const spec: ModalSpec = {
             title: "Button",
             fields: [
                 { key: "label", label: "Label (empty for the type name)", value: entry.label ?? undefined, required: false, maxLength: 80 },
@@ -321,10 +317,11 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                     maxLength: 64,
                 },
             ],
+        };
+        await form(c, deps.who, `button:${panel.id}:${entry.type_id}`, spec, async (values) => {
+            await store.updateEntry(panel.id, entry.type_id, { label: parseOptionalText(values.label), emoji: parseEmoji(values.emoji) });
+            await reload(c.state);
         });
-        if (!values) return;
-        await store.updateEntry(panel.id, entry.type_id, { label: parseOptionalText(values.label), emoji: parseEmoji(values.emoji) });
-        await reload(c.state);
     }
 
     async function moveEntry(c: Ctx, step: -1 | 1): Promise<void> {
@@ -343,30 +340,29 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         const panel = currentPanel(c.state);
         if (!panel) return;
         if (panel.groups.length >= MAX_GROUPS) throw new UserFacingError(`A panel can have at most ${MAX_GROUPS} groups.`);
-        const values = await c.modal({
-            title: "New group",
-            fields: [{ key: "title", label: GROUP_TITLE, required: true, maxLength: MAX_GROUP_TITLE }],
+        const spec = { title: "New group", fields: [{ key: "title", label: GROUP_TITLE, required: true, maxLength: MAX_GROUP_TITLE }] };
+        await form(c, deps.who, `newGroup:${panel.id}`, spec, async (values) => {
+            const title = parseName(values.title, "group title", MAX_GROUP_TITLE);
+            await setGroups(c, [...panel.groups, { key: nextGroupKey(panel.groups), title, style: "classic" }]);
+            c.state.page = pageCount(panel.groups.length + 1) - 1;
         });
-        if (!values) return;
-        const title = parseName(values.title, "group title", MAX_GROUP_TITLE);
-        await setGroups(c, [...panel.groups, { key: nextGroupKey(panel.groups), title, style: "classic" }]);
-        c.state.page = pageCount(panel.groups.length + 1) - 1;
     }
 
     async function renameGroup(c: Ctx): Promise<void> {
         const panel = currentPanel(c.state);
         const group = currentGroup(c.state);
         if (!panel || !group) return;
-        const values = await c.modal({
+        const spec = {
             title: "Group",
             fields: [{ key: "title", label: GROUP_TITLE, value: group.title, required: true, maxLength: MAX_GROUP_TITLE }],
+        };
+        await form(c, deps.who, `group:${panel.id}:${group.key}`, spec, async (values) => {
+            const title = parseName(values.title, "group title", MAX_GROUP_TITLE);
+            await setGroups(
+                c,
+                panel.groups.map((g) => (g.key === group.key ? { ...g, title } : g)),
+            );
         });
-        if (!values) return;
-        const title = parseName(values.title, "group title", MAX_GROUP_TITLE);
-        await setGroups(
-            c,
-            panel.groups.map((g) => (g.key === group.key ? { ...g, title } : g)),
-        );
     }
 
     async function moveGroup(c: Ctx, step: -1 | 1): Promise<void> {
@@ -420,7 +416,6 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         initial: async () => {
             const s: ManagerState = {
                 screen: "list",
-                exitLabel: "Close",
                 page: 0,
                 panels: [],
                 panelId: null,
@@ -433,15 +428,13 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 channelAction: "publish",
                 channelId: null,
                 report: null,
+                drafts: {},
             };
             await reload(s);
             return s;
         },
-        start: (c) => {
-            c.state.exitLabel = c.isChild ? "Back" : "Close";
-        },
         render: renderManager,
-        on: {
+        on: adminOnly<ManagerState, void>(deps.who, {
             ...paginationHandlers<ManagerState>({ pages: (s) => pageCount(listLength(s)) }),
             ...slotHandlers("open", (s, i) => {
                 const panel = s.panels[i];
@@ -459,61 +452,64 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
             exit: (c) => c.done(undefined),
             back: (c) => back(c.state),
 
-            newPanel: guarded(async (c) => {
-                const values = await c.modal({
-                    title: "New panel",
-                    fields: [{ key: "name", label: "Name", required: true, maxLength: 100 }],
-                });
-                if (!values) return;
-                const name = parseName(values.name, "name", 100);
-                const result = await service.createPanel(guildId, name);
-                if (!result.ok) return void (await c.notify(refusalText(result)));
-                Object.assign(c.state, { panelId: result.panel.id, screen: "editor", page: 0, gone: false });
-                await reload(c.state);
-            }),
+            newPanel: (c) =>
+                form(
+                    c,
+                    deps.who,
+                    "newPanel",
+                    { title: "New panel", fields: [{ key: "name", label: "Name", required: true, maxLength: 100 }] },
+                    async (values) => {
+                        const name = parseName(values.name, "name", 100);
+                        const result = await service.createPanel(guildId, name);
+                        if (!result.ok) throw new UserFacingError(refusalText(result));
+                        Object.assign(c.state, { panelId: result.panel.id, screen: "editor", page: 0, gone: false });
+                        await reload(c.state);
+                    },
+                ),
             onePerType: (c) => openChannel(c, "onePerType"),
-            channel: (c) => {
+            channel: async (c) => {
+                await assertSees(deps.who, c.values[0]);
                 c.state.channelId = c.values[0] ?? null;
             },
-            confirmChannel: guarded(confirmChannel),
+            confirmChannel: confirmChannel,
 
-            content: guarded(editContent),
-            images: guarded(editImages),
-            color: guarded(editColor),
-            layout: guarded(setLayout),
-            dividers: guarded(async (c) => {
+            content: editContent,
+            images: editImages,
+            color: editColor,
+            layout: setLayout,
+            dividers: async (c) => {
                 const panel = currentPanel(c.state);
                 if (panel) await patchPanel(c, { dividers: !panel.dividers });
-            }),
+            },
             entries: (c) => go(c.state, "entries"),
             groups: (c) => go(c.state, "groups"),
             preview: (c) => go(c.state, "preview"),
 
             publish: (c) => openChannel(c, "publish"),
-            update: guarded(runUpdate),
-            repost: guarded(repost),
+            update: runUpdate,
+            repost: repost,
             move: (c) => openChannel(c, "move"),
-            duplicate: guarded(async (c) => {
+            duplicate: async (c) => {
                 const panel = currentPanel(c.state);
                 if (!panel) return;
                 const result = await service.duplicatePanel(panel.id);
                 if (!result.ok) return void (await c.notify(refusalText(result)));
                 Object.assign(c.state, { panelId: result.panel.id, screen: "editor", page: 0, gone: false });
                 await reload(c.state);
-            }),
-            delete: guarded(deletePanel),
+            },
+            delete: deletePanel,
 
-            addType: guarded(addTypes),
-            entryEdit: guarded(editEntry),
-            entryStyle: guarded(async (c) => {
+            addType: addTypes,
+            entryEdit: editEntry,
+            entryStyle: async (c) => {
                 const panel = currentPanel(c.state);
                 const entry = currentEntry(c.state);
                 const style = c.values[0] as ButtonStyleName | undefined;
                 if (!panel || !entry || !style || !BUTTON_STYLES.includes(style)) return;
                 await store.updateEntry(panel.id, entry.type_id, { style });
                 await reload(c.state);
-            }),
-            entryGroup: guarded(async (c) => {
+            },
+            entryGroup: async (c) => {
                 const panel = currentPanel(c.state);
                 const entry = currentEntry(c.state);
                 const key = c.values[0];
@@ -521,21 +517,21 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 if (key !== NO_GROUP && !panel.groups.some((g) => g.key === key)) return;
                 await store.updateEntry(panel.id, entry.type_id, { group_key: key === NO_GROUP ? null : key });
                 await reload(c.state);
-            }),
-            entryUp: guarded((c) => moveEntry(c, -1)),
-            entryDown: guarded((c) => moveEntry(c, 1)),
-            entryRemove: guarded(async (c) => {
+            },
+            entryUp: (c) => moveEntry(c, -1),
+            entryDown: (c) => moveEntry(c, 1),
+            entryRemove: async (c) => {
                 const panel = currentPanel(c.state);
                 const entry = currentEntry(c.state);
                 if (!panel || !entry) return;
                 await store.removeEntry(panel.id, entry.type_id);
                 go(c.state, "entries");
                 await reload(c.state);
-            }),
+            },
 
-            groupAdd: guarded(addGroup),
-            groupRename: guarded(renameGroup),
-            groupStyle: guarded(async (c) => {
+            groupAdd: addGroup,
+            groupRename: renameGroup,
+            groupStyle: async (c) => {
                 const panel = currentPanel(c.state);
                 const group = currentGroup(c.state);
                 const style = c.values[0] as PanelGroup["style"] | undefined;
@@ -544,10 +540,10 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                     c,
                     panel.groups.map((g) => (g.key === group.key ? { ...g, style } : g)),
                 );
-            }),
-            groupUp: guarded((c) => moveGroup(c, -1)),
-            groupDown: guarded((c) => moveGroup(c, 1)),
-            groupRemove: guarded(removeGroup),
-        },
+            },
+            groupUp: (c) => moveGroup(c, -1),
+            groupDown: (c) => moveGroup(c, 1),
+            groupRemove: removeGroup,
+        }),
     });
 }

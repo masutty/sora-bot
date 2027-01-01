@@ -2,6 +2,7 @@ import {
     type CategoryChannel,
     ChannelType,
     type Guild,
+    type GuildChannel,
     type GuildMember,
     type NonThreadGuildBasedChannel,
     type OverwriteData,
@@ -10,6 +11,7 @@ import {
 } from "discord.js";
 import { Logger } from "@/utils/logging";
 import { getEnabledCategories, getOrCreateGuildConfig, markStaffAccess } from "../repository/guilds.repository";
+import { getNetworkGuild } from "../repository/network.repository";
 import { lookupChannel } from "../repository/users.repository";
 import { getStaffRoles } from "./staff.service";
 
@@ -21,6 +23,8 @@ const STAFF_BITS = [P.ViewChannel, P.ReadMessageHistory];
 const BOT_BITS = {
     category: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.ManageChannels, P.ManageWebhooks],
     log: [P.ViewChannel, P.SendMessages, P.EmbedLinks],
+    // Mention Everyone lets the ping reach a role nobody else may mention.
+    alerts: [P.ViewChannel, P.SendMessages, P.EmbedLinks, P.MentionEveryone],
 };
 export type PrivateKind = keyof typeof BOT_BITS;
 
@@ -60,14 +64,48 @@ export async function createLogChannel(guild: Guild): Promise<string> {
     return (await guild.channels.create({ name: "bot-logs", type: ChannelType.GuildText, permissionOverwrites })).id;
 }
 
+/** The private channel the Network warns staff in. Its role sees it even though it is not one of the bot's staff roles. */
+export async function createAlertsChannel(guild: Guild, roleId: string | null): Promise<GuildChannel> {
+    const me = await fetchMe(guild);
+    const overwrites = privateOverwrites(guild, me, "alerts");
+    if (roleId && guild.roles.cache.has(roleId) && !overwrites.some((o) => o.id === roleId)) {
+        overwrites.push({ id: roleId, type: OverwriteType.Role, allow: STAFF_BITS.filter((bit) => me.permissions.has(bit)) });
+    }
+    return guild.channels.create({ name: "network-alerts", type: ChannelType.GuildText, permissionOverwrites: overwrites });
+}
+
+/** Lets the alerts role see an alerts channel the bot made. A channel an admin set up is left as it is. */
+export async function letSeeAlerts(guild: Guild, channelId: string, roleId: string): Promise<void> {
+    const channel = guild.channels.cache.get(channelId);
+    if (!channel || channel.isThread() || !madeByBot(channel, guild.client.user.id, "alerts")) return;
+    if (channel.permissionOverwrites.cache.has(roleId)) return;
+    await channel.permissionOverwrites.edit(roleId, { ViewChannel: true, ReadMessageHistory: true }, { type: OverwriteType.Role });
+}
+
+/** Takes an alerts channel the bot made back from a role that is no longer the alerts role. Staff roles and admins' edits stay. */
+export async function dropAlertsRole(guild: Guild, channelId: string, roleId: string): Promise<void> {
+    const channel = guild.channels.cache.get(channelId);
+    if (!channel || channel.isThread() || !madeByBot(channel, guild.client.user.id, "alerts")) return;
+    const current = channel.permissionOverwrites.cache.get(roleId);
+    if (staffIds(guild.id).includes(roleId) || current?.allow.bitfield !== sum(STAFF_BITS) || current.deny.bitfield !== 0n) return;
+    await channel.permissionOverwrites.delete(roleId);
+}
+
+/** What a channel everyone reads and only the bot posts in denies them. The bot may only deny what it holds. */
+export function readOnlyDeny(me: GuildMember): bigint[] {
+    const threads = [P.SendMessagesInThreads, P.CreatePublicThreads, P.CreatePrivateThreads];
+    return [P.SendMessages, ...threads.filter((bit) => me.permissions.has(bit))];
+}
+
 /** Whether this still has the permissions the bot made it with. A channel an admin set up is theirs: the bot leaves it alone. */
-export function madeByBot(channel: NonThreadGuildBasedChannel, botId: string, kind: PrivateKind): boolean {
+function madeByBot(channel: NonThreadGuildBasedChannel, botId: string, kind: PrivateKind): boolean {
     const everyone = channel.permissionOverwrites.cache.get(channel.guild.id);
     const bot = channel.permissionOverwrites.cache.get(botId);
     if (!bot || everyone?.deny.bitfield !== P.ViewChannel) return false;
     const allowed = bot.allow.bitfield;
     const all = sum(BOT_BITS[kind]);
     if (kind === "log") return allowed === all;
+    if (kind === "alerts") return (allowed & ~all) === 0n && bot.allow.has(BOT_BITS.log, false);
     // Made while the bot lacked some of its permissions, a category has fewer. Manage Channels it always has.
     return (allowed & ~all) === 0n && bot.allow.has([P.ViewChannel, P.ManageChannels], false);
 }
@@ -91,6 +129,8 @@ async function syncChannel(channel: NonThreadGuildBasedChannel, removed: string[
 export interface StaffAccessDeps {
     categoryIds(guildId: string): Promise<string[]>;
     logChannelId(guildId: string): Promise<string | null>;
+    /** The Network's alerts channel and the role it pings. */
+    alerts(guildId: string): Promise<{ channelId: string | null; roleId: string | null }>;
     isMacroChannel(channelId: string): boolean;
     /** Remembers whether every channel worked. */
     mark(guildId: string, done: boolean): Promise<void>;
@@ -99,13 +139,17 @@ export interface StaffAccessDeps {
 const defaultDeps: StaffAccessDeps = {
     categoryIds: async (guildId) => (await getEnabledCategories(guildId)).map((c) => c.discord_category_id),
     logChannelId: async (guildId) => (await getOrCreateGuildConfig(guildId)).log_channel_id,
+    alerts: async (guildId) => {
+        const row = await getNetworkGuild(guildId);
+        return { channelId: row?.staff_channel_id ?? null, roleId: row?.staff_role_id ?? null };
+    },
     isMacroChannel: (channelId) => lookupChannel(channelId) !== null,
     mark: markStaffAccess,
 };
 
 /**
  * Lets the staff roles see the private channels the bot made, and takes it back from `removed`.
- * Resolves with the channels that failed, once the categories and the log channel are done. The
+ * Resolves with the channels that failed, once the categories, the log and the alerts channels are done. The
  * macro channels can be hundreds, so they go on in the background, as `rest`.
  */
 export async function syncStaffAccess(
@@ -114,16 +158,22 @@ export async function syncStaffAccess(
     deps: StaffAccessDeps = defaultDeps,
 ): Promise<{ failed: string[]; rest: Promise<void> }> {
     const botId = guild.client.user.id;
-    const [categoryIds, logId] = await Promise.all([deps.categoryIds(guild.id), deps.logChannelId(guild.id)]);
+    const [categoryIds, logId, alerts] = await Promise.all([
+        deps.categoryIds(guild.id),
+        deps.logChannelId(guild.id),
+        deps.alerts(guild.id),
+    ]);
     const categories = categoryIds
         .map((id) => guild.channels.cache.get(id))
         .filter((c): c is CategoryChannel => c?.type === ChannelType.GuildCategory && madeByBot(c, botId, "category"));
     const log = logId ? guild.channels.cache.get(logId) : undefined;
+    const alertsChannel = alerts.channelId ? guild.channels.cache.get(alerts.channelId) : undefined;
 
     const failed: string[] = [];
     const sync = async (channel: NonThreadGuildBasedChannel) => {
         try {
-            await syncChannel(channel, removed);
+            // The alerts role keeps its channel even once it stops being a staff role.
+            await syncChannel(channel, channel.id === alerts.channelId ? removed.filter((id) => id !== alerts.roleId) : removed);
         } catch (err) {
             failed.push(channel.id);
             logger.warn(`Could not update staff access in ${channel.id}`, { error: err instanceof Error ? err.message : String(err) });
@@ -132,6 +182,9 @@ export async function syncStaffAccess(
     const macros = categories.flatMap((c) => [...c.children.cache.values()].filter((child) => deps.isMacroChannel(child.id)));
     for (const category of categories) await sync(category);
     if (log && !log.isThread() && madeByBot(log, botId, "log")) await sync(log);
+    if (alertsChannel && alertsChannel !== log && !alertsChannel.isThread() && madeByBot(alertsChannel, botId, "alerts")) {
+        await sync(alertsChannel);
+    }
 
     const rest = async () => {
         // The bot can't edit permissions at all: don't repeat that for every channel.

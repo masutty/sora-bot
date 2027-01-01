@@ -119,7 +119,7 @@ describe("buildFeedPayload", () => {
 
     test("warns when the global level hides the feed level", () => {
         const container = buildFeedPayload(view({ level: "verbose", globalLevel: "debug" })).components[0].toJSON() as Json;
-        expect(texts(container).join("\n")).toContain("global is debug, verbose won't arrive");
+        expect(texts(container).join("\n")).toContain("The global level is debug, so verbose won't arrive");
     });
 
     test("redacts the code block when redactWith is set, raw otherwise", () => {
@@ -161,7 +161,7 @@ describe("buildClosedPayload", () => {
         const payload = buildClosedPayload("stopped");
         const json = payload.components[0].toJSON() as Json;
         const text = texts(json).join("\n");
-        expect(text).toContain("🔴 Live feed closed · stopped");
+        expect(text).toContain("🔴 Live feed closed: stopped");
         expect(text).not.toContain("```ansi");
         expect(buttons(json)).toHaveLength(0);
         expect(JSON.stringify(json)).not.toContain('"type":1,');

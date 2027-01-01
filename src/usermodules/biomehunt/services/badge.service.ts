@@ -20,7 +20,7 @@ export async function awardBadge(guildId: string, discordUserId: string, badge: 
     if (!granted) return `<@${discordUserId}> already has the ${getBadgeMeta(badge).display} badge.`;
 
     const roleId = await getGuildBadgeRole(guildId, badge);
-    if (roleId) await enqueueRoleJob(guildId, user.id, roleId, "add");
+    if (roleId) await enqueueRoleJob(guildId, user.id, roleId, { add: "badge" });
 
     return `${getBadgeMeta(badge).emoji} <@${discordUserId}> was granted the ${getBadgeMeta(badge).display} badge.`;
 }
@@ -55,12 +55,12 @@ export async function listBadges(guildId: string): Promise<ContainerBuilder> {
 
     const finderLines = getRoleBadges().map((badge) => {
         const roleId = badgeRoleMap.get(badge);
-        return `${getBadgeMeta(badge).emoji} ${getBadgeMeta(badge).display}: ${roleId ? `<@&${roleId}>` : "not set"}`;
+        return `${getBadgeMeta(badge).emoji} ${getBadgeMeta(badge).display}: ${roleId ? `<@&${roleId}>` : "Not set"}`;
     });
     const deleted = getBadgeMeta(DELETED_BADGE);
     const lines = [...finderLines, `${deleted.emoji} ${deleted.display}: not configurable`];
 
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
-    container.addTextDisplayComponents((td) => td.setContent(`**Badges**\n${lines.join("\n")}`));
+    container.addTextDisplayComponents((td) => td.setContent(`## Badges\n${lines.join("\n")}`));
     return container;
 }

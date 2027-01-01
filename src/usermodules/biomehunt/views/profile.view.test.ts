@@ -31,6 +31,7 @@ function fakeUser(overrides: Partial<UserRow> = {}): UserRow {
         xp: 0,
         flower: null,
         webhook_regenerated_at: null,
+        left_at: null,
         ...overrides,
     };
 }
@@ -155,7 +156,7 @@ test("session lines end with rare badge emojis", async () => {
     await fake.emit(fake.click("tab:sessions", OWNER));
 
     const lines = text(fake.lastPayload()).split("\n");
-    expect(lines.find((l) => l.includes("`#3`"))).toMatch(/:R> · 🔥🔥$/);
+    expect(lines.find((l) => l.includes("`#3`"))).toMatch(/:R>, 🔥🔥$/);
     expect(lines.find((l) => l.includes("`#2`"))).toMatch(/:R>$/);
 });
 
@@ -167,7 +168,7 @@ test("inspect select lists the page's sessions", async () => {
 
     const select = comp(fake.lastPayload(), "inspectSession");
     expect(select?.options?.map((o) => o.value)).toEqual(Array.from({ length: 10 }, (_, i) => String(24 - i)));
-    expect(select?.options?.[0].label).toBe("#24 · 1m");
+    expect(select?.options?.[0].label).toBe("#24, 1m");
 
     await fake.emit(fake.click("next", OWNER));
     expect(comp(fake.lastPayload(), "inspectSession")?.options?.[0].value).toBe("14");
@@ -178,5 +179,5 @@ test("truncates long option labels", () => {
     const finds = Array.from({ length: 60 }, (_, i) => find(new Date(session.started_at.getTime() + i)));
     const label = sessionOptionLabel(session, finds);
     expect(label.length).toBeLessThanOrEqual(100);
-    expect(label.startsWith("#1 · 1m · 🔥")).toBe(true);
+    expect(label.startsWith("#1, 1m, 🔥")).toBe(true);
 });

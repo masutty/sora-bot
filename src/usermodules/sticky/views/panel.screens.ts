@@ -34,7 +34,7 @@ function list(s: PanelState, kit: RenderKit): ViewRender {
     const from = s.page * STICKIES_PER_PAGE;
     const shown = stickies.slice(from, from + STICKIES_PER_PAGE);
     const container = box().addTextDisplayComponents((td) =>
-        td.setContent(shown.length === 0 ? `**Stickies (${used}/${limit})**\nNo stickies yet.` : `**Stickies (${used}/${limit})**`),
+        td.setContent(`## Stickies (${used}/${limit})${shown.length === 0 ? "\nNo stickies yet." : ""}`),
     );
     if (shown.length > 0) {
         addDivider(container);
@@ -56,6 +56,7 @@ function list(s: PanelState, kit: RenderKit): ViewRender {
                     .setStyle(ButtonStyle.Success)
                     .setDisabled(used >= limit),
             ),
+            kit.button("close", (b) => b.setLabel("Close")),
         ),
     );
     const pages = pageCount(stickies.length);
@@ -63,13 +64,13 @@ function list(s: PanelState, kit: RenderKit): ViewRender {
 }
 
 function detail(kit: RenderKit, sticky: StickyRow): ViewRender {
-    const container = box().addTextDisplayComponents((td) => td.setContent(`**<#${sticky.channel_id}>**`));
+    const container = box().addTextDisplayComponents((td) => td.setContent(`## <#${sticky.channel_id}>`));
     addDivider(container);
     addItems(
         container,
         [
-            { text: `**Mode:** ${modeLabel(sticky.mode)}`, button: kit.button("changeMode", (b) => b.setLabel("Change")) },
-            { text: `**Delay:** ${delayLabel(sticky.delay_seconds)}`, button: kit.button("changeDelay", (b) => b.setLabel("Change")) },
+            { text: `**Mode:** ${modeLabel(sticky.mode)}`, button: kit.button("changeMode", (b) => b.setLabel("Edit")) },
+            { text: `**Delay:** ${delayLabel(sticky.delay_seconds)}`, button: kit.button("changeDelay", (b) => b.setLabel("Edit")) },
             { text: "**Content**", button: kit.button("editContent", (b) => b.setLabel("Edit")), note: preview(sticky.content) },
         ],
         { dividers: false },
@@ -102,16 +103,16 @@ function choose(s: PanelState, kit: RenderKit, sticky: StickyRow): ViewRender {
           );
     return wrap(
         box()
-            .addTextDisplayComponents((td) => td.setContent(`**${isMode ? "Mode" : "Delay"}**`))
+            .addTextDisplayComponents((td) => td.setContent(`## ${isMode ? "Mode" : "Delay"}`))
             .addActionRowComponents(kit.row(select))
             .addActionRowComponents(kit.row(kit.button("detail", (b) => b.setLabel("Back")))),
     );
 }
 
 function pickChannel(s: PanelState, kit: RenderKit): ViewRender {
-    const container = box()
-        .addActionRowComponents(kit.row(kit.button("back", (b) => b.setLabel("← back").setStyle(ButtonStyle.Secondary))))
-        .addTextDisplayComponents((td) => td.setContent(s.eligible?.length === 0 ? "No channels available." : "**Pick a channel**"));
+    const container = box().addTextDisplayComponents((td) =>
+        td.setContent(s.eligible?.length === 0 ? "No channels available." : "## Pick a channel"),
+    );
     if (s.eligible === null) {
         container.addActionRowComponents(
             kit.row(
@@ -126,6 +127,7 @@ function pickChannel(s: PanelState, kit: RenderKit): ViewRender {
             kit.row(kit.stringSelect("channel", (m) => m.setPlaceholder("Pick a channel").addOptions(options))),
         );
     }
+    container.addActionRowComponents(kit.row(kit.button("back", (b) => b.setLabel("Back"))));
     return wrap(container);
 }
 

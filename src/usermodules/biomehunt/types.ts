@@ -8,6 +8,8 @@ export type ActivityStatus = "active" | "idle" | "inactive";
 export type BiomeCategory = "biome" | "weather" | "rare" | "event" | "admin";
 
 export type RoleJobAction = "add" | "remove";
+/** What a role is given for. A staff role needs an Administrator's approval for each (see `role-approval.service`). */
+export type RoleUse = "status" | "quota" | "badge" | "shop";
 export type QuotaRoleMode = "F" | "RW";
 
 /** A biome key (the biome badge of a biome with `hasBadge` - see `BiomeMeta`), `INFINITY_GAUNTLET` or the bot-triggered `DELETED`. */
@@ -88,6 +90,8 @@ export interface UserRow {
      * `/bh reroll` and `/owner reroll-flower` are allowed to change it once set. */
     flower: string | null;
     webhook_regenerated_at: Date | null;
+    /** When they left the server (`LEFT_AT_UNKNOWN` if nobody saw it) - `null` while they are in it. */
+    left_at: Date | null;
 }
 
 export interface UserMacroChannelRow {
@@ -100,17 +104,6 @@ export interface UserMacroChannelRow {
     created_at: Date;
     name_badges: string;
     name_renamed_at: Date | null;
-}
-
-export interface ActivityEventRow {
-    id: number;
-    user_id: number;
-    discord_message_id: string;
-    biome: string | null;
-    macro_type: string | null;
-    event_type: "started" | "ended" | null;
-    event_timestamp: Date | null;
-    received_at: Date;
 }
 
 export interface BiomeRewardRow {
@@ -287,9 +280,13 @@ export interface BiomeVoteBallotRow {
 export interface RoleJobRow {
     id: number;
     guild_id: string;
-    user_id: number;
+    /** Null once the member's profile was deleted. */
+    user_id: number | null;
+    discord_user_id: string | null;
     role_id: string;
     action: RoleJobAction;
+    /** What an "add" is for. Null on removals, and on jobs from before this was stored. */
+    role_use: RoleUse | null;
     retry_count: number;
     execute_after: Date;
     processed: boolean;
@@ -526,8 +523,6 @@ export type MemberLogEntry =
           kind: "auto_delete_paused" | "auto_delete_resumed" | "channel_set_up" | "unlinked" | "deleted_everything";
           detail: Record<string, never>;
       };
-
-export type MemberLogKind = MemberLogEntry["kind"];
 
 export type MemberLogRow = MemberLogEntry & {
     /** BIGSERIAL - pg returns it as a string. */

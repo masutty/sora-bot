@@ -41,7 +41,7 @@ export function buildSessionEndContainer(
 ): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
 
-    container.addTextDisplayComponents((td) => td.setContent(`## 🕐 Session Ended · \`${formatTime(session.duration_seconds)}\``));
+    container.addTextDisplayComponents((td) => td.setContent(`## 🕐 Session ended after \`${formatTime(session.duration_seconds)}\``));
 
     addDivider(container);
 

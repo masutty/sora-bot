@@ -1,4 +1,4 @@
-import { defineCommand } from "@/define";
+import { defineCommand, ownerGuard } from "@/define";
 import { CommandCategory } from "@/types";
 import * as limits from "../repository/limits.repository";
 import { guildUsage } from "../repository/stickies.repository";
@@ -13,7 +13,10 @@ export default defineCommand({
 
     async run(ctx) {
         await ctx.open(
-            ownerView({ limits, usage: guildUsage, guildName: (id) => ctx.client.guilds.cache.get(id)?.name ?? null }),
+            {
+                ...ownerView({ limits, usage: guildUsage, guildName: (id) => ctx.client.guilds.cache.get(id)?.name ?? null }),
+                allowed: ownerGuard,
+            },
             undefined,
             { ephemeral: true },
         );

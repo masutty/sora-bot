@@ -27,11 +27,6 @@ export async function getGuildBadgeRole(guildId: string, badge: Badge): Promise<
     return result.rows[0]?.role_id ?? null;
 }
 
-export async function hasUserBadge(userId: number, badge: Badge): Promise<boolean> {
-    const result = await query(`SELECT 1 FROM bh_user_badges WHERE user_id = $1 AND badge = $2`, [userId, badge]);
-    return (result.rowCount ?? 0) > 0;
-}
-
 /** Grants a badge if the user doesn't already have it. Returns true iff it was newly granted. */
 export async function grantUserBadge(userId: number, badge: Badge): Promise<boolean> {
     const result = await query(`INSERT INTO bh_user_badges (user_id, badge) VALUES ($1, $2) ON CONFLICT (user_id, badge) DO NOTHING`, [

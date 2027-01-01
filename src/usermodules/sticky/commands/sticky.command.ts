@@ -1,8 +1,8 @@
-import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { confirm, defineCommand, type GuildCommandContext, UserFacingError } from "@/define";
+import { ButtonStyle, ChannelType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
+import { confirm, defineCommand, type GuildCommandContext, memberGuard, UserFacingError } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
-import { accessMessage, type ChannelAccess, channelAccess } from "../services/channel-access";
+import { accessMessage, type ChannelAccess, channelAccess, isRefusedToMember } from "../services/channel-access";
 import { stickyRuntime } from "../services/runtime";
 import { type StickyService, savedLine } from "../services/sticky.service";
 import { DELAY_HINT, delayLabel, modeLabel, parseDelay, settings } from "../settings";
@@ -27,7 +27,8 @@ export function defaultStickyDeps(ctx: GuildCommandContext): StickyCommandDeps {
             const channel = ctx.guild.channels.cache.get(channelId);
             const me = ctx.guild.members.me;
             if (!channel || !me) return "not_text";
-            return channelAccess(channel, ctx.member, me);
+            // A panel stays open for a while: the member as they are now, not as they called the command.
+            return channelAccess(channel, ctx.guild.members.cache.get(ctx.user.id) ?? ctx.member, me);
         },
         channels: () =>
             [...ctx.guild.channels.cache.values()]
@@ -71,6 +72,12 @@ function requireAccess(deps: StickyCommandDeps, channelId: string): void {
     if (access !== "ok") throw new UserFacingError(accessMessage[access](channelId));
 }
 
+/** For deleting: the bot's own permissions don't matter there. */
+function requireManage(deps: StickyCommandDeps, channelId: string): void {
+    const access = deps.access(channelId);
+    if (isRefusedToMember(access)) throw new UserFacingError(accessMessage[access](channelId));
+}
+
 function requireSticky(deps: StickyCommandDeps, channelId: string): void {
     if (!deps.service.get(channelId)) throw new StickyError("This channel has no sticky.");
 }
@@ -106,6 +113,7 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
                 captureView({
                     title: `Send the sticky for <#${channelId}>.`,
                     save: async (content) => {
+                        requireAccess(deps, channelId);
                         const out = await service.create({
                             guildId: ctx.guild.id,
                             channelId,
@@ -128,6 +136,7 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
                 captureView({
                     title: `Send the new sticky for <#${channelId}>.`,
                     save: async (content) => {
+                        requireAccess(deps, channelId);
                         return savedLine(await service.editContent(channelId, content), `Sticky updated in <#${channelId}>.`);
                     },
                 }),
@@ -137,7 +146,7 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
         }
         case "delete": {
             requireSticky(deps, channelId);
-            if (deps.access(channelId) === "user_cannot_manage") throw new UserFacingError(accessMessage.user_cannot_manage(channelId));
+            requireManage(deps, channelId);
             await ctx.open(
                 confirm({
                     name: "sticky.delete",
@@ -145,7 +154,9 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
                     body: `<#${channelId}>`,
                     color: RED,
                     confirmLabel: "Delete",
+                    confirmStyle: ButtonStyle.Danger,
                     onConfirm: async () => {
+                        requireManage(deps, channelId);
                         await service.remove(channelId);
                         return EmbedFormatter.success(`Sticky deleted from <#${channelId}>.`);
                     },
@@ -156,18 +167,23 @@ export async function runSticky(ctx: GuildCommandContext, deps: StickyCommandDep
         }
         case "list": {
             await ctx.defer({ ephemeral: true });
-            await ctx.reply({ ...EmbedFormatter.plain(listText(await service.overview(ctx.guild.id))), allowedMentions: NO_PINGS });
+            const overview = await service.overview(ctx.guild.id);
+            const stickies = overview.stickies.filter((s) => deps.access(s.channel_id) !== "user_cannot_see");
+            await ctx.reply({ ...EmbedFormatter.plain(listText({ ...overview, stickies })), allowedMentions: NO_PINGS });
             return;
         }
         default: {
             await ctx.open(
-                stickyPanelView({
-                    guildId: ctx.guild.id,
-                    userId: ctx.user.id,
-                    service,
-                    access: deps.access,
-                    channels: deps.channels,
-                }),
+                {
+                    ...stickyPanelView({
+                        guildId: ctx.guild.id,
+                        userId: ctx.user.id,
+                        service,
+                        access: deps.access,
+                        channels: deps.channels,
+                    }),
+                    allowed: memberGuard(ctx.guild, PermissionFlagsBits.ManageMessages),
+                },
                 undefined,
             );
         }

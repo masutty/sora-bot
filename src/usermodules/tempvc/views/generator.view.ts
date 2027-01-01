@@ -37,9 +37,13 @@ export function generatorView(deps: GeneratorDeps): ViewDefinition<GeneratorStat
                     note: `-# Joining a generator creates a new voice channel.${warning}`,
                 },
             ]);
-            return { flags: MessageFlags.IsComponentsV2, components: [container] };
+            return {
+                flags: MessageFlags.IsComponentsV2,
+                components: [container, kit.row(kit.button("close", (b) => b.setLabel("Close")))],
+            };
         },
         on: {
+            close: (c) => c.done(),
             toggle: async ({ state }) => {
                 const { channelId, active } = state;
                 // Someone else may have changed it while this menu was open.

@@ -46,7 +46,7 @@ export function buildAnnouncementContainer(text: string, roleId: string | null =
     if (roleId) container.addTextDisplayComponents((td) => td.setContent(`<@&${roleId}>`));
     container.addTextDisplayComponents((td) => td.setContent(text));
     container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
-    container.addTextDisplayComponents((td) => td.setContent(`-# 📢 Network announcement · from: ${from}`));
+    container.addTextDisplayComponents((td) => td.setContent(`-# 📢 Network announcement from ${from}`));
     return container;
 }
 

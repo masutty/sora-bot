@@ -65,7 +65,7 @@ export const isRare = (biome: string) => getBiomeMeta(biome)?.category === "rare
 
 /** Rare biomes and merchants can also have a delayed forward. */
 export const hasDelay = (biome: string) => isRare(biome) || isMerchantTarget(biome);
-export const tabHasDelay = (tab: ForwardTab) => tab === "rare" || tab === "merchant";
+const tabHasDelay = (tab: ForwardTab) => tab === "rare" || tab === "merchant";
 
 /** The delay that "Set for all" and a new delayed forward start with. */
 export const DEFAULT_DELAY_S = settings.delayedForward.delayChoicesS.includes(30) ? 30 : settings.delayedForward.delayChoicesS[0];
@@ -126,8 +126,8 @@ function choiceRow<K extends string>(
 }
 
 const MODE_TITLES: Record<ForwardMode, string> = {
-    instant: "**Instant posts**\nPosted the moment it's found.",
-    delayed: "**Delayed posts**\nA second post, some seconds after the find.",
+    instant: "## Instant posts\nPosted the moment it's found.",
+    delayed: "## Delayed posts\nA second post, some seconds after the find.",
 };
 
 /** With the mode row and the page row this is at Discord's 40-component limit: a new row needs another one gone. */

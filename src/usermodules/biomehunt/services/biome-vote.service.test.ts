@@ -26,6 +26,7 @@ function fakeUser(overrides: Partial<UserRow> = {}): UserRow {
         xp: 0,
         flower: null,
         webhook_regenerated_at: null,
+        left_at: null,
         ...overrides,
     };
 }
@@ -82,7 +83,7 @@ function createFakeDeps(seedUsers: UserRow[] = [fakeUser()]) {
             return row;
         },
         getVoteById: async (id) => votes.get(id) ?? null,
-        getOpenVotesPastClose: async (now) => [...votes.values()].filter((v) => v.status === VoteStatus.OPEN && v.closes_at <= now),
+        getOpenVotesPastClose: async ({ now }) => [...votes.values()].filter((v) => v.status === VoteStatus.OPEN && v.closes_at <= now),
         insertBallot: async (voteId, userId, choice): Promise<BallotWriteResult> => {
             const vote = votes.get(voteId);
             if (!vote || vote.status !== VoteStatus.OPEN) return "closed";

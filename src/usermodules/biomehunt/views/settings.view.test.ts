@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
+import { NetworkStatus } from "../types";
 import { macroRoleOptions, SETTINGS_MENUS, type SettingsDeps, type SettingsInput, settingsView } from "./settings.view";
 
 const OWNER = "owner";
@@ -56,7 +57,7 @@ const baseInput = (over: Partial<SettingsInput> = {}): SettingsInput => ({
     logChannelId: null,
     roles: { active: null, idle: null, inactive: null },
     categoryIds: ["cat1"],
-    summary: { finds: [], quotas: 0, weeklyMinimumS: null, shop: { open: false, items: 0 }, flagsOn: 3 },
+    summary: { finds: [], quotas: 0, weeklyMinimumS: null, shop: { open: false, items: 0 }, flagsOn: 3, network: NetworkStatus.NONE },
     autoDelete: false,
     clearProfileOnAutoDelete: false,
     staffRoles: { admin: [], mod: [] },
@@ -73,6 +74,9 @@ function fakeDeps(
         reloaded?: SettingsInput;
         failRole?: string;
         hidden?: string[];
+        /** Another admin picked a role for the level or status while the menu was open. */
+        taken?: boolean;
+        failDelete?: boolean;
     } = {},
 ) {
     const calls: unknown[][] = [];
@@ -100,6 +104,12 @@ function fakeDeps(
         openMenu: async (menu) => void calls.push(["openMenu", menu]),
         openGuide: async () => void calls.push(["openGuide"]),
         saveStaffRoles: rec("saveStaffRoles", opts.hidden ?? []),
+        fillStaffRole: rec("fillStaffRole", opts.taken ? null : (opts.hidden ?? [])),
+        fillStatusRole: rec("fillStatusRole", !opts.taken),
+        deleteRole: async (id) => {
+            calls.push(["deleteRole", id]);
+            if (opts.failDelete) throw new Error("Missing Permissions");
+        },
         createRole: async (kind) => {
             if (opts.failRole === kind) throw new Error("Missing Permissions");
             calls.push(["createRole", kind]);
@@ -143,7 +153,7 @@ test("opens on not-ready when there's no category", async () => {
 test("overview shows each setting in plain words", async () => {
     const { fake } = await open(baseInput({ roles: { active: "r1", idle: null, inactive: null }, counterChannelId: "c9" }));
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Roles**\n🟢 <@&r1>  🟡 no role  🔴 no role");
+    expect(t).toContain("**Roles**\n🟢 <@&r1>  🟡 Not set  🔴 Not set");
     expect(t).toContain("**Macro channels**\n<#cat1>");
     expect(t).toContain("**Live counter**\n<#c9>");
     expect(t).not.toContain("A session ends");
@@ -284,7 +294,7 @@ test("counter: Refresh now updates it, and asks for a channel first when there i
 
 test("log channel row and screen", async () => {
     const { fake, calls } = await open();
-    expect(text(fake.lastPayload())).toContain("**Log channel**\nOff");
+    expect(text(fake.lastPayload())).toContain("**Log channel**\nNot set");
     await fake.emit(fake.click("edit:logs", OWNER));
     expect(text(fake.lastPayload())).toContain(
         "Where the bot posts what went wrong on this server, and every fake find. Clear the select to turn it off.",
@@ -302,7 +312,7 @@ test("log channel row and screen", async () => {
     await fake.emit(fake.click("logs", OWNER, []));
     expect(calls.at(-1)).toEqual(["clearLogChannel", GUILD]);
     await fake.emit(fake.click("back", OWNER));
-    expect(text(fake.lastPayload())).toContain("**Log channel**\nOff");
+    expect(text(fake.lastPayload())).toContain("**Log channel**\nNot set");
 });
 
 test("log channel row shows the channel", async () => {
@@ -314,7 +324,7 @@ test("reset all clears the log channel", async () => {
     const { fake } = await open(baseInput({ logChannelId: "c9" }), { reloaded: baseInput({ logChannelId: null, categoryIds: ["cat1"] }) });
     await fake.emit(fake.click("edit:advanced", OWNER));
     await submitForm(fake, "reset", { confirm: "reset" });
-    expect(text(fake.lastPayload())).toContain("**Log channel**\nOff");
+    expect(text(fake.lastPayload())).toContain("**Log channel**\nNot set");
 });
 
 test("reset needs the word reset", async () => {
@@ -417,7 +427,7 @@ test("Create them for me fills only the empty staff roles, for Discord administr
     await fake.emit(fake.click("roles:create", OWNER));
     expect(calls).toEqual([
         ["createRole", "mod"],
-        ["saveStaffRoles", "mod", ["new-mod"]],
+        ["fillStaffRole", "mod", "new-mod"],
     ]);
     expect(comp(fake.lastPayload(), "roles:create").disabled).toBe(true);
     expect(fake.notifies.at(-1)?.content).toBe("Created <@&new-mod>. The names just make them easy to find, so rename them if you like.");
@@ -434,11 +444,31 @@ test("Create them for me keeps the activity roles it made when a later one fails
     await fake.emit(fake.click("roles:create", OWNER));
     expect(calls).toEqual([
         ["createRole", "active"],
-        ["setGuildRoleForStatus", GUILD, "active", "new-active"],
+        ["fillStatusRole", "active", "new-active"],
     ]);
     expect(fake.notifies.at(-1)?.content).toContain("Created <@&new-active>.");
     expect(fake.notifies.at(-1)?.content).toContain("Manage Roles");
     expect(comp(fake.lastPayload(), "roles:create").disabled).toBe(false);
+});
+
+test("Create them for me keeps the roles another admin picked meanwhile, and deletes its own", async () => {
+    const reloaded = baseInput({ staffRoles: { admin: ["a1"], mod: ["theirs"] } });
+    const input = baseInput({ canEditStaff: true, staffRoles: { admin: ["a1"], mod: [] } });
+    const { fake, calls } = await open(input, { taken: true, reloaded });
+    await fake.emit(fake.click("edit:roles", OWNER));
+    await fake.emit(fake.click("roles:create", OWNER));
+    expect(calls).toEqual([
+        ["createRole", "mod"],
+        ["fillStaffRole", "mod", "new-mod"],
+        ["deleteRole", "new-mod"],
+    ]);
+    expect(JSON.stringify(comp(fake.lastPayload(), "staff:mod"))).toContain("theirs");
+    expect(fake.notifies.at(-1)?.content).toBe("Another admin already picked a role here, so I kept theirs.");
+
+    const stuck = await open(input, { taken: true, reloaded, failDelete: true });
+    await stuck.fake.emit(stuck.fake.click("edit:roles", OWNER));
+    await stuck.fake.emit(stuck.fake.click("roles:create", OWNER));
+    expect(stuck.fake.notifies.at(-1)?.content).toContain("I couldn't delete <@&new-mod>, which nothing uses.");
 });
 
 test("the bot's own roles carry its name and no permissions", () => {
@@ -467,11 +497,12 @@ test("the overview shows what the other menus have set, warns about blocked chan
                 weeklyMinimumS: 36000,
                 shop: { open: true, items: 5 },
                 flagsOn: 3,
+                network: NetworkStatus.NONE,
             },
         }),
     );
     const t = text(fake.lastPayload());
-    expect(t).toContain("Rares ⚠️ I can't post in <#c2>\nMerchants <#a> <#b> <#c> and 2 more\nEverything else not posted");
+    expect(t).toContain("Rares: ⚠️ I can't post in <#c2>\nMerchants: <#a> <#b> <#c> and 2 more\nEverything else: Not set");
     expect(t).toContain("**Quotas**\n1 role, weekly minimum `10h`");
     expect(t).toContain("**Shop**\nOpen, 5 items");
     expect(t).toContain("**Flags**\n3 of ");
@@ -498,4 +529,29 @@ test("opened from the guide, it only goes back there", async () => {
     const { fake } = await open(baseInput({ fromGuide: true }));
     expect(comp(fake.lastPayload(), "close").label).toBe("Back to guide");
     expect(flatten(fake.lastPayload()).some((c) => c.custom_id?.endsWith(":guide"))).toBe(false);
+});
+
+test("the overview has the Network and still fits in 40 components", async () => {
+    const { fake, calls } = await open();
+    expect(text(fake.lastPayload())).toContain("**Network**\nNot in it");
+    expect(flatten(fake.lastPayload()).filter((c) => c.type !== undefined).length).toBeLessThanOrEqual(40);
+    await fake.emit(fake.click("menu:network", OWNER));
+    expect(calls).toContainEqual(["openMenu", "network"]);
+});
+
+test("activity times under the minimum are refused, and the form says the minimum", async () => {
+    const { fake, calls } = await open(baseInput());
+    await fake.emit(fake.click("edit:advanced", OWNER));
+    for (const [values, message] of [
+        [{ gap: "4", idle: "45", inactive: "48" }, "Session gap must be at least 5 minutes."],
+        [{ gap: "5", idle: "1", inactive: "48" }, "Idle after must be at least 5 minutes."],
+        [{ gap: "5", idle: "5", inactive: "30m" }, "Inactive after must be at least 1 hour."],
+    ] as const) {
+        await submitForm(fake, "edit:activity", values);
+        expect(fake.notifies.at(-1)?.content).toBe(message);
+    }
+    expect(calls).toEqual([]);
+    expect(JSON.stringify(fake.modals.at(-1)?.spec)).toContain("The minimum is 5 minutes for the first two, and 1 hour for inactive.");
+    await submitForm(fake, "edit:activity", { gap: "5", idle: "5", inactive: "1" });
+    expect(calls).toEqual([["updateThresholds", GUILD, 300, 300, 3600]]);
 });

@@ -40,7 +40,7 @@ function listScreen(s: ManagerState, kit: RenderKit): Parts {
                     .setDisabled(s.panels.length >= settings.maxPanels),
             ),
             kit.button("onePerType", (b) => b.setLabel("One panel per type")),
-            kit.button("exit", (b) => b.setLabel(s.exitLabel)),
+            kit.button("exit", (b) => b.setLabel("Back")),
         ]),
     ];
 }
@@ -83,10 +83,10 @@ function editorScreen(s: ManagerState, kit: RenderKit): Parts {
                 b.setLabel(panel.dividers ? "Turn off" : "Turn on").setStyle(panel.dividers ? ButtonStyle.Success : ButtonStyle.Secondary),
             ),
         },
-        { text: `**Types:** ${s.entries.length}`, button: kit.button("entries", (b) => b.setLabel("Manage")) },
+        { text: `**Types:** ${s.entries.length}`, button: kit.button("entries", (b) => b.setLabel("Edit")) },
     ];
     if (panel.layout === "grouped") {
-        items.push({ text: `**Groups:** ${panel.groups.length}`, button: kit.button("groups", (b) => b.setLabel("Manage")) });
+        items.push({ text: `**Groups:** ${panel.groups.length}`, button: kit.button("groups", (b) => b.setLabel("Edit")) });
     }
     addItems(box, items, { notesBeside: true });
     addDivider(box);
@@ -141,7 +141,7 @@ function channelScreen(s: ManagerState, kit: RenderKit): Parts {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(1)
                     .setMaxValues(1)
-                    .setPlaceholder("Pick a channel");
+                    .setPlaceholder("Not set");
                 return s.channelId ? c.setDefaultChannels(s.channelId) : c;
             }),
         ),

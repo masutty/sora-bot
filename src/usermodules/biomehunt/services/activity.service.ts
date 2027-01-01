@@ -82,7 +82,7 @@ export async function transitionUser(userId: number, guildId: string, newStatus:
     };
 
     const addRoleId = roleForStatus[newStatus];
-    if (addRoleId) await enqueueRoleJob(guildId, userId, addRoleId, "add");
+    if (addRoleId) await enqueueRoleJob(guildId, userId, addRoleId, { add: "status" });
 
     for (const status of Object.keys(roleForStatus) as ActivityStatus[]) {
         if (status === newStatus) continue;

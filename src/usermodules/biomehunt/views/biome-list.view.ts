@@ -107,7 +107,7 @@ function buildListContainer(): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(LIST_ACCENT);
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `### Biomes · ${enabled} enabled · ${all.length - enabled} disabled\nNormal biome: **${formatBiomeName(getNormalBiome())}**\n-# Display name · detection name · color · duration`,
+            `## Biomes\n${enabled} enabled, ${all.length - enabled} disabled\nNormal biome: **${formatBiomeName(getNormalBiome())}**\n-# Display name, detection name, color, duration`,
         ),
     );
     for (const category of ALL_BIOME_CATEGORIES) {
@@ -241,7 +241,7 @@ export function biomeListView(
                           getAllBiomes()
                               .filter((e) => e.category === category)
                               .slice(0, MAX_DISCORD_CHOICES)
-                              .map((e) => ({ label: e.label, value: e.key, description: e.enabled ? e.key : `${e.key} · disabled` })),
+                              .map((e) => ({ label: e.label, value: e.key, description: e.enabled ? e.key : `${e.key}, disabled` })),
                       ),
                   )
                 : null;

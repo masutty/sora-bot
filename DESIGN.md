@@ -19,12 +19,11 @@ New messages use Components V2: one container with a color, and the buttons that
 | A yes or no question | `confirm` |
 | Pages | `paginate`, or `paginationRow` in your own screen |
 | Tabs | `tabs` |
-| Steps in order | `flow` |
 | Rows with a button each | `addItems` |
 
 ## Layout
 
-- The title is `### Title`, or a bold line for a small message.
+- A menu's title is `## Title`. A message's is `### Title`, or a bold line for a small one.
 - Details are bullets with a bold label. What belongs to a bullet goes right under it, with `>`:
 
   ```

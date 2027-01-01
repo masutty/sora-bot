@@ -18,7 +18,7 @@ export const QUOTA_PRESETS: QuotaPreset[] = [
     {
         key: "daily-grinder",
         label: "Daily grinder",
-        description: "Daily reward · 5h in a day → 1 day",
+        description: "Daily reward, 5h in a day → 1 day",
         mode: "F",
         targetS: 5 * 3600,
         windowH: 24,
@@ -27,7 +27,7 @@ export const QUOTA_PRESETS: QuotaPreset[] = [
     {
         key: "weekly",
         label: "Weekly",
-        description: "Live role · 20h in the last 7 days",
+        description: "Live role, 20h in the last 7 days",
         mode: "RW",
         targetS: 20 * 3600,
         windowH: 168,

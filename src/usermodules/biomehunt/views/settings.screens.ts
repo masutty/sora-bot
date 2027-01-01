@@ -11,7 +11,7 @@ import type { RenderKit, ViewRender } from "@/define";
 import { formatTime, NO_PINGS } from "@/utils/format";
 import { MENU_FLAGS } from "../constants/flags.constants";
 import type { FindGroupKey } from "../services/setup-finds.service";
-import type { ActivityStatus } from "../types";
+import { type ActivityStatus, NetworkStatus } from "../types";
 import type { Screen, SettingsState } from "./settings.view";
 
 export const STATUSES: Array<{ status: ActivityStatus; emoji: string; label: string }> = [
@@ -27,7 +27,8 @@ const NOT_READY_BLOCK =
 type Parts = Array<ContainerBuilder | ActionRowBuilder<ButtonBuilder>>;
 
 const isReady = (s: SettingsState) => s.categoryIds.length > 0;
-const roleText = (id: string | null) => (id ? `<@&${id}>` : "no role");
+const UNSET = "Not set";
+const roleText = (id: string | null) => (id ? `<@&${id}>` : UNSET);
 
 function newContainer(): { container: ContainerBuilder; divider: () => void } {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
@@ -66,7 +67,7 @@ function notReadyScreen(s: SettingsState, kit: RenderKit): Parts {
     addSetting(
         container,
         "Macro channels",
-        "No category picked.",
+        UNSET,
         kit.button("edit:channels", (b) => b.setLabel("Set up").setStyle(ButtonStyle.Primary)),
     );
     divider();
@@ -97,6 +98,12 @@ function rolesSummary(s: SettingsState): string {
         .join("\n");
 }
 
+const NETWORK_LABELS: Record<NetworkStatus, string> = {
+    [NetworkStatus.NONE]: "Not in it",
+    [NetworkStatus.PENDING]: "Waiting for approval",
+    [NetworkStatus.MEMBER]: "In it",
+};
+
 const FIND_LABELS: Record<FindGroupKey, string> = { rare: "Rares", merchant: "Merchants", rest: "Everything else" };
 /** Channels named per line; a server can have one per biome. */
 const MAX_CHANNELS = 3;
@@ -112,8 +119,8 @@ function channelList(ids: string[]): string {
 function findsSummary({ summary }: SettingsState): string {
     return summary.finds
         .map(({ key, channelIds, blocked }) => {
-            if (blocked.length > 0) return `${FIND_LABELS[key]} ⚠️ I can't post in ${channelList(blocked)}`;
-            return `${FIND_LABELS[key]} ${channelIds.length > 0 ? channelList(channelIds) : "not posted"}`;
+            if (blocked.length > 0) return `${FIND_LABELS[key]}: ⚠️ I can't post in ${channelList(blocked)}`;
+            return `${FIND_LABELS[key]}: ${channelIds.length > 0 ? channelList(channelIds) : UNSET}`;
         })
         .join("\n");
 }
@@ -144,22 +151,24 @@ function overviewScreen(s: SettingsState, kit: RenderKit): Parts {
         );
     const { shop, flagsOn } = s.summary;
     container.addTextDisplayComponents((td) => td.setContent("## Settings"));
-    add("Macro channels", s.categoryIds.length > 0 ? channelList(s.categoryIds) : "No category picked", "edit:channels");
+    add("Macro channels", s.categoryIds.length > 0 ? channelList(s.categoryIds) : UNSET, "edit:channels");
     add("Forwarding", findsSummary(s), "menu:forwarding");
     add("Roles", rolesSummary(s), "edit:roles");
-    add("Log channel", s.logChannelId ? `<#${s.logChannelId}>` : "Off", "edit:logs");
+    add("Log channel", s.logChannelId ? `<#${s.logChannelId}>` : UNSET, "edit:logs");
     divider();
     add("Quotas", quotasSummary(s), "menu:quotas");
     add("Shop", `${shop.open ? "Open" : "Closed"}, ${plural(shop.items, "item")}`, "menu:shop");
     add("Flags", `${flagsOn} of ${MENU_FLAGS.length} on`, "menu:flags");
     add("Auto-delete", autoDeleteSummary(s), "edit:autodelete");
-    add("Live counter", s.counterChannelId ? `<#${s.counterChannelId}>` : "Off", "edit:counter");
+    add("Live counter", s.counterChannelId ? `<#${s.counterChannelId}>` : UNSET, "edit:counter");
+    // With this the fullest overview is at Discord's 40 components: the next setting needs another screen.
+    add("Network", NETWORK_LABELS[s.summary.network], "menu:network");
     divider();
     addSetting(
         container,
         "Advanced",
         "Activity times, full categories and reset.",
-        kit.button("edit:advanced", (b) => b.setLabel("Open")),
+        kit.button("edit:advanced", (b) => b.setLabel("Edit")),
     );
     return [container, new ActionRowBuilder<ButtonBuilder>().addComponents(...exitButtons(s, kit))];
 }
@@ -203,7 +212,7 @@ function activityRoles(s: SettingsState, kit: RenderKit): ContainerBuilder {
         container.addActionRowComponents(
             kit.row(
                 kit.roleSelect(`role:${status}`, (r) => {
-                    r.setMinValues(0).setMaxValues(1).setPlaceholder("No role");
+                    r.setMinValues(0).setMaxValues(1).setPlaceholder(UNSET);
                     const current = s.roles[status];
                     return current ? r.setDefaultRoles(current) : r;
                 }),
@@ -220,7 +229,7 @@ function staffRoles(s: SettingsState, kit: RenderKit): ContainerBuilder {
         container.addActionRowComponents(
             kit.row(
                 kit.roleSelect(`staff:${level}`, (r) => {
-                    r.setMinValues(0).setMaxValues(25).setPlaceholder("Pick roles");
+                    r.setMinValues(0).setMaxValues(25).setPlaceholder(UNSET);
                     const current = s.staffRoles[level];
                     return current.length > 0 ? r.setDefaultRoles(...current.slice(0, 25)) : r;
                 }),
@@ -264,7 +273,7 @@ function channelsScreen(s: SettingsState, kit: RenderKit): Parts {
     container.addActionRowComponents(
         kit.row(
             kit.channelSelect("categories", (c) => {
-                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(25).setPlaceholder("Pick categories");
+                c.setChannelTypes(ChannelType.GuildCategory).setMinValues(1).setMaxValues(25).setPlaceholder(UNSET);
                 return s.categoryIds.length > 0 ? c.setDefaultChannels(...s.categoryIds.slice(0, 25)) : c;
             }),
         ),
@@ -296,14 +305,14 @@ function autoDeleteScreen(s: SettingsState, kit: RenderKit): Parts {
         container,
         "After",
         `\`${formatHours(s.deleteAfterS)}\` inactive`,
-        kit.button("ad:after", (b) => b.setLabel("Change")),
+        kit.button("ad:after", (b) => b.setLabel("Edit")),
     );
     divider();
     addSetting(
         container,
         "What it does",
         whatItDoes(s),
-        kit.button("ad:what", (b) => b.setLabel("Change")),
+        kit.button("ad:what", (b) => b.setLabel("Edit")),
     );
     return [container, backRow(kit)];
 }
@@ -322,7 +331,7 @@ function autoDeleteWhatScreen(s: SettingsState, kit: RenderKit): Parts {
                     .setDisabled(chosen),
             ),
         );
-    container.addTextDisplayComponents((td) => td.setContent("**What should auto-delete do?**"));
+    container.addTextDisplayComponents((td) => td.setContent("## What should auto-delete do?"));
     divider();
     choice("what:unlink", "Unlink", "Removes the channel. Keeps their data. Gives the Deleted?! badge.", !s.clearProfileOnAutoDelete);
     divider();
@@ -343,7 +352,7 @@ function counterScreen(s: SettingsState, kit: RenderKit): Parts {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(0)
                     .setMaxValues(1)
-                    .setPlaceholder("Pick a channel");
+                    .setPlaceholder(UNSET);
                 return s.counterChannelId ? c.setDefaultChannels(s.counterChannelId) : c;
             }),
         ),
@@ -383,7 +392,7 @@ function logsScreen(s: SettingsState, kit: RenderKit): Parts {
                 c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
                     .setMinValues(0)
                     .setMaxValues(1)
-                    .setPlaceholder("Pick a channel");
+                    .setPlaceholder(UNSET);
                 return s.logChannelId ? c.setDefaultChannels(s.logChannelId) : c;
             }),
         ),

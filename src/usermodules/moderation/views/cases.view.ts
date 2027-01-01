@@ -46,7 +46,7 @@ export function casesView(deps: CasesViewDeps): ViewDefinition<CasesViewState, v
         render: (s, kit) => {
             const lines = s.rows.map((row, i) => caseLine(row, s.page * settings.pageSize + i + 1, deps.userId === null));
             const body = lines.length === 0 ? "No cases." : lines.join("\n");
-            const payload = plainReply(`**${title}**\n-# ${s.total} ${s.total === 1 ? "case" : "cases"}\n\n${body}`);
+            const payload = plainReply(`## ${title}\n-# ${s.total} ${s.total === 1 ? "case" : "cases"}\n\n${body}`);
             const pages = pagesOf(s.total);
             return pages > 1 ? { ...payload, components: [...payload.components, paginationRow(kit, s.page, pages)] } : payload;
         },

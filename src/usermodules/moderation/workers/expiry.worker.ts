@@ -1,29 +1,27 @@
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
-import { Logger } from "@/utils/logging";
+import { createFairRunner } from "@/utils/fair-runner";
+import type { DueBatch } from "../repository/cases.repository";
+import { settings } from "../settings";
 import type { CaseRow } from "../types";
-
-const logger = new Logger("moderation.workers.expiry");
-
-export const EXPIRY_BATCH = 50;
 
 /** What a tick needs, injected so tests use neither the database nor Discord. */
 export interface ExpiryDeps {
     now(): Date;
-    dueCases(now: Date, limit: number): Promise<CaseRow[]>;
+    dueCases(batch: DueBatch): Promise<CaseRow[]>;
     expire(row: CaseRow): Promise<unknown>;
 }
 
-/** Ends every due case; one failing case is logged and never stops the rest of the batch. */
+/** Ends the due cases, a fair share per server; one failing case is logged, waits, and never stops the others. */
 export function createExpiryTick(deps: ExpiryDeps): () => Promise<void> {
+    const { perGuild, total } = settings.expiry;
+    const runner = createFairRunner({ ...settings.expiry, now: () => deps.now().getTime() });
     return async () => {
-        for (const row of await deps.dueCases(deps.now(), EXPIRY_BATCH)) {
-            try {
-                await deps.expire(row);
-            } catch (err) {
-                logger.error(err instanceof Error ? err : new Error(String(err)), { caseId: row.id });
-            }
-        }
+        await runner.run(
+            await deps.dueCases({ now: deps.now(), perGuild, total, skip: runner.skip() }),
+            (row) => ({ guildId: row.guild_id, key: row.id }),
+            (row) => deps.expire(row),
+        );
     };
 }
 

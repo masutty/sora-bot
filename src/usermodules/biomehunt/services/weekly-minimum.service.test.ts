@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
+import { createFairRunner } from "@/utils/fair-runner";
 import type { WeekActivityRow } from "../repository/weekly-minimum.repository";
+import { settings } from "../settings";
 import type { WeeklyMinimum } from "../types";
 import type { GuildLogEntry } from "./guild-log.service";
 import {
@@ -160,6 +162,18 @@ test("after the close, last week is reported once and the next close is set", as
     const lost = sweep(minimum(), { claimClose: async () => false });
     await runWeeklyMinimums(lost.deps, new Date("2026-12-26T22:00:30Z"));
     expect(lost.calls).toEqual([["report", 1]]);
+});
+
+test("a server the bot isn't in waits, so it doesn't hold a place in every batch", async () => {
+    const runner = createFairRunner(settings.queues.weeklyMinimum);
+    const { deps } = sweep(minimum(), { report: async () => null });
+    const skipped: string[][] = [];
+    deps.due = async (_now, _before, skip) => {
+        skipped.push(skip);
+        return [minimum()];
+    };
+    for (let i = 0; i < 2; i++) await runWeeklyMinimums(deps, new Date("2026-12-26T22:00:30Z"), runner);
+    expect(skipped).toEqual([[], [minimum().guild_id]]);
 });
 
 test("a report that fails to load claims nothing, so the next run tries again", async () => {

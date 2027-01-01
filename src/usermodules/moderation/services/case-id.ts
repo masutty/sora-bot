@@ -1,6 +1,6 @@
 /** No 0, O, 1, I or L, so an ID read aloud or typed from a screenshot stays unambiguous. */
 export const CASE_ID_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-export const CASE_ID_LENGTH = 7;
+const CASE_ID_LENGTH = 7;
 
 const CASE_ID_PATTERN = new RegExp(`^[${CASE_ID_ALPHABET}]{${CASE_ID_LENGTH}}$`);
 

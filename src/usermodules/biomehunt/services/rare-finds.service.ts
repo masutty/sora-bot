@@ -1,12 +1,23 @@
 import { unix } from "@/utils/format";
 import { formatBiomeName, getAllBiomes, getBiomeMeta, getBiomesByCategory } from "../constants/biomes.constants";
-import { getRareFinds } from "../repository/activity.repository";
+import { getNewestRareFinds, getRareFinds } from "../repository/activity.repository";
+import { settings } from "../settings";
 import { type ActivitySessionRow, type RareFind, VoteStatus } from "../types";
 import { findResultLabel } from "../views/vote-outcome";
 
 /** Every rare find of a user, newest first - fake ones included. */
 export function loadRareFinds(userId: number): Promise<RareFind[]> {
     return getRareFinds(userId, getBiomesByCategory("rare"));
+}
+
+/** A user's newest rare finds - fake ones included, older ones than `settings.rareFinds.history` left out. */
+export function loadNewestRareFinds(userId: number): Promise<RareFind[]> {
+    return getNewestRareFinds(userId, getBiomesByCategory("rare"), settings.rareFinds.history);
+}
+
+/** The rare finds of one session - fake ones included. */
+export function loadSessionFinds(s: Pick<ActivitySessionRow, "user_id" | "started_at" | "ended_at">): Promise<RareFind[]> {
+    return getNewestRareFinds(s.user_id, getBiomesByCategory("rare"), settings.rareFinds.history, { from: s.started_at, to: s.ended_at });
 }
 
 /** True when the find's newest vote ruled it fake (community or admin). */
@@ -79,7 +90,7 @@ export function biomeTitle(biome: string): string {
  * `finderId` adds the finder's mention after the biome; `time` is the timestamp style (`t` = time of day, `R` = relative).
  */
 export function formatFindLine(guildId: string, f: RareFind, opts: { finderId?: string; time?: "t" | "R" } = {}): string {
-    const head = [biomeTitle(f.biome), opts.finderId && `<@${opts.finderId}>`].filter(Boolean).join(" · ");
+    const head = [biomeTitle(f.biome), opts.finderId && `<@${opts.finderId}>`].filter(Boolean).join(", ");
     const macro = macroLink(guildId, f);
     const forward = forwardLink(guildId, f);
     const sub = [
@@ -88,5 +99,5 @@ export function formatFindLine(guildId: string, f: RareFind, opts: { finderId?: 
         macro && `[Macro message](${macro})`,
         forward && `[Forward](${forward})`,
     ].filter(Boolean);
-    return `- ${head}\n  -# ${sub.join(" · ")}`;
+    return `- ${head}\n  -# ${sub.join(", ")}`;
 }

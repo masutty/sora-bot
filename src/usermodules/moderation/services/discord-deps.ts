@@ -7,6 +7,7 @@ import {
     PermissionFlagsBits,
     RESTJSONErrorCodes,
 } from "discord.js";
+import { handOutProblem } from "@/define";
 import { cut } from "@/utils/format";
 import { giveRoleProblem, hierarchyRefusal } from "@/utils/member-hierarchy";
 import { type CaseDiscord, GUILD_NOT_CACHED } from "./case.service";
@@ -96,7 +97,9 @@ export function createDiscordDeps(client: Client): CaseDiscord {
             if (!me || !actor) return "I'm not in that server.";
             const role = guild.roles.cache.get(roleId) ?? (await guild.roles.fetch(roleId).catch(() => null));
             const problem = giveRoleProblem({ id: guildId, ownerId: guild.ownerId }, me, actor, role);
-            if (problem) return problem;
+            // This module's rule for an Administrator ranks below the role is stricter, so both are asked.
+            const refusal = problem ?? (await handOutProblem(guild, moderatorId, roleId));
+            if (refusal) return refusal;
             if ((await memberOf(guild, userId))?.roles.cache.has(roleId)) return "That member already has the role.";
             return null;
         },

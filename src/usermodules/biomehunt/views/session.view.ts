@@ -2,7 +2,7 @@ import { ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js
 import { type CommandContext, defineView, type HandlerContext, type ViewDefinition, type ViewPayload } from "@/define";
 import { EmbedFormatter, formatCodeblock, formatTime, NO_PINGS, unix } from "@/utils/format";
 import { getBiomeCountsInRange, getSessionInGuild } from "../repository/activity.repository";
-import { findsInSession, formatFindLine, loadRareFinds } from "../services/rare-finds.service";
+import { formatFindLine, loadSessionFinds } from "../services/rare-finds.service";
 import type { ActivitySessionRow, RareFind } from "../types";
 import { ansiBiomeLine } from "./session-end.view";
 
@@ -46,7 +46,7 @@ export function buildSessionContainer(input: SessionViewInput): ContainerBuilder
 
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            `## Session \`#${session.id}\` · \`${formatTime(session.duration_seconds)}\`\n<@${discordUserId}> · <t:${unix(session.started_at)}:f> → <t:${unix(session.ended_at)}:t>`,
+            `## Session \`#${session.id}\`, \`${formatTime(session.duration_seconds)}\`\n<@${discordUserId}> <t:${unix(session.started_at)}:f> → <t:${unix(session.ended_at)}:t>`,
         ),
     );
     addDivider(container);
@@ -86,11 +86,11 @@ export async function loadSessionInput(guildId: string, sessionId: number): Prom
     const row = await getSessionInGuild(guildId, sessionId);
     if (!row) return null;
     const { discord_user_id: discordUserId, ...session } = row;
-    const [allFinds, biomes] = await Promise.all([
-        loadRareFinds(session.user_id),
+    const [finds, biomes] = await Promise.all([
+        loadSessionFinds(session),
         getBiomeCountsInRange(session.user_id, session.started_at, session.ended_at),
     ]);
-    return { guildId, session, discordUserId, finds: findsInSession(allFinds, session), biomes };
+    return { guildId, session, discordUserId, finds, biomes };
 }
 
 /**
