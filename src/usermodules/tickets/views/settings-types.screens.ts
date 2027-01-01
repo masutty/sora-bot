@@ -5,7 +5,6 @@ import type { LiveType } from "../services/live";
 import { settings } from "../settings";
 import type { MentionMode, Question, TypeRow } from "../types";
 import { NOT_SET } from "./limits";
-import { colorLabel } from "./settings.input";
 import {
     addWarnings,
     backRow,
@@ -45,14 +44,13 @@ function typeList(s: SettingsState, kit: RenderKit): ViewRender {
     const container = box();
     headline(container, `## Ticket types (${s.types.length}/${settings.maxTypes})`);
     if (shown.length === 0) container.addTextDisplayComponents((td) => td.setContent("No types yet."));
+    const asked = (t: TypeRow) => (t.questions.length > 0 ? ` \`📝 ${t.questions.length}\`` : "");
     addItems(
         container,
         shown.map((t, i) => ({
-            text: `**${typeTitle(t)}:** ${status(t.enabled)}`,
+            text: `- **${typeTitle(t)}**\n> ${status(t.enabled)}${asked(t)}`,
             button: button(kit, `open:${i}`, "Edit"),
-            note: t.description ? note(t.description) : undefined,
         })),
-        COMPACT,
     );
     const row = backRow(
         kit,
@@ -68,37 +66,17 @@ function typeList(s: SettingsState, kit: RenderKit): ViewRender {
     return pages > 1 ? wrap(container, paginationRow(kit, s.page, pages) as never, row) : wrap(container, row);
 }
 
+/** What is edited often. The rest is in `typeMore`. */
 function typeEditor(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
-    const index = s.types.findIndex((x) => x.id === t.id);
     const container = box(t.color);
-    headline(container, `## ${typeTitle(t)}`);
-    container.addTextDisplayComponents((td) =>
-        td.setContent(
-            [
-                `- **Status:** ${status(t.enabled)}`,
-                `- **Description:** ${t.description ?? "None"}`,
-                `- **Color:** ${colorLabel(t.color)}`,
-            ].join("\n"),
-        ),
+    headline(container, t.description ? `## ${typeTitle(t)}\n${t.description}` : `## ${typeTitle(t)}`);
+    const flip = kit.button("enabled", (b) =>
+        b.setLabel(t.enabled ? "Disable" : "Enable").setStyle(t.enabled ? ButtonStyle.Danger : ButtonStyle.Success),
     );
+    addItems(container, [{ text: `**Status:** ${status(t.enabled)}`, button: flip }]);
     addDivider(container);
     const items: Item[] = [
         { text: "**Details**", button: button(kit, "details", "Edit"), note: note("Name, emoji, description and color.") },
-        {
-            text: `**Staff roles:** ${t.lostStaff ? NOT_SET : roles(t.staff_role_ids, "General staff")}`,
-            button: button(kit, "typeRoles", "Edit"),
-            note: note("Who handles these tickets; the general staff when empty."),
-        },
-        {
-            text: `**Category:** ${typeCategory(t)}`,
-            button: button(kit, "typeCategoryOpen", "Edit"),
-            note: note("Where these tickets are created."),
-        },
-        {
-            text: `**Author permissions:** ${t.author_perms ? "Custom" : "Server default"}`,
-            button: button(kit, "typePermsOpen", "Edit"),
-            note: note("What the author can do in these tickets."),
-        },
         {
             text: `**Questions:** ${t.questions.length} of ${settings.maxQuestions}`,
             button: button(kit, "questions", "Edit"),
@@ -116,20 +94,46 @@ function typeEditor(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
         },
     ];
     addItems(container, items, COMPACT);
+    addDivider(container);
+    const more = note("Staff roles, category, permissions, order and delete.");
+    addItems(container, [{ text: "**More options**", button: button(kit, "typeMore", "Open"), note: more }], COMPACT);
+    addWarnings(container, s.warnings);
+    return wrap(container, kit.row(button(kit, "types", "Back")));
+}
+
+function typeMore(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
+    const index = s.types.findIndex((x) => x.id === t.id);
+    const container = box(t.color);
+    headline(container, `## ${typeTitle(t)}: more options`);
+    const items: Item[] = [
+        {
+            text: `**Staff roles:** ${t.lostStaff ? NOT_SET : roles(t.staff_role_ids, "General staff")}`,
+            button: button(kit, "typeRoles", "Edit"),
+            note: note("Who handles these tickets; the general staff when empty."),
+        },
+        {
+            text: `**Category:** ${typeCategory(t)}`,
+            button: button(kit, "typeCategoryOpen", "Edit"),
+            note: note("Where these tickets are created."),
+        },
+        {
+            text: `**Author permissions:** ${t.author_perms ? "Custom" : "Server default"}`,
+            button: button(kit, "typePermsOpen", "Edit"),
+            note: note("What the author can do in these tickets."),
+        },
+    ];
+    addItems(container, items, COMPACT);
     addWarnings(container, s.warnings);
     addDivider(container);
     container.addActionRowComponents(
         kit.row(
-            kit.button("enabled", (b) =>
-                b.setLabel(t.enabled ? "Disable" : "Enable").setStyle(t.enabled ? ButtonStyle.Danger : ButtonStyle.Success),
-            ),
-            button(kit, "duplicate", "Duplicate"),
             kit.button("moveUp", (b) => b.setLabel("Move up").setDisabled(index <= 0)),
             kit.button("moveDown", (b) => b.setLabel("Move down").setDisabled(index === s.types.length - 1)),
+            button(kit, "duplicate", "Duplicate"),
             kit.button("delete", (b) => b.setLabel("Delete").setStyle(ButtonStyle.Danger)),
         ),
     );
-    return wrap(container, kit.row(button(kit, "types", "Back")));
+    return wrap(container, backRow(kit, "type"));
 }
 
 function staffRoles(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
@@ -152,7 +156,7 @@ function staffRoles(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
         container,
         backRow(
             kit,
-            "type",
+            "typeMore",
             kit.button("staffDefault", (b) => b.setLabel("Use general staff").setDisabled(!usesOwn)),
         ),
     );
@@ -175,7 +179,7 @@ function category(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
         container,
         backRow(
             kit,
-            "type",
+            "typeMore",
             kit.button("categoryDefault", (b) => b.setLabel("Use server default").setDisabled(!t.category_id)),
         ),
     );
@@ -190,7 +194,7 @@ function typePerms(s: SettingsState, kit: RenderKit, t: TypeRow): ViewRender {
         container,
         backRow(
             kit,
-            "type",
+            "typeMore",
             kit.button("permsDefault", (b) => b.setLabel("Use server default").setDisabled(!t.author_perms)),
         ),
     );
@@ -300,6 +304,8 @@ export function renderTypeScreens(s: SettingsState, kit: RenderKit): ViewRender 
     switch (s.screen) {
         case "type":
             return typeEditor(s, kit, t);
+        case "typeMore":
+            return typeMore(s, kit, t);
         case "typeRoles":
             return staffRoles(s, kit, t);
         case "typeCategory":
