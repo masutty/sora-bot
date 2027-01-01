@@ -907,6 +907,20 @@ CREATE TABLE IF NOT EXISTS bh_role_approvals (
 ALTER TABLE bh_role_jobs ADD COLUMN IF NOT EXISTS role_use VARCHAR(10);
 `;
 
+/** Problems of a server that couldn't be posted in its log channel. Rows without a key never conflict. */
+export const HELD_LOGS = `
+CREATE TABLE IF NOT EXISTS bh_held_logs (
+    id         SERIAL PRIMARY KEY,
+    guild_id   VARCHAR(20) NOT NULL REFERENCES bh_guilds(guild_id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    footer     TEXT,
+    dedup_key  TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (guild_id, dedup_key)
+);
+`;
+
 /** Role jobs by Discord id: one that takes a role back must outlive the profile it came from. */
 export const ROLE_JOBS_OUTLIVE_PROFILE = `
 ALTER TABLE bh_role_jobs ADD COLUMN IF NOT EXISTS discord_user_id VARCHAR(20);

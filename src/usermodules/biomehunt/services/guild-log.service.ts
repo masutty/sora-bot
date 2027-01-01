@@ -4,6 +4,8 @@ import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { currentTrace, errorIdLine, newTraceRef, runWithTrace } from "@/utils/trace";
 import { getOrCreateGuildConfig } from "../repository/guilds.repository";
+import { holdLog, type NewHeldLog } from "../repository/held-logs.repository";
+import { settings } from "../settings";
 import { BiomeHuntError } from "../types";
 
 const logger = new Logger("biomehunt.services.guild-log");
@@ -24,6 +26,8 @@ export interface GuildLogEntry {
 export interface GuildLogDeps {
     getLogChannelId(guildId: string): Promise<string | null>;
     send(channelId: string, payload: MessageCreateOptions): Promise<void>;
+    /** Keeps an entry that couldn't be posted, for `/admin logs`. */
+    hold(guildId: string, entry: NewHeldLog): Promise<void>;
 }
 
 const ACCENTS: Record<GuildLogKind, number> = { warning: 0xf0b232, error: 0xda373c, fake: 0xda373c, report: 0x5865f2 };
@@ -47,6 +51,7 @@ function defaultGuildLogDeps(client: BotClient): GuildLogDeps {
             }
             await channel.send(payload);
         },
+        hold: (guildId, entry) => holdLog(guildId, entry, settings.heldLogs.perGuild),
     };
 }
 
@@ -59,9 +64,23 @@ function buildPayload(entry: GuildLogEntry): MessageCreateOptions {
     return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: NO_PINGS };
 }
 
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** Only problems: fake finds and reports have their own menus, and would push the problems out. */
+async function hold(guildId: string, entry: GuildLogEntry, deps: GuildLogDeps): Promise<void> {
+    if (entry.kind !== "warning" && entry.kind !== "error") return;
+    const { titleChars, bodyChars } = settings.heldLogs;
+    await deps.hold(guildId, {
+        title: cut(entry.title, titleChars),
+        body: cut(entry.body, bodyChars),
+        footer: entry.footer ?? null,
+        dedupKey: entry.dedupKey ?? null,
+    });
+}
+
 /**
- * Posts a problem to the server's log channel, if one is set. Never throws: a failed post is
- * logged to the console and dropped, so callers can fire it without a try/catch.
+ * Posts a problem to the server's log channel, or keeps it for `/admin logs` when there is none or it can't be
+ * posted. Never throws: a failure is logged to the console, so callers can fire it without a try/catch.
  */
 export async function guildLog(
     client: BotClient,
@@ -71,10 +90,18 @@ export async function guildLog(
 ): Promise<void> {
     try {
         const channelId = await deps.getLogChannelId(guildId);
-        if (!channelId) return;
+        if (!channelId) {
+            await hold(guildId, entry, deps);
+            return;
+        }
         const key = entry.dedupKey ? dedupId(guildId, entry.dedupKey) : null;
         if (key && posted.has(key)) return;
-        await deps.send(channelId, buildPayload(entry));
+        try {
+            await deps.send(channelId, buildPayload(entry));
+        } catch (err) {
+            await hold(guildId, entry, deps);
+            throw err;
+        }
         if (key) posted.add(key);
     } catch (err) {
         logger.warn(`Could not post to the log channel of ${guildId}`, { error: err instanceof Error ? err.message : String(err) });

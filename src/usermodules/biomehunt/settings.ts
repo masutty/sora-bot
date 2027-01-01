@@ -78,6 +78,12 @@ export const settings = {
         /** A member can regenerate their macro webhook once in this window. */
         regenerationCooldownS: 24 * 3600,
     },
+    heldLogs: {
+        /** Problems kept for `/admin logs` while a server has no log channel that works. */
+        perGuild: 50,
+        titleChars: 100,
+        bodyChars: 500,
+    },
     macroLog: {
         /** A macro the bot doesn't know is logged once per channel in this time, cut to `maxChars`. */
         unknownEveryMs: 60 * 60_000,

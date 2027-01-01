@@ -297,7 +297,7 @@ test("log channel row and screen", async () => {
     expect(text(fake.lastPayload())).toContain("**Log channel**\nNot set");
     await fake.emit(fake.click("edit:logs", OWNER));
     expect(text(fake.lastPayload())).toContain(
-        "Where the bot posts what went wrong on this server, and every fake find. Clear the select to turn it off.",
+        "Where the bot posts what went wrong on this server, and every fake find. Clear the select to turn it off: `/admin logs` then keeps the last 50 problems.",
     );
     await fake.emit(fake.click("logs:test", OWNER));
     expect(fake.notifies.at(-1)?.content).toBe("Pick a channel first.");

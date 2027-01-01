@@ -9,6 +9,17 @@ export type BiomeCategory = "biome" | "weather" | "rare" | "event" | "admin";
 
 export type RoleJobAction = "add" | "remove";
 /** What a role is given for. A staff role needs an Administrator's approval for each (see `role-approval.service`). */
+/** A log entry kept because it couldn't be posted, see `guildLog`. */
+export interface HeldLogRow {
+    id: number;
+    guild_id: string;
+    title: string;
+    body: string;
+    footer: string | null;
+    dedup_key: string | null;
+    created_at: Date;
+}
+
 export type RoleUse = "status" | "quota" | "badge" | "shop";
 export type QuotaRoleMode = "F" | "RW";
 

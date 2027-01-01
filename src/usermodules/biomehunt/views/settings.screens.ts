@@ -383,7 +383,7 @@ function logsScreen(s: SettingsState, kit: RenderKit): Parts {
     const { container } = newContainer();
     container.addTextDisplayComponents((td) =>
         td.setContent(
-            "## Log channel\nWhere the bot posts what went wrong on this server, and every fake find. Clear the select to turn it off.",
+            "## Log channel\nWhere the bot posts what went wrong on this server, and every fake find. Clear the select to turn it off: `/admin logs` then keeps the last 50 problems.",
         ),
     );
     container.addActionRowComponents(

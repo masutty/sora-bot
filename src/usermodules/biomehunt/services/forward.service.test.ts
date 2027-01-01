@@ -353,6 +353,7 @@ test("forward send failure logs a warning once", async () => {
     const posted: string[] = [];
     const logDeps: GuildLogDeps = {
         getLogChannelId: async () => "log-channel",
+        hold: async () => {},
         send: async (_channelId, payload) => {
             posted.push(JSON.stringify(payload));
         },

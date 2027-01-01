@@ -15,6 +15,7 @@ import { forStaff, STAFF_ACCESS, staffAccess, staffLevel } from "../services/sta
 import { type Badge, BiomeHuntError } from "../types";
 import { defaultFlagsDeps, flagsView } from "../views/flags.view";
 import { defaultForwardsDeps, forwardsView } from "../views/forwards.view";
+import { heldLogsView } from "../views/held-logs.view";
 import { defaultLinkCategoryDeps, linkCategoryView } from "../views/link-category.view";
 import { defaultLinkChannelDeps, linkChannelView } from "../views/link-channel.view";
 import { openMemberAdmin, resolveTarget } from "../views/member-admin.open";
@@ -124,6 +125,7 @@ export default defineCommand({
         .addSubcommand((s) => s.setName("shop").setDescription("Sell roles and items for Seeds."))
         .addSubcommand((s) => s.setName("forwarding").setDescription("Where finds get posted, instantly and after a delay."))
         .addSubcommand((s) => s.setName("settings").setDescription("See and change how the bot is set up on this server."))
+        .addSubcommand((s) => s.setName("logs").setDescription("Problems the bot couldn't post in the log channel."))
         .addSubcommandGroup((g) =>
             g
                 .setName("badges")
@@ -257,6 +259,12 @@ export default defineCommand({
         if (routeKey === "settings") {
             await ctx.defer();
             await ctx.open(settingsFor(ctx.client, ctx.guild), await loadSettingsInput(ctx.guild, ctx.user.id));
+            return;
+        }
+
+        if (routeKey === "logs") {
+            await ctx.defer();
+            await ctx.open(forStaff(ctx.guild, "admin", heldLogsView()), { guildId: ctx.guild.id });
             return;
         }
 

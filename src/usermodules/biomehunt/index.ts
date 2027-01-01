@@ -24,6 +24,7 @@ import { webhookComponent } from "./components/webhook.component";
 import { sendWelcome, welcomeComponent } from "./components/welcome.component";
 import {
     BIOMEHUNT_SCHEMA,
+    HELD_LOGS,
     HERBARIUM_BACKFILL,
     INFINITY_BADGE_BACKFILL,
     LEFT_AT_SCHEMA,
@@ -104,6 +105,7 @@ export default defineCog({
         ROLE_JOBS_OUTLIVE_PROFILE,
         NETWORK_OWNER_NOTICE,
         ROLE_APPROVALS,
+        HELD_LOGS,
     ],
 
     workers: [
