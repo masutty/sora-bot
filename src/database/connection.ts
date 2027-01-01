@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 import { Logger } from "@/utils/logging";
 import { config } from "../config";
+import { traced, tracedClient } from "./query-error";
 
 const logger = new Logger("core.database");
 
@@ -61,7 +62,7 @@ function currentPool(): Pool {
  * Uses $1, $2... for params (native protection against SQL injection).
  */
 export async function query<T extends QueryResultRow = QueryResultRow>(sql: string, params?: unknown[]): Promise<QueryResult<T>> {
-    return currentPool().query<T>(sql, params);
+    return traced(sql, () => currentPool().query<T>(sql, params));
 }
 
 /**
@@ -73,7 +74,7 @@ export async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Pr
 
     try {
         await client.query("BEGIN");
-        const result = await fn(client);
+        const result = await fn(tracedClient(client));
         await client.query("COMMIT");
         return result;
     } catch (err) {
