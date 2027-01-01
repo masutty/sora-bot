@@ -35,4 +35,22 @@ CREATE TABLE IF NOT EXISTS bt_settings (
     interval_minutes INT NOT NULL DEFAULT 5,
     last_round_at    TIMESTAMPTZ
 );
+
+ALTER TABLE bt_guilds ADD COLUMN IF NOT EXISTS posting BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE bt_guilds ADD COLUMN IF NOT EXISTS defaults_added BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- The interval could once be as low as 1 minute.
+UPDATE bt_settings SET interval_minutes = 5 WHERE interval_minutes < 5;
+`;
+
+/**
+ * Servers from before the default badges keep the list they chose.
+ * Never edit this: a changed migration runs again, and would skip the defaults in newer servers.
+ */
+export const BADGE_TRACKER_DEFAULTS_BACKFILL = `
+INSERT INTO bt_guilds (guild_id, defaults_added)
+SELECT guild_id, TRUE FROM bt_subscriptions
+UNION
+SELECT guild_id, TRUE FROM bt_guilds
+ON CONFLICT (guild_id) DO UPDATE SET defaults_added = TRUE;
 `;

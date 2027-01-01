@@ -22,7 +22,7 @@ export interface BadgeTrackerDeps {
 
 export function defaultBadgeTrackerDeps(ctx: GuildCommandContext): BadgeTrackerDeps {
     return {
-        config: defaultTrackerConfig(),
+        config: defaultTrackerConfig(ctx.client),
         postStatus: (channelId) => postStatus(ctx.client, ctx.guild.id, channelId),
         canMention: (roleId) => canMention(ctx.guild, roleId),
         send: (channelId, payload) => sendPost(ctx.client, channelId, payload),
@@ -88,14 +88,6 @@ export function buildBadgeTrackerOptions() {
                 .setName("test")
                 .setDescription("Post a test card for each tracked badge, without pings.")
                 .addStringOption((o) => o.setName("id").setDescription("Only this badge (ID or roblox.com/badges link)")),
-        )
-        .addSubcommand((s) =>
-            s
-                .setName("interval")
-                .setDescription("Set how often badges are checked.")
-                .addIntegerOption((o) =>
-                    o.setName("minutes").setDescription("Minutes between checks (1-60)").setMinValue(1).setMaxValue(60).setRequired(true),
-                ),
         );
 }
 
@@ -151,11 +143,13 @@ export async function runBadgeTracker(ctx: GuildCommandContext, deps: BadgeTrack
 
     if (sub === "settings") {
         await ctx.defer();
-        await ctx.open(trackerSettingsView(defaultTrackerViewDeps(ctx.client, ctx.guild)), undefined);
+        await config.ensureDefaults(guildId);
+        await ctx.open(trackerSettingsView(defaultTrackerViewDeps(ctx.client, ctx.guild, ctx.user.id)), undefined);
         return;
     }
 
     await ctx.defer({ ephemeral: true });
+    await config.ensureDefaults(guildId);
 
     switch (sub) {
         case "add": {
@@ -223,12 +217,6 @@ export async function runBadgeTracker(ctx: GuildCommandContext, deps: BadgeTrack
             await ctx.reply(await sendTests(guildId, ctx.args.getString("id"), deps));
             return;
         }
-        case "interval": {
-            const minutes = ctx.args.getInteger("minutes", true);
-            await config.setIntervalMinutes(minutes);
-            await ctx.reply(quietSuccess(`Badges are checked every ${minutes} minutes.`));
-            return;
-        }
     }
 }
 
@@ -236,7 +224,7 @@ export default defineCommand({
     name: "badgetracker",
     description: "Track Roblox badges and post when someone earns them.",
     category: CommandCategory.ADMIN,
-    botOwnerOnly: true,
+    adminOnly: true,
     guildOnly: true,
     options: buildBadgeTrackerOptions(),
 

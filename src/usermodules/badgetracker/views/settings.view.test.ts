@@ -71,6 +71,8 @@ interface Setup {
     badges?: GuildBadgeRow[];
     channelId?: string | null;
     minutes?: number;
+    posting?: boolean;
+    isBotOwner?: boolean;
     status?: PostStatus;
     mentionable?: boolean;
     previewError?: string;
@@ -78,13 +80,24 @@ interface Setup {
 
 function fakeDeps(setup: Setup = {}) {
     const calls: unknown[][] = [];
-    const data = { badges: [...(setup.badges ?? [])], channelId: setup.channelId ?? null, minutes: setup.minutes ?? 5 };
+    const data = {
+        badges: [...(setup.badges ?? [])],
+        channelId: setup.channelId ?? null,
+        minutes: setup.minutes ?? 5,
+        posting: setup.posting ?? true,
+    };
     const overview = async (): Promise<TrackerOverview> => ({
         channelId: data.channelId,
+        posting: data.posting,
         intervalMinutes: data.minutes,
         badges: data.badges,
     });
     const config: TrackerConfig = {
+        ensureDefaults: async () => {},
+        setPosting: async (_g, on) => {
+            calls.push(["setPosting", on]);
+            data.posting = on;
+        },
         previewBadge: async (_g, raw) => {
             calls.push(["previewBadge", raw]);
             if (setup.previewError) throw new BadgeTrackerError(setup.previewError);
@@ -123,7 +136,7 @@ function fakeDeps(setup: Setup = {}) {
         },
         setIntervalMinutes: async (minutes) => {
             calls.push(["setIntervalMinutes", minutes]);
-            if (minutes < 1 || minutes > 60) throw new BadgeTrackerError("The interval must be between 1 and 60 minutes.");
+            if (minutes < 5 || minutes > 60) throw new BadgeTrackerError("The interval must be between 5 and 60 minutes.");
             data.minutes = minutes;
         },
         getOverview: overview,
@@ -133,6 +146,7 @@ function fakeDeps(setup: Setup = {}) {
         config,
         postStatus: () => setup.status ?? "ok",
         canMention: () => setup.mentionable ?? true,
+        isBotOwner: setup.isBotOwner ?? true,
     };
     return { deps, calls, data };
 }
@@ -167,7 +181,7 @@ test("overview matches the mock copy", async () => {
     expect(t).toContain("**Badge Tracker**\nPosts in the channel below when a tracked badge gets new awards.");
     expect(t).toContain("**Channel**");
     expect(t).toContain("**Check interval**\nEvery 5 minutes, for all servers");
-    expect(t).toContain("**Badges** (7 of 25)");
+    expect(t).toContain("**Badges** (7 of 10)");
     expect(t).toContain("**Glitch Hunter**\n-# 1 · pings <@&r1>");
     expect(t).toContain("**Dreamspace Visitor**\n-# 2 · no ping");
     expect(t).toContain("**Cyberspace**\n-# 3 · ⚠️ deleted on Roblox");
@@ -188,7 +202,7 @@ test("first run shows the empty copy and no pagination", async () => {
     const { fake } = await open();
     const t = text(fake.lastPayload());
     expect(t).toContain("**Badges**\nNo badges yet. Add one with its ID or its Roblox link.");
-    expect(t).not.toContain("of 25");
+    expect(t).not.toContain("of 10");
     expect(keys(fake.lastPayload())).not.toContain("next");
 });
 
@@ -229,7 +243,7 @@ test("add flow: modal, preview copy, pick a role, track", async () => {
     await fake.emit(fake.click("track", OWNER));
     expect(calls.at(-1)).toEqual(["trackBadge", "900", "r5"]);
     expect(text(fake.lastPayload())).toContain("**Fresh Badge**\n-# 900 · pings <@&r5>");
-    expect(text(fake.lastPayload())).toContain("**Badges** (1 of 25)");
+    expect(text(fake.lastPayload())).toContain("**Badges** (1 of 10)");
 });
 
 test("cancel returns to the overview without saving", async () => {
@@ -370,7 +384,7 @@ test("remove: confirm then back to the overview without the badge", async () => 
     await fake.emit(fake.click("yes", OWNER));
     expect(calls).toEqual([["removeBadge", "1"]]);
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Badges** (1 of 25)");
+    expect(t).toContain("**Badges** (1 of 10)");
     expect(t).not.toContain("**A**");
 });
 
@@ -396,7 +410,7 @@ test("interval form is prefilled and saves", async () => {
     const spec = fake.modals.at(-1)?.spec;
     expect(spec?.title).toBe("Check interval");
     expect(spec?.text).toBe("How often every tracked badge is checked. This applies to all servers.");
-    expect(spec?.fields[0]).toMatchObject({ key: "minutes", label: "Minutes (1-60)", value: "7" });
+    expect(spec?.fields[0]).toMatchObject({ key: "minutes", label: "Minutes (5-60)", value: "7" });
     expect(calls).toEqual([["setIntervalMinutes", 10]]);
     expect(text(fake.lastPayload())).toContain("Every 10 minutes, for all servers");
 });
@@ -404,20 +418,51 @@ test("interval form is prefilled and saves", async () => {
 test("an interval of 0 notifies and keeps the old value", async () => {
     const { fake } = await open({ minutes: 7 });
     await submitForm(fake, "interval", { minutes: "0" });
-    expect(fake.notifies.at(-1)?.content).toBe("The interval must be between 1 and 60 minutes.");
+    expect(fake.notifies.at(-1)?.content).toBe("The interval must be between 5 and 60 minutes.");
     expect(text(fake.lastPayload())).toContain("Every 7 minutes, for all servers");
 });
 
 test("the read-only overview lists the badges with no controls", () => {
     const reply = renderOverviewReadOnly(
-        { channelId: "c1", intervalMinutes: 1, badges: [badge("1", "A", { ping_role_id: "r1" }), badge("2", "B")] },
+        { channelId: "c1", posting: false, intervalMinutes: 1, badges: [badge("1", "A", { ping_role_id: "r1" }), badge("2", "B")] },
         "no_permission",
     );
     const t = text({ components: reply.components } as ViewPayload);
     expect(t).toContain("<#c1>");
+    expect(t).toContain("**Posting**\nOff, nothing is sent");
     expect(t).toContain("Every 1 minute, for all servers");
     expect(t).toContain("**A**\n-# 1 · pings <@&r1>");
     expect(t).toContain("I can't post in <#c1>");
     expect(keys({ components: reply.components } as ViewPayload)).toEqual([]);
     expect(reply.allowedMentions).toEqual({ parse: [] });
+});
+
+test("posting turns off and on again", async () => {
+    const { fake, calls } = await open({ channelId: "c1" });
+    expect(text(fake.lastPayload())).toContain("**Posting**\nOn");
+    await fake.emit(fake.click("posting", OWNER));
+    expect(text(fake.lastPayload())).toContain("**Posting**\nOff, nothing is sent");
+    expect(labels(fake.lastPayload())).toContain("Turn on");
+    await fake.emit(fake.click("posting", OWNER));
+    expect(calls).toEqual([
+        ["setPosting", false],
+        ["setPosting", true],
+    ]);
+});
+
+test("posting without a channel says what is missing", async () => {
+    const { fake } = await open();
+    expect(text(fake.lastPayload())).toContain("On, but pick a channel first");
+});
+
+test("an administrator sees the interval but can't change it", async () => {
+    const { fake } = await open({ isBotOwner: false });
+    expect(text(fake.lastPayload())).toContain("Every 5 minutes, for all servers");
+    expect(keys(fake.lastPayload())).not.toContain("interval");
+});
+
+test("a default badge has its own color", async () => {
+    const { fake } = await open({ badges: [badge("1896511924362574", "The Stigma"), badge("2", "B")] });
+    await fake.emit(fake.click("edit:0", OWNER));
+    expect(text(fake.lastPayload())).toContain("Default (#FE0000)");
 });

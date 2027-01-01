@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { type BadgeRow, BadgeTrackerError, type GuildBadgeRow, type RobloxBadge } from "../types";
+import type { AddResult, NewSubscription } from "../repository/subscriptions.repository";
+import { BadgeTrackerError, type GuildBadgeRow, type RobloxBadge } from "../types";
 import type { BadgeFetchResult } from "./roblox.client";
 import { createTrackerConfig, type TrackerConfigDeps } from "./tracker-config.service";
 
@@ -28,11 +29,10 @@ function guildRow(id: string, over: Partial<GuildBadgeRow> = {}): GuildBadgeRow 
 
 interface Setup {
     subs?: GuildBadgeRow[];
-    stored?: string[];
-    totalBadges?: number;
+    botFull?: boolean;
+    addResult?: AddResult;
     fetch?: BadgeFetchResult;
     icons?: Map<string, string>;
-    maxBadges?: number;
     guildCount?: number;
     channel?: string | null;
 }
@@ -43,14 +43,16 @@ function make(setup: Setup = {}) {
     const log = {
         fetchBadge: 0,
         fetchIcons: [] as string[][],
-        upserts: [] as unknown[],
+        adds: [] as NewSubscription[],
+        fullChecks: [] as unknown[][],
         intervals: [] as number[],
         descriptions: [] as (string | null)[],
         colors: [] as (number | null)[],
     };
     const deps: TrackerConfigDeps = {
         now: () => NOW,
-        maxBadges: setup.maxBadges ?? 200,
+        maxBadges: 200,
+        guildIds: () => [G, "guild-2"],
         roblox: {
             async fetchBadge(id) {
                 log.fetchBadge++;
@@ -62,15 +64,12 @@ function make(setup: Setup = {}) {
             },
         },
         repo: {
-            async getBadge(id) {
-                return (setup.stored ?? []).includes(id) ? ({ badge_id: id } as BadgeRow) : null;
+            async isBotFull(...args) {
+                log.fullChecks.push(args);
+                return setup.botFull ?? false;
             },
-            async countBadges() {
-                return setup.totalBadges ?? 0;
-            },
-            async upsertBadge(b, icon, now) {
-                calls.push("upsert");
-                log.upserts.push({ b, icon, now });
+            async addDefaultBadges(g, defaults) {
+                calls.push(`defaults:${g}:${defaults.length}`);
             },
             async getGuildBadges() {
                 return subs;
@@ -78,8 +77,9 @@ function make(setup: Setup = {}) {
             async countGuildSubscriptions() {
                 return setup.guildCount ?? subs.length;
             },
-            async addSubscription(g, id, role) {
-                calls.push(`add:${g}:${id}:${role}`);
+            async addSubscription(n) {
+                log.adds.push(n);
+                return setup.addResult ?? "added";
             },
             async removeSubscription() {
                 calls.push("remove");
@@ -98,8 +98,11 @@ function make(setup: Setup = {}) {
                 log.colors.push(color);
                 return true;
             },
-            async getTrackerChannel() {
-                return setup.channel ?? null;
+            async getTrackerGuild(g) {
+                return { guild_id: g, channel_id: setup.channel ?? null, posting: true };
+            },
+            async setPosting(g, on) {
+                calls.push(`posting:${g}:${on}`);
             },
             async setTrackerChannel(g, ch) {
                 calls.push(`channel:${g}:${ch}`);
@@ -155,23 +158,18 @@ describe("previewBadge", () => {
     });
 
     test("rejects at the per-server cap before asking Roblox", async () => {
-        const t = make({ guildCount: 25 });
+        const t = make({ guildCount: 10 });
         const err = await rejection(t.svc.previewBadge(G, "42"));
-        expect(err.message).toBe("This server already tracks 25 badges. Remove one to add another.");
+        expect(err.message).toBe("A server can track up to 10 badges. Remove one to add another.");
         expect(t.log.fetchBadge).toBe(0);
     });
 
-    test("rejects at the global cap for a new badge", async () => {
-        const t = make({ totalBadges: 3, maxBadges: 3 });
+    test("rejects when the bot is full, counting only the servers it is in", async () => {
+        const t = make({ botFull: true });
         const err = await rejection(t.svc.previewBadge(G, "42"));
-        expect(err.message).toBe("The bot already tracks 3 badges, its limit. Remove some to add more.");
+        expect(err.message).toBe("I can't track more new badges right now: all servers together reached my limit.");
+        expect(t.log.fullChecks).toEqual([["42", [G, "guild-2"], 200]]);
         expect(t.log.fetchBadge).toBe(0);
-    });
-
-    test("an already stored badge ignores the global cap", async () => {
-        const t = make({ totalBadges: 3, maxBadges: 3, stored: ["42"] });
-        const preview = await t.svc.previewBadge(G, "42");
-        expect(preview.badge.id).toBe("42");
     });
 
     test("fetches the icon with fetchIcons([id])", async () => {
@@ -188,32 +186,42 @@ describe("previewBadge", () => {
 });
 
 describe("trackBadge", () => {
-    test("upserts the badge with the preview's count as baseline then adds the subscription", async () => {
+    const preview = { badge: robloxBadge("42", 777), iconUrl: "u" };
+
+    test("hands the badge and both limits to the repository", async () => {
         const t = make();
-        const preview = { badge: robloxBadge("42", 777), iconUrl: "u" };
         await t.svc.trackBadge(G, preview, "role-1");
-        expect(t.calls).toEqual(["upsert", `add:${G}:42:role-1`]);
-        expect(t.log.upserts).toEqual([{ b: preview.badge, icon: "u", now: NOW }]);
+        expect(t.log.adds).toEqual([
+            {
+                guildId: G,
+                badge: preview.badge,
+                iconUrl: "u",
+                roleId: "role-1",
+                now: NOW,
+                maxPerGuild: 10,
+                maxBadges: 200,
+                guildIds: [G, "guild-2"],
+            },
+        ]);
     });
 
-    test("re-checks the per-server cap", async () => {
-        const t = make({ guildCount: 25 });
-        const err = await rejection(t.svc.trackBadge(G, { badge: robloxBadge("42"), iconUrl: null }, null));
-        expect(err.message).toBe("This server already tracks 25 badges. Remove one to add another.");
-        expect(t.calls).toEqual([]);
+    test("explains each refusal", async () => {
+        const messages: [AddResult, string][] = [
+            ["duplicate", "This server already tracks **Badge 42**."],
+            ["guild_full", "A server can track up to 10 badges. Remove one to add another."],
+            ["bot_full", "I can't track more new badges right now: all servers together reached my limit."],
+        ];
+        for (const [addResult, message] of messages) {
+            const err = await rejection(make({ addResult }).svc.trackBadge(G, preview, null));
+            expect(err.message).toBe(message);
+        }
     });
+});
 
-    test("re-checks the duplicate", async () => {
-        const t = make({ subs: [guildRow("42")] });
-        const err = await rejection(t.svc.trackBadge(G, { badge: robloxBadge("42"), iconUrl: null }, null));
-        expect(err.message).toBe("This server already tracks **Stored 42**.");
-    });
-
-    test("tracking an already stored badge is not blocked by the global cap and uses the upsert", async () => {
-        const t = make({ stored: ["42"], totalBadges: 5, maxBadges: 5 });
-        await t.svc.trackBadge(G, { badge: robloxBadge("42"), iconUrl: null }, null);
-        expect(t.calls).toEqual(["upsert", `add:${G}:42:null`]);
-    });
+test("ensureDefaults offers the four default badges", async () => {
+    const t = make();
+    await t.svc.ensureDefaults(G);
+    expect(t.calls).toEqual([`defaults:${G}:4`]);
 });
 
 describe("existing subscriptions", () => {
@@ -295,18 +303,18 @@ describe("existing subscriptions", () => {
 });
 
 describe("settings", () => {
-    test("setIntervalMinutes accepts 1-60", async () => {
+    test("setIntervalMinutes accepts 5-60", async () => {
         const t = make();
-        await t.svc.setIntervalMinutes(1);
+        await t.svc.setIntervalMinutes(5);
         await t.svc.setIntervalMinutes(60);
-        expect(t.log.intervals).toEqual([1, 60]);
+        expect(t.log.intervals).toEqual([5, 60]);
     });
 
     test("setIntervalMinutes rejects out of range and non-integers", async () => {
         const t = make();
-        for (const n of [0, 61, -1, 2.5, Number.NaN]) {
+        for (const n of [0, 4, 61, -1, 2.5, Number.NaN]) {
             const err = await rejection(t.svc.setIntervalMinutes(n));
-            expect(err.message).toBe("The interval must be between 1 and 60 minutes.");
+            expect(err.message).toBe("The interval must be between 5 and 60 minutes.");
         }
         expect(t.log.intervals).toEqual([]);
     });
@@ -320,6 +328,6 @@ describe("settings", () => {
     test("getOverview combines channel, interval and badges", async () => {
         const t = make({ subs: [guildRow("42")], channel: "c9" });
         const overview = await t.svc.getOverview(G);
-        expect(overview).toEqual({ channelId: "c9", intervalMinutes: 7, badges: [guildRow("42")] });
+        expect(overview).toEqual({ channelId: "c9", posting: true, intervalMinutes: 7, badges: [guildRow("42")] });
     });
 });
