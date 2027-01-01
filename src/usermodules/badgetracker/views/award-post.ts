@@ -10,10 +10,10 @@ import {
 } from "discord.js";
 import { NO_PINGS } from "@/utils/format";
 import type { CheckWindow } from "../services/award-delta";
+import { defaultCardColor } from "../services/color";
 import { settings } from "../settings";
 import type { GuildBadgeRow } from "../types";
 
-export const AWARD_COLOR = 0x3ba55d;
 const DELETED_COLOR = 0xda373c;
 
 export interface AwardPostInput {
@@ -26,7 +26,7 @@ export interface AwardPostInput {
     total: number;
     window: CheckWindow;
     pingRoleId: string | null;
-    /** The Subscription's own accent; `null` = {@link AWARD_COLOR}. */
+    /** The Subscription's own accent; `null` = {@link defaultCardColor}. */
     accentColor: number | null;
     /** A test post from `/badgetracker test`: marked as such above the card. */
     test?: boolean;
@@ -80,7 +80,7 @@ export function buildAwardPost(input: AwardPostInput): MessageCreateOptions {
         `  ${fmt(input.total - input.delta)} → ${fmt(input.total)}`,
         "```",
     ].join("\n");
-    const post = new ContainerBuilder().setAccentColor(input.accentColor ?? AWARD_COLOR);
+    const post = new ContainerBuilder().setAccentColor(input.accentColor ?? defaultCardColor(input.badgeId));
     addTop(post, [title, awards], input.iconUrl);
 
     const descLines = (input.description ?? "")

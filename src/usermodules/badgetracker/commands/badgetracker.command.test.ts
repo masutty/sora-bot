@@ -24,7 +24,6 @@ describe("buildBadgeTrackerOptions", () => {
             "description",
             "color",
             "test",
-            "interval",
         ]);
     });
 
@@ -49,19 +48,12 @@ describe("buildBadgeTrackerOptions", () => {
         expect(sub("channel")?.options?.[0]?.channel_types).toEqual([ChannelType.GuildText, ChannelType.GuildAnnouncement]);
     });
 
-    test("interval is limited to 1-60 minutes", () => {
-        const opt = sub("interval")?.options?.[0];
-        expect(opt?.required).toBe(true);
-        expect(opt?.min_value).toBe(1);
-        expect(opt?.max_value).toBe(60);
-    });
-
     test("description text is capped at 300 characters", () => {
         expect(sub("description")?.options?.[1]?.max_length).toBe(300);
     });
 });
 
-const overview: TrackerOverview = { channelId: "c1", intervalMinutes: 5, badges: [] };
+const overview: TrackerOverview = { channelId: "c1", posting: true, intervalMinutes: 5, badges: [] };
 
 function setup(opts: {
     sub: string;
@@ -72,9 +64,12 @@ function setup(opts: {
     sendResult?: SendResult;
 }) {
     const calls: unknown[][] = [];
+    const ensured: unknown[][] = [];
     // biome-ignore lint/suspicious/noExplicitAny: fake send payloads are inspected loosely
     const sends: any[][] = [];
     const config: TrackerConfig = {
+        ensureDefaults: async (...a) => void ensured.push(a),
+        setPosting: async (...a) => void calls.push(["setPosting", ...a]),
         previewBadge: async (...a) => {
             calls.push(["previewBadge", ...a]);
             return { badge: { id: "1", name: "Winner", description: "", awardedCount: 0 }, iconUrl: null } satisfies BadgePreview;
@@ -119,6 +114,7 @@ function setup(opts: {
     const a = opts.args ?? {};
     const ctx = {
         client: {},
+        user: { id: "u1" },
         guild: { id: "g1" },
         args: {
             getSubcommand: () => opts.sub,
@@ -131,7 +127,7 @@ function setup(opts: {
         reply: async (p: unknown) => void replies.push(p),
         open: async (...x: unknown[]) => void opened.push(x),
     } as unknown as GuildCommandContext;
-    return { ctx, deps, calls, replies, opened, defers, sends };
+    return { ctx, deps, calls, ensured, replies, opened, defers, sends };
 }
 
 const text = (p: unknown) => JSON.stringify(p);
@@ -141,6 +137,7 @@ describe("runBadgeTracker", () => {
         const t = setup({ sub: "settings" });
         await runBadgeTracker(t.ctx, t.deps);
         expect(t.defers).toEqual([undefined]);
+        expect(t.ensured).toEqual([["g1"]]);
         expect(t.opened).toHaveLength(1);
         expect(t.opened[0]?.[1]).toBeUndefined();
         expect(t.replies).toHaveLength(0);
@@ -238,13 +235,6 @@ describe("runBadgeTracker", () => {
         expect(reset.calls).toEqual([["setDescription", "g1", "1", null]]);
         expect(text(reset.replies[0])).toContain("Winner uses the Roblox description again.");
     });
-
-    test("interval", async () => {
-        const t = setup({ sub: "interval", args: { minutes: 10 } });
-        await runBadgeTracker(t.ctx, t.deps);
-        expect(t.calls).toEqual([["setIntervalMinutes", 10]]);
-        expect(text(t.replies[0])).toContain("Badges are checked every 10 minutes.");
-    });
 });
 
 const row = (id: string, over: Partial<GuildBadgeRow> = {}): GuildBadgeRow => ({
@@ -293,6 +283,7 @@ describe("color", () => {
 describe("test", () => {
     const withBadges = (badges: GuildBadgeRow[], channelId: string | null = "c1"): TrackerOverview => ({
         channelId,
+        posting: true,
         intervalMinutes: 5,
         badges,
     });

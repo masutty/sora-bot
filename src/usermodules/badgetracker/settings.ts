@@ -11,7 +11,7 @@ export const settings = {
     },
     interval: {
         defaultMinutes: 5,
-        minMinutes: 1,
+        minMinutes: 5,
         maxMinutes: 60,
     },
     round: {
@@ -37,7 +37,7 @@ export const settings = {
         sendConcurrency: 5,
     },
     limits: {
-        perGuild: 25,
+        perGuild: 10,
         global: parsePositiveInt(process.env.BADGE_TRACKER_MAX_BADGES, 200),
         descriptionMax: 300,
     },

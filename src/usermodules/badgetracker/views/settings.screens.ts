@@ -9,12 +9,11 @@ import {
 } from "discord.js";
 import { paginationRow, type RenderKit, type ViewRender } from "@/define";
 import { cut, type FormattedReply, NO_PINGS } from "@/utils/format";
-import { formatHexColor } from "../services/color";
+import { defaultCardColor, formatHexColor } from "../services/color";
 import type { PostStatus } from "../services/post-status";
 import type { TrackerOverview } from "../services/tracker-config.service";
 import { settings } from "../settings";
 import type { GuildBadgeRow } from "../types";
-import { AWARD_COLOR } from "./award-post";
 import type { TrackerViewState } from "./settings.view";
 
 const BADGES_PER_PAGE = settings.ui.badgesPerPage;
@@ -38,6 +37,10 @@ const robloxLink = (id: string) => `[View on Roblox](https://www.roblox.com/badg
 const awarded = (count: number | string | null) => (count === null ? null : `Awarded ${Number(count).toLocaleString("en-US")} times`);
 
 const intervalLine = (minutes: number) => `Every ${minutes} minute${minutes === 1 ? "" : "s"}, for all servers`;
+
+/** On without a channel posts nothing, so it says what is missing. */
+const postingText = (o: TrackerOverview) =>
+    `**Posting**\n${!o.posting ? "Off, nothing is sent" : o.channelId ? "On" : "On, but pick a channel first"}`;
 
 const INTRO = "**Badge Tracker**\nPosts in the channel below when a tracked badge gets new awards.";
 
@@ -77,9 +80,23 @@ function overviewScreen(s: TrackerViewState, kit: RenderKit): Parts {
     }
     container.addSectionComponents((section) =>
         section
-            .addTextDisplayComponents((td) => td.setContent(`**Check interval**\n${intervalLine(o.intervalMinutes)}`))
-            .setButtonAccessory(kit.button("interval", (b) => b.setLabel("Change").setStyle(ButtonStyle.Secondary))),
+            .addTextDisplayComponents((td) => td.setContent(postingText(o)))
+            .setButtonAccessory(
+                kit.button("posting", (b) =>
+                    b.setLabel(o.posting ? "Turn off" : "Turn on").setStyle(o.posting ? ButtonStyle.Danger : ButtonStyle.Success),
+                ),
+            ),
     );
+    const interval = `**Check interval**\n${intervalLine(o.intervalMinutes)}`;
+    if (s.canChangeInterval) {
+        container.addSectionComponents((section) =>
+            section
+                .addTextDisplayComponents((td) => td.setContent(interval))
+                .setButtonAccessory(kit.button("interval", (b) => b.setLabel("Change").setStyle(ButtonStyle.Secondary))),
+        );
+    } else {
+        container.addTextDisplayComponents((td) => td.setContent(interval));
+    }
     divider();
     container.addTextDisplayComponents((td) => td.setContent(badgesHeading(o)));
     o.badges.slice(s.page * BADGES_PER_PAGE, (s.page + 1) * BADGES_PER_PAGE).forEach((badge, slot) => {
@@ -135,7 +152,7 @@ function editorScreen(s: TrackerViewState, kit: RenderKit): Parts {
     const badge = s.overview.badges.find((b) => b.badge_id === s.badgeId);
     if (!badge) return overviewScreen(s, kit);
     // The editor wears the badge's card color, so a new color shows right away.
-    const { container, divider } = newContainer(badge.deleted ? undefined : (badge.accent_color ?? AWARD_COLOR));
+    const { container, divider } = newContainer(badge.deleted ? undefined : (badge.accent_color ?? defaultCardColor(badge.badge_id)));
     const idLine = badge.deleted ? `-# ID ${badge.badge_id}` : `-# ID ${badge.badge_id} · ${robloxLink(badge.badge_id)}`;
     const content = [`## ${badge.name}`, awarded(badge.awarded_count), idLine].filter(Boolean).join("\n");
     const iconUrl = badge.icon_url;
@@ -157,7 +174,10 @@ function editorScreen(s: TrackerViewState, kit: RenderKit): Parts {
                 .addTextDisplayComponents((td) => td.setContent(`**Description**${custom ? " (custom)" : ""}\n${shown}`))
                 .setButtonAccessory(kit.button("editDescription", (b) => b.setLabel("Edit").setStyle(ButtonStyle.Secondary))),
         );
-        const color = badge.accent_color === null ? `Default (${formatHexColor(AWARD_COLOR)})` : formatHexColor(badge.accent_color);
+        const color =
+            badge.accent_color === null
+                ? `Default (${formatHexColor(defaultCardColor(badge.badge_id))})`
+                : formatHexColor(badge.accent_color);
         container.addSectionComponents((section) =>
             section
                 .addTextDisplayComponents((td) => td.setContent(`**Color**\n${color}`))
@@ -199,6 +219,7 @@ export function renderOverviewReadOnly(o: TrackerOverview, status: PostStatus): 
         const warning = cantPostLine(o.channelId);
         container.addTextDisplayComponents((td) => td.setContent(warning));
     }
+    container.addTextDisplayComponents((td) => td.setContent(postingText(o)));
     container.addTextDisplayComponents((td) => td.setContent(`**Check interval**\n${intervalLine(o.intervalMinutes)}`));
     divider();
     container.addTextDisplayComponents((td) => td.setContent(badgesHeading(o)));

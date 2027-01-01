@@ -1,5 +1,6 @@
 import { DiscordAPIError, type MessageCreateOptions } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { isModuleEnabled } from "@/define";
 import { Logger } from "@/utils/logging";
 import * as badgesRepo from "../repository/badges.repository";
 import { clearTrackerChannelIf } from "../repository/guilds.repository";
@@ -194,6 +195,7 @@ export async function sendPost(client: BotClient, channelId: string, payload: Me
 }
 
 export function defaultPollerDeps(client: BotClient, intervalMs: number): PollerDeps {
+    const moduleOn = (row: FanoutRow) => isModuleEnabled(row.guild_id, "badge-tracker");
     return {
         roblox: createRobloxClient(),
         now: () => new Date(),
@@ -203,14 +205,14 @@ export function defaultPollerDeps(client: BotClient, intervalMs: number): Poller
         roleExists: (guildId, roleId) => roleExists(client, guildId, roleId),
         send: (channelId, payload) => sendPost(client, channelId, payload),
         repo: {
-            getAllFanoutRows,
+            getAllFanoutRows: async () => (await getAllFanoutRows()).filter(moduleOn),
             getBadges: badgesRepo.getBadges,
             recordCheck: badgesRepo.recordCheck,
             updateBadgeMeta: badgesRepo.updateBadgeMeta,
             clearBaselines: badgesRepo.clearBaselines,
             incrementNotFound: badgesRepo.incrementNotFound,
             markDeleted: badgesRepo.markDeleted,
-            getFanoutRowsForBadge,
+            getFanoutRowsForBadge: async (id) => (await getFanoutRowsForBadge(id)).filter(moduleOn),
             clearTrackerChannelIf,
         },
     };

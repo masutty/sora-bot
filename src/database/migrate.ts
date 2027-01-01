@@ -85,6 +85,23 @@ ON CONFLICT (guild_id, module) DO NOTHING;
 UPDATE guilds SET prefix_notice_at = NOW() WHERE prefix_notice_at IS NULL;
 `;
 
+/**
+ * The badge tracker had no switch before, so servers that use it keep it on. It lives here and not in
+ * the cog because the switches are read before the cogs run their migrations. Never edit this either.
+ */
+export const BADGE_TRACKER_MODULE_BACKFILL = `
+DO $$
+BEGIN
+  IF to_regclass('bt_guilds') IS NOT NULL AND to_regclass('bt_subscriptions') IS NOT NULL THEN
+    INSERT INTO guild_modules (guild_id, module, enabled)
+    SELECT guild_id, 'badge-tracker', TRUE FROM bt_guilds
+    UNION
+    SELECT guild_id, 'badge-tracker', TRUE FROM bt_subscriptions
+    ON CONFLICT (guild_id, module) DO NOTHING;
+  END IF;
+END $$;
+`;
+
 function hashOf(sql: string): string {
     return createHash("sha256").update(sql).digest("hex");
 }
@@ -134,6 +151,7 @@ export async function migrate(): Promise<void> {
     // Schema base sempre primeiro (inclui bootstrap de _migrations)
     await query(BASE_SCHEMA);
     await runMigration("core_modules_backfill", MODULES_BACKFILL);
+    await runMigration("core_badge_tracker_backfill", BADGE_TRACKER_MODULE_BACKFILL);
 
     logger.info("Base schema ready.");
 }

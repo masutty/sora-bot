@@ -1,13 +1,13 @@
 import { ButtonStyle, type Guild } from "discord.js";
+import { config as botConfig } from "@/config";
 import type { BotClient } from "@/core/bot-client";
 import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
 import { cut, EmbedFormatter } from "@/utils/format";
-import { formatHexColor } from "../services/color";
+import { defaultCardColor, formatHexColor } from "../services/color";
 import { canMention, type PostStatus, postStatus } from "../services/post-status";
 import { type BadgePreview, defaultTrackerConfig, type TrackerConfig, type TrackerOverview } from "../services/tracker-config.service";
 import { settings } from "../settings";
 import { BadgeTrackerError } from "../types";
-import { AWARD_COLOR } from "./award-post";
 import { badgePages, renderTrackerSettings } from "./settings.screens";
 
 export { renderOverviewReadOnly, renderTrackerSettings } from "./settings.screens";
@@ -27,6 +27,7 @@ export interface TrackerViewState {
     previewRoleId: string | null;
     /** The badge in the editor. */
     badgeId: string | null;
+    canChangeInterval: boolean;
 }
 
 /** What the View needs that would otherwise be a DB/Discord call, injected so its tests never hit any of them. */
@@ -35,14 +36,17 @@ export interface TrackerViewDeps {
     config: TrackerConfig;
     postStatus(channelId: string | null): PostStatus;
     canMention(roleId: string): boolean;
+    /** The interval is the same for every server, so only bot owners change it. */
+    isBotOwner: boolean;
 }
 
-export function defaultTrackerViewDeps(client: BotClient, guild: Guild): TrackerViewDeps {
+export function defaultTrackerViewDeps(client: BotClient, guild: Guild, userId: string): TrackerViewDeps {
     return {
         guildId: guild.id,
-        config: defaultTrackerConfig(),
+        config: defaultTrackerConfig(client),
         postStatus: (channelId) => postStatus(client, guild.id, channelId),
         canMention: (roleId) => canMention(guild, roleId),
+        isBotOwner: botConfig.bot.ownerIds.includes(userId),
     };
 }
 
@@ -86,11 +90,19 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
     }
 
     const changeInterval = async (c: Ctx) => {
+        if (!deps.isBotOwner) return;
+        const { minMinutes, maxMinutes } = settings.interval;
         const values = await c.modal({
             title: "Check interval",
             text: "How often every tracked badge is checked. This applies to all servers.",
             fields: [
-                { key: "minutes", label: "Minutes (1-60)", required: true, maxLength: 2, value: String(c.state.overview.intervalMinutes) },
+                {
+                    key: "minutes",
+                    label: `Minutes (${minMinutes}-${maxMinutes})`,
+                    required: true,
+                    maxLength: 2,
+                    value: String(c.state.overview.intervalMinutes),
+                },
             ],
         });
         if (!values) return;
@@ -166,7 +178,7 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
                     label: "Hex color (empty = default)",
                     required: false,
                     maxLength: 7,
-                    placeholder: formatHexColor(AWARD_COLOR),
+                    placeholder: formatHexColor(defaultCardColor(badge.badge_id)),
                     value: badge.accent_color === null ? "" : formatHexColor(badge.accent_color),
                 },
             ],
@@ -214,6 +226,7 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
                 preview: null,
                 previewRoleId: null,
                 badgeId: null,
+                canChangeInterval: deps.isBotOwner,
             };
         },
         render: renderTrackerSettings,
@@ -232,6 +245,10 @@ export function trackerSettingsView(deps: TrackerViewDeps): ViewDefinition<Track
             channel: async (c) => {
                 const saved = await attempt(c, () => config.setChannel(guildId, c.values[0] ?? null));
                 if (saved) await reload(c.state);
+            },
+            posting: async (c) => {
+                await config.setPosting(guildId, !c.state.overview.posting);
+                await reload(c.state);
             },
             interval: changeInterval,
             add: addBadge,

@@ -16,6 +16,8 @@ export interface BadgeRow {
 export interface TrackerGuildRow {
     guild_id: string;
     channel_id: string | null;
+    /** Off = the server keeps its setup, but nothing is checked or posted for it. */
+    posting: boolean;
 }
 
 export interface SubscriptionRow {
@@ -23,7 +25,7 @@ export interface SubscriptionRow {
     badge_id: string;
     ping_role_id: string | null;
     custom_description: string | null;
-    /** Card accent as a 0xRRGGBB integer; `null` = the default green. */
+    /** Card accent as a 0xRRGGBB integer; `null` = the badge's default (see `cardColor`). */
     accent_color: number | null;
 }
 
