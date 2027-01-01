@@ -41,7 +41,7 @@ export function findsInPeriod(data: RareStatsData, period: RarePeriod): GuildRar
 }
 
 /** True when the find's newest vote ruled it real (community or admin). */
-export function isReal(f: GuildRareFind): boolean {
+function isReal(f: GuildRareFind): boolean {
     return f.vote?.status === VoteStatus.COMMUNITY_REAL || f.vote?.status === VoteStatus.ADMIN_CONFIRMED;
 }
 
@@ -70,8 +70,8 @@ export interface RareOverview {
     latest: GuildRareFind[];
 }
 
-export const TOP_FINDERS = 5;
-export const LATEST_FINDS = 5;
+const TOP_FINDERS = 5;
+const LATEST_FINDS = 5;
 
 export function rareOverview(finds: GuildRareFind[]): RareOverview {
     const counted = finds.filter((f) => !isFake(f));
@@ -138,7 +138,7 @@ export interface RareMember {
     flagged: boolean;
 }
 
-export const FLAG_MIN_DECIDED = 3;
+const FLAG_MIN_DECIDED = 3;
 
 /** Every finder with a decided find: flagged ones first, then most fake finds first. */
 export function rareMembers(finds: GuildRareFind[]): RareMember[] {
@@ -162,7 +162,7 @@ export function rareMembers(finds: GuildRareFind[]): RareMember[] {
 
 export const PACE_DAYS = 14;
 /** A biome needs this many finds before its usual gap means anything. */
-export const WAITING_MIN_FINDS = 3;
+const WAITING_MIN_FINDS = 3;
 
 export interface RarePace {
     /** Counted finds in the period. */

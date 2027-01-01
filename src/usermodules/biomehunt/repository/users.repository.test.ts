@@ -68,3 +68,20 @@ test("a new macro channel restarts the auto-delete clock", async () => {
     await repo.createMacroChannel(7, "c", "w", "url");
     expect(calls[0].sql).toContain("auto_delete_clock_from = NOW()");
 });
+
+test("people who left are out of the counts and the list", async () => {
+    calls.length = 0;
+    rows = [];
+    await repo.getGuildUserCounts("g");
+    await repo.getUsersByGuildStatus("g", null);
+    for (const { sql } of calls) expect(sql).toContain("left_at IS NULL");
+});
+
+test("marking keeps the first leave time, and an empty list writes nothing", async () => {
+    calls.length = 0;
+    await repo.markMembersLeft("g", [], new Date());
+    await repo.markMembersPresent("g", []);
+    expect(calls).toHaveLength(0);
+    await repo.markMembersLeft("g", ["u"], repo.LEFT_AT_UNKNOWN);
+    expect(calls[0].sql).toContain("AND left_at IS NULL");
+});

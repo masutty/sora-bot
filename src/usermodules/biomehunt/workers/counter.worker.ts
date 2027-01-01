@@ -1,6 +1,7 @@
-import { ChannelType, ContainerBuilder, MessageFlags } from "discord.js";
+import { ChannelType, ContainerBuilder, MessageFlags, RESTJSONErrorCodes } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
+import { createFairRunner } from "@/utils/fair-runner";
 import { Logger } from "@/utils/logging";
 import { getGuildsWithCounterEnabled, setCounterMessageId } from "../repository/guilds.repository";
 import { getGuildUserCounts } from "../repository/users.repository";
@@ -9,6 +10,7 @@ import { settings } from "../settings";
 import type { GuildConfigRow } from "../types";
 
 const logger = new Logger("biomehunt.workers.counter");
+const runner = createFairRunner(settings.queues.counters);
 
 function buildCounterContainer(counts: Record<"active" | "idle" | "inactive", number>): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
@@ -42,8 +44,10 @@ export async function updateCounterForGuild(client: BotClient, guildConfig: Guil
             const existing = await channel.messages.fetch(guildConfig.counter_message_id);
             await existing.edit(payload);
             updated = true;
-        } catch {
-            updated = false;
+        } catch (err) {
+            // Any other error may pass: a second counter would stay next to the one still there.
+            const code = (err as { code?: unknown } | null)?.code;
+            if (code !== RESTJSONErrorCodes.UnknownMessage && code !== RESTJSONErrorCodes.UnknownChannel) throw err;
         }
     }
 
@@ -54,32 +58,29 @@ export async function updateCounterForGuild(client: BotClient, guildConfig: Guil
 }
 
 async function tick(client: BotClient): Promise<void> {
-    const guilds = await getGuildsWithCounterEnabled();
+    // Bot isn't (or isn't yet) in some guilds - skip them quietly instead of hitting the API and
+    // logging "Missing Access" forever for a guild it was removed from.
+    const guilds = (await getGuildsWithCounterEnabled()).filter((g) => client.guilds.cache.has(g.guild_id));
 
-    for (const guildConfig of guilds) {
-        if (!guildConfig.counter_channel_id) continue;
-
-        // Bot isn't (or isn't yet) in this guild - skip quietly instead of hitting the API and
-        // logging "Missing Access" forever for a guild it was removed from.
-        if (!client.guilds.cache.has(guildConfig.guild_id)) {
-            logger.debug(`Skipping counter update for guild ${guildConfig.guild_id} - not in this guild`);
-            continue;
-        }
-
-        try {
-            logger.debug(`Updating counter for guild ${guildConfig.guild_id}`);
-            await updateCounterForGuild(client, guildConfig);
-            clearLogDedup(guildConfig.guild_id, "counter");
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { guild: guildConfig.guild_id });
-            await guildLog(client, guildConfig.guild_id, {
-                kind: "warning",
-                title: "⚠️ Couldn't update the live counter",
-                body: `The counter in <#${guildConfig.counter_channel_id}> wasn't updated: ${describeDiscordError(err)}.`,
-                dedupKey: "counter",
-            });
-        }
-    }
+    await runner.run(
+        guilds,
+        (guildConfig) => ({ guildId: guildConfig.guild_id, key: guildConfig.guild_id }),
+        async (guildConfig) => {
+            try {
+                logger.debug(`Updating counter for guild ${guildConfig.guild_id}`);
+                await updateCounterForGuild(client, guildConfig);
+                clearLogDedup(guildConfig.guild_id, "counter");
+            } catch (err) {
+                await guildLog(client, guildConfig.guild_id, {
+                    kind: "warning",
+                    title: "⚠️ Couldn't update the live counter",
+                    body: `The counter in <#${guildConfig.counter_channel_id}> wasn't updated: ${describeDiscordError(err)}.`,
+                    dedupKey: "counter",
+                });
+                throw err;
+            }
+        },
+    );
 }
 
 export const counterWorker = defineWorker({

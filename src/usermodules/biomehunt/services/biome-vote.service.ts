@@ -1,5 +1,6 @@
 import { type Client, MessageFlags } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { createFairRunner, type FairRunner } from "@/utils/fair-runner";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { newTraceRef } from "@/utils/trace";
@@ -44,7 +45,7 @@ export interface VoteServiceDeps {
     reportFakeFind: typeof reportFakeFind;
 }
 
-export function defaultVoteServiceDeps(): VoteServiceDeps {
+function defaultVoteServiceDeps(): VoteServiceDeps {
     return {
         insertVote,
         getVoteById,
@@ -405,7 +406,7 @@ export async function adminDecide(
 /**
  * Resolves every vote whose window has elapsed - called every 5s by `workers/vote-close.worker.ts`,
  * which also covers a vote left `open` by a restart (there's no in-memory state to lose anymore).
- * Each vote is handled independently (its own try/catch, logged with its id) so one failure never
+ * Servers take turns and each vote is handled independently (see `createFairRunner`), so one failure never
  * skips the rest of the tick. The close itself is a compare-and-set expecting `open` - if an admin
  * already decided this vote between the scan (`getOpenVotesPastClose`) and this write, `closeVote`
  * returns `null` and the resolved outcome (reward grant, in particular) is never applied.
@@ -414,15 +415,19 @@ export async function closeDueVotes(
     client: BotClient,
     now: Date = new Date(),
     deps: VoteServiceDeps = defaultVoteServiceDeps(),
+    runner: FairRunner = createFairRunner(settings.queues.votes),
 ): Promise<void> {
-    const due = await deps.getOpenVotesPastClose(now);
+    const { perGuild, total } = settings.queues.votes;
+    const due = await deps.getOpenVotesPastClose({ now, perGuild, total, skip: runner.skip() });
 
-    for (const vote of due) {
-        try {
+    await runner.run(
+        due,
+        (vote) => ({ guildId: vote.guild_id, key: vote.id }),
+        async (vote) => {
             const preCloseBallots = await deps.getBallotsForVote(vote.id);
             const status = resolveVote(preCloseBallots);
             const closed = await deps.closeVote(vote.id, VoteStatus.OPEN, status, null);
-            if (!closed) continue; // an admin already decided it - don't apply this outcome too
+            if (!closed) return; // an admin already decided it - don't apply this outcome too
             await recordChange(closed, VoteStatus.OPEN, null, deps);
 
             await applyOutcomeSafely(client, closed, deps);
@@ -434,8 +439,6 @@ export async function closeDueVotes(
             const ballots = await deps.getBallotsForVote(vote.id);
             await refreshVoteMessage(client, closed, renderInfoFor(closed, ballots));
             await refreshDelayedMessage(client, closed);
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { voteId: vote.id });
-        }
-    }
+        },
+    );
 }

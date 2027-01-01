@@ -20,20 +20,20 @@ const worker = (over: Partial<WorkerStats> = {}): WorkerStats => ({
 });
 
 test("a healthy worker shows its period, last run and duration", () => {
-    expect(workerLine(worker(), true, NOW)).toBe(`✅ **status** · every 1m · <t:${(NOW - 10_000) / 1000}:R> in 42ms`);
+    expect(workerLine(worker(), true, NOW)).toBe(`✅ **status**, every 1m, <t:${(NOW - 10_000) / 1000}:R> in 42ms`);
 });
 
 test("a failing worker shows the error only when errors may be shown", () => {
     const failing = worker({ lastError: { message: "db down", at: at(5_000) } });
-    expect(workerLine(failing, true, NOW)).toContain("❌ **status** · every 1m · failed <t:");
+    expect(workerLine(failing, true, NOW)).toContain("❌ **status**, every 1m, failed <t:");
     expect(workerLine(failing, true, NOW)).toEndWith(": db down");
     expect(workerLine(failing, false, NOW)).not.toContain("db down");
 });
 
 test("running, never run, skipped and stalled states", () => {
-    expect(workerLine(worker({ running: true }), true, NOW)).toBe("⏳ **status** · every 1m · running now");
-    expect(workerLine(worker({ lastRunAt: null, lastDurationMs: null }), true, NOW)).toBe("⚪ **status** · every 1m · not run yet");
-    expect(workerLine(worker({ skipped: 2 }), true, NOW)).toContain(" · 2 skipped");
+    expect(workerLine(worker({ running: true }), true, NOW)).toBe("⏳ **status**, every 1m, running now");
+    expect(workerLine(worker({ lastRunAt: null, lastDurationMs: null }), true, NOW)).toBe("⚪ **status**, every 1m, not run yet");
+    expect(workerLine(worker({ skipped: 2 }), true, NOW)).toContain(", 2 skipped");
     expect(workerLine(worker({ lastRunAt: at(200_000) }), true, NOW)).toEndWith(" ⚠️");
     expect(workerLine(worker(), true, NOW)).not.toContain("⚠️");
 });

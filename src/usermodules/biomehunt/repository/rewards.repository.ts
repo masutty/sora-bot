@@ -27,10 +27,15 @@ export async function getRewardsByEventIds(eventIds: number[]): Promise<BiomeRew
     return result.rows;
 }
 
-/** Removes the ledger rows of these events - a reverted reward must stop counting, so a later confirm can grant it again. */
-export async function deleteRewardsByEventIds(eventIds: number[]): Promise<void> {
-    if (eventIds.length === 0) return;
-    await query(`DELETE FROM bh_biome_rewards WHERE event_id = ANY($1)`, [eventIds]);
+/** Takes the ledger rows of these events out and returns them, so two reverts never undo the same reward. */
+export async function takeRewards(client: PoolClient, eventIds: number[]): Promise<BiomeRewardRow[]> {
+    const result = await client.query<BiomeRewardRow>(`DELETE FROM bh_biome_rewards WHERE event_id = ANY($1) RETURNING *`, [eventIds]);
+    return result.rows;
+}
+
+/** First in every transaction that changes rewards: always the member, then their finds, so two of them can't deadlock. */
+export async function lockRewards(client: PoolClient, userId: number): Promise<void> {
+    await client.query(`SELECT 1 FROM bh_users WHERE id = $1 FOR UPDATE`, [userId]);
 }
 
 /** How many ledger rows still credit this user with this specific badge - used to decide whether reverting one event should also revoke the badge (only if this drops to 0). */

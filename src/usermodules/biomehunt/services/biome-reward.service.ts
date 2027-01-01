@@ -1,3 +1,4 @@
+import type { PoolClient } from "pg";
 import { transaction } from "@/database/connection";
 import { biomeHasBadge, INFINITY_BADGE } from "../constants/badges.constants";
 import { getBiomeMeta, getBiomesByCategory } from "../constants/biomes.constants";
@@ -7,10 +8,10 @@ import { isFlagEnabled } from "../repository/flags.repository";
 import {
     adjustUserBalance,
     countRewardsWithBadge,
-    deleteRewardsByEventIds,
-    getRewardsByEventIds,
     getUnrewardedEventsForUser,
     insertReward,
+    lockRewards,
+    takeRewards,
 } from "../repository/rewards.repository";
 import { enqueueRoleJob } from "../repository/role-jobs.repository";
 import { getFoundBiomes, getUserById } from "../repository/users.repository";
@@ -64,13 +65,14 @@ async function grantFindReward(
     const levelBefore = userBefore ? getLevelForXp(userBefore.xp).level : 1;
 
     await transaction(async (client) => {
+        await lockRewards(client, userId);
         await insertReward(client, { eventId, userId, biome, seeds, xp, badge });
         if (seeds !== 0 || xp !== 0) await adjustUserBalance(client, userId, seeds, xp);
     });
 
     if (badge) {
         const roleId = await getGuildBadgeRole(guildId, badge);
-        if (roleId) await enqueueRoleJob(guildId, userId, roleId, "add");
+        if (roleId) await enqueueRoleJob(guildId, userId, roleId, { add: "badge" });
     }
 
     const userAfter = await getUserById(userId);
@@ -83,7 +85,7 @@ export interface InfinityBadgeDeps {
     getFoundBiomes(userId: number, biomes: string[]): Promise<Set<string>>;
     grantUserBadge(userId: number, badge: Badge): Promise<boolean>;
     getGuildBadgeRole(guildId: string, badge: Badge): Promise<string | null>;
-    enqueueRoleJob(guildId: string, userId: number, roleId: string, action: "add"): Promise<unknown>;
+    enqueueRoleJob(guildId: string, userId: number, roleId: string, action: { add: "badge" }): Promise<unknown>;
 }
 
 const infinityBadgeDeps: InfinityBadgeDeps = { getFoundBiomes, grantUserBadge, getGuildBadgeRole, enqueueRoleJob };
@@ -100,7 +102,7 @@ export async function grantInfinityBadgeIfComplete(guildId: string, userId: numb
     if (rares.some((r) => !found.has(r))) return false;
     if (!(await deps.grantUserBadge(userId, INFINITY_BADGE))) return false;
     const roleId = await deps.getGuildBadgeRole(guildId, INFINITY_BADGE);
-    if (roleId) await deps.enqueueRoleJob(guildId, userId, roleId, "add");
+    if (roleId) await deps.enqueueRoleJob(guildId, userId, roleId, { add: "badge" });
     return true;
 }
 
@@ -109,16 +111,24 @@ export async function grantInfinityBadgeIfComplete(guildId: string, userId: numb
  * reports, or a fake/denied vote). It reads the ledger, applies the Seeds/XP reversal and deletes
  * those ledger rows - so the event can be rewarded again if it is later confirmed. It returns the
  * set of badges that MIGHT now need revoking (`badgeCandidates`) rather than revoking them itself:
- * that check counts surviving ledger rows - see `revokeOrphanedBadges` below and its call sites
- * in `member.service.ts`.
+ * that check counts surviving ledger rows - see `revokeOrphanedBadges` below.
+ * Pass `client` to revert inside the caller's transaction, which must have called `lockRewards`.
  */
 export async function revertBiomeRewards(
     userId: number,
     eventIds: number[],
+    client?: PoolClient,
 ): Promise<{ seedsReverted: number; xpReverted: number; badgeCandidates: Badge[] }> {
     if (eventIds.length === 0) return { seedsReverted: 0, xpReverted: 0, badgeCandidates: [] };
 
-    const rewards = await getRewardsByEventIds(eventIds);
+    if (!client) {
+        return transaction(async (db) => {
+            await lockRewards(db, userId);
+            return revertBiomeRewards(userId, eventIds, db);
+        });
+    }
+
+    const rewards = await takeRewards(client, eventIds);
     if (rewards.length === 0) return { seedsReverted: 0, xpReverted: 0, badgeCandidates: [] };
 
     const seedsReverted = rewards.reduce((sum, r) => sum + r.seeds_awarded, 0);
@@ -126,9 +136,8 @@ export async function revertBiomeRewards(
     const badgeCandidates = [...new Set(rewards.map((r) => r.badge_awarded).filter((b): b is Badge => b !== null))];
 
     if (seedsReverted !== 0 || xpReverted !== 0) {
-        await adjustUserBalance(null, userId, -seedsReverted, -xpReverted);
+        await adjustUserBalance(client, userId, -seedsReverted, -xpReverted);
     }
-    await deleteRewardsByEventIds(eventIds);
 
     return { seedsReverted, xpReverted, badgeCandidates };
 }
@@ -203,6 +212,7 @@ export async function planUserRewardBackfill(userId: number, filters: RewardBack
 /** Writes exactly the plan a prior `planUserRewardBackfill` call computed - one ledger row per event plus a single aggregate balance update, all in one transaction. */
 export async function applyUserRewardBackfill(userId: number, plan: RewardBackfillPlan): Promise<UserRow> {
     return transaction(async (client) => {
+        await lockRewards(client, userId);
         for (const e of plan.events) {
             await insertReward(client, { eventId: e.id, userId, biome: e.biome, seeds: e.seeds, xp: e.xp, badge: null });
         }

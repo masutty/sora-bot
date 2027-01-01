@@ -1,11 +1,19 @@
 import { expect, test } from "bun:test";
-import type { GuildCommandContext } from "@/define";
+import { createFakeViewTransport, type GuildCommandContext, type ViewDefinition } from "@/define";
 import type { ActionService } from "../services/ticket-actions.service";
 import { type GuildRow, type TicketRow, TicketsError, type TypeRow } from "../types";
 import { buildTicketOptions, runTicket, type TicketCommandDeps } from "./ticket.command";
 
 const guildRow = (over: Partial<GuildRow> = {}) =>
-    ({ guild_id: "g1", admin_role_ids: ["admin"], staff_role_ids: ["staff"], author_can_close: true, ...over }) as unknown as GuildRow;
+    ({
+        guild_id: "g1",
+        admin_role_ids: ["admin"],
+        staff_role_ids: ["staff"],
+        author_can_close: true,
+        log_channel_id: "log",
+        log_events: ["close"],
+        ...over,
+    }) as unknown as GuildRow;
 const ticketRow = (over: Partial<TicketRow> = {}) =>
     ({
         id: 9,
@@ -29,6 +37,8 @@ interface Opts {
     types?: TypeRow[];
     args?: Record<string, string>;
     user?: string | null;
+    /** A server with nothing set opens the setup from settings. */
+    empty?: boolean;
 }
 
 function setup(opts: Opts) {
@@ -57,8 +67,8 @@ function setup(opts: Opts) {
         listTypes: async () => opts.types ?? [typeRow(1), typeRow(2), typeRow(3, { enabled: false })],
         service,
         openSetup: async () => void calls.push("setup"),
-        openConfig: async () => void calls.push("config"),
-        openPanels: async () => void calls.push("panel"),
+        openSettings: async () => void calls.push("settings"),
+        isSetUp: async () => !opts.empty,
     };
     const args = opts.args ?? {};
     const roles = opts.roles ?? [];
@@ -87,8 +97,7 @@ test("/ticket has every subcommand and no default member permissions", () => {
     const json = buildTicketOptions().setName("ticket").setDescription("t").toJSON();
     expect(json.options?.map((o) => o.name)).toEqual([
         "setup",
-        "config",
-        "panel",
+        "settings",
         "add",
         "remove",
         "claim",
@@ -100,7 +109,7 @@ test("/ticket has every subcommand and no default member permissions", () => {
     expect(json.default_member_permissions).toBeUndefined();
 });
 
-for (const sub of ["setup", "config", "panel"]) {
+for (const sub of ["setup", "settings"]) {
     test(`${sub} is refused for a member who is not a Ticket Admin`, async () => {
         const t = setup({ sub, roles: ["staff"] });
         const err = await runTicket(t.ctx, t.deps).catch((e) => e);
@@ -113,8 +122,8 @@ for (const sub of ["setup", "config", "panel"]) {
         await runTicket(a.ctx, a.deps);
         const b = setup({ sub, administrator: true });
         await runTicket(b.ctx, b.deps);
-        expect(a.calls).toEqual([sub]);
-        expect(b.calls).toEqual([sub]);
+        expect(a.calls).toEqual(["defer", sub]);
+        expect(b.calls).toEqual(["defer", sub]);
     });
 }
 
@@ -122,6 +131,7 @@ for (const sub of ["add", "remove", "claim", "unclaim", "takeover", "close", "tr
     test(`${sub} outside a ticket channel is refused`, async () => {
         const t = setup({ sub, ticket: null, roles: ["staff"] });
         await expect(runTicket(t.ctx, t.deps)).rejects.toThrow("Use this inside a ticket channel.");
+        if (sub === "close") return;
         const closed = setup({ sub, ticket: ticketRow({ status: "closed" as never }), roles: ["staff"] });
         await expect(runTicket(closed.ctx, closed.deps)).rejects.toThrow("Use this inside a ticket channel.");
         expect(t.log).toEqual([]);
@@ -180,6 +190,23 @@ test("close without a reason asks for a confirm, with a reason it closes directl
     expect(text(direct.replies[0]?.payload)).toContain("Ticket #4 closed.");
 });
 
+test("the close confirm is red and says what happens to the channel and the transcript", async () => {
+    const t = setup({ sub: "close", roles: ["staff"] });
+    await runTicket(t.ctx, t.deps);
+    const fake = createFakeViewTransport();
+    void fake.run((t.opened[0] as unknown[])[0] as ViewDefinition<unknown, unknown, undefined>, undefined);
+    await fake.flush();
+    const json = text(fake.lastPayload());
+    expect(json).toContain("This channel is deleted for good. The transcript goes to the log channel.");
+    expect(json).toMatch(/"label":"Close","style":4|"style":4[^}]*"label":"Close"/);
+});
+
+test("closing a closed ticket whose channel is still there reaches the service", async () => {
+    const t = setup({ sub: "close", roles: ["staff"], args: { reason: "x" }, ticket: ticketRow({ status: "closed" }) });
+    await runTicket(t.ctx, t.deps);
+    expect(t.log).toHaveLength(1);
+});
+
 test("close with a reason deletes the channel after the answer", async () => {
     const t = setup({ sub: "close", roles: ["staff"], args: { reason: "done" } });
     t.ctx.reply = async () => {
@@ -190,9 +217,16 @@ test("close with a reason deletes the channel after the answer", async () => {
     expect(t.calls).toEqual(["defer", "reply", "finish:close"]);
 });
 
-test("the /ticket command registers setup, config and panel as slash only", async () => {
+test("setup and settings work by slash and by prefix", async () => {
     const { default: command } = await import("./ticket.command");
-    expect(command.subcommandModes).toEqual({ setup: "slash", config: "slash", panel: "slash" });
+    expect(command.subcommandModes).toBeUndefined();
+    expect(command.modes).toBeUndefined();
+});
+
+test("settings opens the setup when the server has nothing set", async () => {
+    const t = setup({ sub: "settings", administrator: true, empty: true });
+    await runTicket(t.ctx, t.deps);
+    expect(t.calls).toEqual(["defer", "setup"]);
 });
 
 test("close with a reason survives a failed reply after the channel is gone", async () => {

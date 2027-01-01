@@ -68,6 +68,12 @@ describe("close log", () => {
         expect(json).not.toContain("<#c1>");
     });
 
+    test("a typed reason can't add headings, quotes or hidden links", () => {
+        const reason = "ok\n# Big\n> quoted\n[bank](https://evil.test)";
+        const json = JSON.stringify(buildLogContainer({ ...base, reason }).toJSON());
+        expect(JSON.parse(json).components[0].content).toContain("> \\# Big\n> \\> quoted\n> [bank]\\(https://evil.test)");
+    });
+
     test("every re-uploaded attachment is a File component of the container", () => {
         const container = buildLogContainer({
             ...base,
@@ -88,13 +94,14 @@ describe("close log", () => {
         const html = { name: "ticket-7.html", data: new Uint8Array(1) };
         const photo = { name: "1-a.png", data: new Uint8Array(1) };
         const plain = { name: "ticket-7.html", data: new Uint8Array(2) };
-        await logEvent(f.deps, guild({ log_events: ["close"] }), {
+        const posted = await logEvent(f.deps, guild({ log_events: ["close"] }), {
             ...base,
             transcript: "ticket-7.html",
             files: [html, photo],
             attachments: ["1-a.png"],
             fallback: plain,
         });
+        expect(posted).toBe(true);
         expect(posts.map((p) => p.files)).toEqual([["ticket-7.html", "1-a.png"], ["ticket-7.html"]]);
         expect(posts[0]?.json).toContain("attachment://1-a.png");
         expect(posts[1]?.json).not.toContain("attachment://1-a.png");
@@ -108,8 +115,10 @@ describe("close log", () => {
             tries++;
             throw new Error("boom");
         };
-        await logEvent(f.deps, guild({ log_events: ["close"] }), { ...base, files: [{ name: "ticket-7.html", data: new Uint8Array(1) }] });
+        const event = { ...base, files: [{ name: "ticket-7.html", data: new Uint8Array(1) }] };
+        expect(await logEvent(f.deps, guild({ log_events: ["close"] }), event)).toBe(false);
         expect(tries).toBe(1);
+        expect(await logEvent(f.deps, guild({ log_events: [] }), event)).toBe(true);
     });
 
     test("says Not claimed, notes a failed DM and posts the files", async () => {

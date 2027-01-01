@@ -78,6 +78,7 @@ const user = (over: Partial<UserRow> = {}): UserRow => ({
     xp: 6340,
     flower: null,
     webhook_regenerated_at: null,
+    left_at: null,
     ...over,
 });
 
@@ -219,9 +220,9 @@ test("profile tab shows the Admin box", async () => {
     const t = text(fake.lastPayload());
     expect(t).toContain("`truebnuy`'s Profile");
     expect(t).toContain("**Admin**");
-    expect(t).toContain("**Macro channel**\n<#c1> · webhook working");
+    expect(t).toContain("**Macro channel**\n<#c1>, webhook working");
     expect(t).toContain("**Auto-delete**\nDeletes the channel 48h after they go inactive.");
-    expect(t).toContain("**Seeds & XP**\n`1,240 🌱` · `6,340 XP`");
+    expect(t).toContain("**Seeds & XP**\n`1,240 🌱`, `6,340 XP`");
     expect(t).toContain("**Danger zone**\nReset or delete this member's data.");
     expect(labels(fake.lastPayload())).toEqual(
         expect.arrayContaining(["Manage", "Pause", "Adjust", "Open", "Profile", "Biomes", "Badges", "Sessions"]),
@@ -374,7 +375,7 @@ test("no-profile screen has the three setup buttons", async () => {
     const { fake, calls } = await open(snapshot({ data: null, channel: null }));
     const t = text(fake.lastPayload());
     expect(t).toContain("`truebnuy` has no profile");
-    expect(labels(fake.lastPayload())).toEqual(["Set up and DM them", "Set up only", "Use an existing channel"]);
+    expect(labels(fake.lastPayload())).toEqual(["Set up and DM them", "Set up only", "Use an existing channel", "Close"]);
     await fake.emit(fake.click("setupOnly", OWNER));
     expect(calls).toEqual([["setup", false]]);
 });
@@ -449,12 +450,12 @@ test("delete sessions confirm has the quota note", async () => {
     const select = comp(fake.lastPayload(), "deleteSessions");
     expect(select.min_values).toBe(1);
     expect(select.max_values).toBe(10);
-    expect(select.options?.[0]).toMatchObject({ label: "#4821 · 2h 13m", description: "Oct 18, 05:02 - 07:15" });
+    expect(select.options?.[0]).toMatchObject({ label: "#4821, 2h 13m", description: "Oct 18, 05:02 - 07:15" });
 
     await fake.emit(fake.click("deleteSessions", OWNER, ["4821", "4820"]));
     const t = text(fake.lastPayload());
     expect(t).toContain("Delete 2 sessions?");
-    expect(t).toContain("`#4821` · `2h 13m`");
+    expect(t).toContain("`#4821` `2h 13m`");
     expect(t).toContain("-# If these sessions are recent, deleting them may affect their quotas.");
     await fake.emit(fake.click("yes", OWNER));
     expect(calls).toEqual([["deleteSessions", [4821, 4820]]]);
@@ -467,7 +468,7 @@ test("inspect select sits next to delete select", async () => {
     expect(keys.indexOf("inspectSession")).toBe(keys.indexOf("deleteSessions") + 1);
     const select = comp(fake.lastPayload(), "inspectSession");
     expect(select.options).toHaveLength(10);
-    expect(select.options?.[0]).toMatchObject({ label: "#4821 · 2h 13m", value: "4821" });
+    expect(select.options?.[0]).toMatchObject({ label: "#4821, 2h 13m", value: "4821" });
 });
 
 test("clear all confirms with the total", async () => {
@@ -490,7 +491,7 @@ test("danger zone lists the three actions with their short lines", async () => {
     const { fake } = await open();
     await fake.emit(fake.click("danger", OWNER));
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Unlink member**\n-# Deletes the channel, keeps the data.");
+    expect(t).toContain("**Unlink member**\n-# Deletes their macro channel, keeps their data.");
     expect(t).toContain("**Reset member**\n-# Wipes their progress, keeps the channel.");
     expect(t).toContain("**Delete everything**\n-# Removes their whole profile.");
 });
@@ -500,7 +501,7 @@ test("danger form needs the exact username", async () => {
     await fake.emit(fake.click("danger", OWNER));
     await submitForm(fake, "unlink", { confirm: "someone" });
     const spec = fake.modals.at(-1)?.spec;
-    expect(spec?.title).toBe("Unlink member: truebnuy");
+    expect(spec?.title).toBe("Unlink, delete channel: truebnuy");
     expect(spec?.text).toContain("Deletes their macro channel.");
     expect(spec?.fields[0]?.label).toBe("Type truebnuy to confirm");
     expect(fake.notifies.at(-1)?.content).toContain("Nothing was done");
@@ -645,13 +646,13 @@ test("Quality tab: level, rare finds, admin action counts and the newest history
     const { fake } = await open(qualitySnapshot());
     await fake.emit(fake.click("tab:quality", OWNER));
     const t = text(fake.lastPayload());
-    expect(t).toContain("## `truebnuy`'s Quality\n🔴 **Not trusted** · 2 fakes in 4 rare finds");
+    expect(t).toContain("## `truebnuy`'s Quality\n🔴 **Not trusted**, 2 fakes in 4 rare finds");
     expect(t).toContain("This server `✅ 2 real` `❌ 1 fake`");
     expect(t).toContain("Network `✅ 0 real` `❌ 1 fake`");
-    expect(t).toContain("🗑️ **4** sessions deleted · 🏅 **1** badge taken · ✂️ **3** finds removed");
+    expect(t).toContain("🗑️ **4** sessions deleted, 🏅 **1** badge taken, ✂️ **3** finds removed");
     expect(t.indexOf("❌ **Glitched** voted fake `✅ 2` `❌ 9`")).toBeLessThan(t.indexOf("🗑️ **4 sessions** deleted by <@a1>"));
     expect(t).toContain("❌ **Glitched** voted fake by the Network\n-# <t:");
-    expect(t).toContain("· Network · from Sol Hunters");
+    expect(t).toContain(", Network, from Sol Hunters");
     expect(t).toContain("🌱 **-500 Seeds** by <@a1>");
     // 7 rows: 5 on page 1, Review only on the local find (the Network one is another server's).
     expect(labels(fake.lastPayload()).filter((l) => l === "Review")).toHaveLength(1);
@@ -722,4 +723,31 @@ test("every button a moderator sees works, pages included", async () => {
     const before = JSON.stringify(flatten(fake.lastPayload()));
     await fake.emit(fake.click("next", OWNER));
     expect(JSON.stringify(flatten(fake.lastPayload()))).not.toBe(before);
+});
+
+test("every tab and screen fits Discord's 40 components, with its fullest page and the Close button", async () => {
+    const pause = {
+        id: 1,
+        guild_id: "g1",
+        discord_user_id: "u1",
+        by_discord_id: "a1",
+        started_at: new Date("2026-10-20T00:00:00Z"),
+        until: null,
+    } as unknown as MemberAdminSnapshot["pause"];
+    const fakes = Array.from({ length: 12 }, (_, i) => rareFind(`2026-10-${10 + i}T10:00:00Z`, VoteStatus.COMMUNITY_FAKE, `v${i}`));
+    const quality = buildMemberQuality(fakes, [], []);
+    const { fake } = await open(snapshot({ pause, quality, sessionTotal: 38, data: profile({ sessions: sessions(38) }) }));
+    const fits = () => {
+        const p = fake.lastPayload();
+        expect(flatten(p).filter((c) => "type" in c).length).toBeLessThanOrEqual(40);
+        return labels(p);
+    };
+    expect(fits()).toContain("Close");
+    for (const tab of ["biomes", "badges", "sessions", "quality"]) {
+        await fake.emit(fake.click(`tab:${tab}`, OWNER));
+        expect(fits()).toContain("Close");
+    }
+    await fake.emit(fake.click("tab:profile", OWNER));
+    await fake.emit(fake.click("manage", OWNER));
+    fits();
 });

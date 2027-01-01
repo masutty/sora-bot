@@ -59,7 +59,7 @@ export interface ViewTransport {
      * Shows the modal as the answer to `e` and waits up to `timeoutMs` for its submit. The submit
      * comes back as `ack`, still unanswered - the engine answers it with the next render.
      * Closed/timed out, `signal` aborted, or the transport closed → `null` (a submit that still
-     * arrives after that is the transport's to acknowledge). Rejects if `e` can't show a modal
+     * arrives after that is answered outside the View, with the typed text). Rejects if `e` can't show a modal
      * (already answered, or a modal submit) - after answering it, so the click never fails.
      */
     modal(
@@ -120,6 +120,8 @@ interface Instance {
     resolve(result: unknown): void;
     /** The handler run that opened this child (null for the root). */
     opener: HandlerRun | null;
+    /** Its own access guard, else its opener's. */
+    allowed: AnyView["allowed"];
 }
 
 /**
@@ -180,6 +182,12 @@ function newInstanceId(): string {
 /** Discord's "Unknown Message": someone deleted the view's message. */
 export function isMessageGone(err: unknown): boolean {
     return (err as { code?: unknown } | null)?.code === 10008;
+}
+
+/** An interaction token works for 15 minutes ("Unknown Webhook" or "Invalid Webhook Token" after that). */
+function isTokenExpired(err: unknown): boolean {
+    const code = (err as { code?: unknown } | null)?.code;
+    return code === 10015 || code === 50027;
 }
 
 function logError(err: unknown, meta: object): void {
@@ -403,18 +411,50 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
     }
 
     async function show(inst: Instance, ev: ComponentEvent | null, rendered = renderInstance(inst)) {
+        const before = onScreen;
         onScreen = inst;
-        await paint(ev, rendered.payload);
+        try {
+            await paint(ev, rendered.payload);
+        } catch (err) {
+            onScreen = before; // refused: the message still shows the old screen
+            throw err;
+        }
         if (listening && !ended) setText(rendered.acceptText);
     }
 
-    async function createInstance(def: AnyView, input: unknown, opener: HandlerRun | null) {
+    /** `show` as the answer to the run's interaction. When Discord refuses the screen, the run still owes that answer. */
+    async function showFor(run: HandlerRun, inst: Instance, rendered = renderInstance(inst)) {
+        const p = run.pending;
+        const wasAnswered = p?.answered;
+        try {
+            await show(inst, takePending(run), rendered);
+        } catch (err) {
+            if (p) run.pending = wasAnswered ? p : track(p.e, p.fromModalSubmit);
+            throw err;
+        }
+    }
+
+    /** Runs the access guard for whoever interacted. A refusal is told to them in private. */
+    async function passesGuard(inst: Instance, run: HandlerRun, e: ComponentEvent | TextEvent): Promise<boolean> {
+        if (!inst.allowed) return true;
+        const verdict = await inst.allowed(e.userId);
+        if (ended) return false;
+        if (verdict === true) return true;
+        logger.info(`view ${inst.def.name}: refused ${e.userId}`);
+        if (run.pending) markAnswered(run.pending);
+        await transport.notify(e, verdict).catch((err) => logError(err, { view: inst.def.name }));
+        run.skipRedraw = true;
+        return false;
+    }
+
+    async function createInstance(def: AnyView, input: unknown, opener: HandlerRun | null, parent?: Instance) {
         const state = await def.initial(input);
         let resolve!: (result: unknown) => void;
         const result = new Promise<unknown>((r) => {
             resolve = r;
         });
-        const inst: Instance = { def, id: newInstanceId(), state, busy: false, run: null, resolve, opener };
+        const allowed = def.allowed ?? parent?.allowed;
+        const inst: Instance = { def, id: newInstanceId(), state, busy: false, run: null, resolve, opener, allowed };
         return { inst, result };
     }
 
@@ -445,8 +485,9 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
         try {
             if (root && shown) await transport.render(null, await expiredPayload(root, shown));
         } catch (err) {
-            // A deleted message has nothing left to strip.
-            if (isMessageGone(err)) logger.debug(`View ${root?.def.name} expired after its message was deleted`);
+            // A deleted message has nothing left to strip, and a private one can't be edited 15 minutes after the last click.
+            if (isMessageGone(err) || isTokenExpired(err))
+                logger.debug(`View ${root?.def.name} expired but its message can't be edited anymore`);
             else logError(err, { view: root?.def.name, phase: "expire" });
         } finally {
             closeTransport();
@@ -552,7 +593,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
 
             async open(child, input) {
                 if (ended) return undefined;
-                const { inst: childInst, result } = await createInstance(child as unknown as AnyView, input, run);
+                const { inst: childInst, result } = await createInstance(child as unknown as AnyView, input, run, inst);
                 if (ended) return undefined;
                 if (childInst.def.start) {
                     stack.push(childInst);
@@ -563,7 +604,13 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                     const rendered = renderInstance(childInst);
                     stack.push(childInst);
                     armTimer();
-                    await show(childInst, takePending(run), rendered);
+                    try {
+                        await showFor(run, childInst, rendered);
+                    } catch (err) {
+                        // Still on the stack, it would swallow every click on the opener, which stays on screen.
+                        if (top() === childInst) stack.pop();
+                        throw err;
+                    }
                     markShown(run);
                 }
                 run.parked++;
@@ -640,6 +687,8 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                 // Field keys only - values can be free text; the handler logs what it accepts.
                 logger.info(`modal "${spec.title}" submitted (${Object.keys(submitted.values).join(", ")})`);
                 run.pending = track(submitted.ack, true);
+                // Access may have been taken away while the form was open.
+                if (!(await passesGuard(inst, run, submitted.ack))) return null;
                 return submitted.values;
             },
 
@@ -679,7 +728,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
                 return;
             }
             if (run.skipRedraw) return;
-            await show(inst, takePending(run));
+            await showFor(run, inst);
             markShown(run);
         } catch (err) {
             if (run.start && !run.start.ready) {
@@ -757,7 +806,7 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
         pending: Pending | null = null,
     ) {
         const run = newRun(event, eventUser(event), pending ?? (event.kind === "component" ? track(event) : null), null);
-        await execute(inst, run, key, call);
+        await execute(inst, run, key, async (c) => ((await passesGuard(inst, run, event)) ? call(c) : undefined));
     }
 
     /**
@@ -824,9 +873,18 @@ export function createViewSession(transport: ViewTransport, invoker: User, clock
     async function onText(e: TextEvent) {
         const inst = top();
         const onTextHandler = inst?.def.onText;
-        if (ended || !textListening || !inst || !onTextHandler || inst.busy) return;
+        if (ended || !textListening || !inst || !onTextHandler) return;
         // Someone else's message isn't an answer to this View - ignore it silently.
         if (!isAllowed(inst.def, e, invoker.id)) return;
+        if (inst.busy) {
+            // Like a click: typing in the channel means the form was dismissed.
+            const parked = inst.run;
+            if (!parked?.cancelModal) return;
+            parked.cancelModal();
+            await parked.finished;
+            await onText(e);
+            return;
+        }
         armTimer();
         const deleteInput = inst.def.deleteTextInput;
         // The delete runs inside the handler run, so the busy lock is already held: a second quick reply is dropped.

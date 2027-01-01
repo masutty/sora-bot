@@ -76,8 +76,8 @@ function capText(text: string): string {
 function buildFooter(v: FeedView, warning: boolean): string {
     const mask = (s: string) => (v.redactWith ? redact(s, v.redactWith) : s);
     const closes = `${warning ? "⚠️ " : ""}closes <t:${Math.floor(v.expiresAt / 1000)}:R>`;
-    let footer = `-# filter: ${capText(mask(formatFilter(v.filter)))} · level: ${v.level} · ${closes}`;
-    if (!levelAllows(v.globalLevel, v.level)) footer += ` · ⚠️ global is ${v.globalLevel}, ${v.level} won't arrive`;
+    let footer = `-# filter: ${capText(mask(formatFilter(v.filter)))}\n-# level: ${v.level}, ${closes}`;
+    if (!levelAllows(v.globalLevel, v.level)) footer += `\n-# ⚠️ The global level is ${v.globalLevel}, so ${v.level} won't arrive`;
     return footer;
 }
 
@@ -143,6 +143,6 @@ export function buildFeedPayload(v: FeedView): FeedPayload {
 
 export function buildClosedPayload(reason: string): FeedPayload {
     const container = new ContainerBuilder().setAccentColor(ACCENT_NORMAL);
-    container.addTextDisplayComponents((td) => td.setContent(`🔴 Live feed closed · ${reason}`));
+    container.addTextDisplayComponents((td) => td.setContent(`🔴 Live feed closed: ${reason}`));
     return { components: [container], flags: MessageFlags.IsComponentsV2 };
 }

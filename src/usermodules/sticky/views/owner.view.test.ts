@@ -61,7 +61,7 @@ test("shows the default limit and the known guilds with usage", async () => {
     const { fake } = setup();
     await fake.flush();
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Sticky settings**");
+    expect(t).toContain("## Sticky settings");
     expect(t).toContain("Default limit: 5");
     expect(t).toContain("Alpha: 3/5");
     expect(t).toContain("Beta: 1/9 (custom)");

@@ -34,8 +34,8 @@ const PERIODS: Array<{ key: RarePeriod; label: string; empty: string }> = [
     { key: "all", label: "All time", empty: "No rare finds yet." },
 ];
 
-export const RARE_MEMBERS_PER_PAGE = 10;
-export const RARE_HISTORY_PER_PAGE = 10;
+const RARE_MEMBERS_PER_PAGE = 10;
+const RARE_HISTORY_PER_PAGE = 10;
 
 const DAY_MS = 86_400_000;
 
@@ -63,11 +63,11 @@ function overviewBlocks(data: RareStatsData, period: RarePeriod): Blocks {
     const o = rareOverview(findsInPeriod(data, period));
     const blocks: Blocks = [];
     if (o.biomes.length > 0) {
-        const lines = o.biomes.map((b) => `${biomeTitle(b.biome)} · \`${b.count}\` · last <t:${unix(b.last)}:R>`);
+        const lines = o.biomes.map((b) => `${biomeTitle(b.biome)}, \`${b.count}\`, last <t:${unix(b.last)}:R>`);
         blocks.push(`${quote(lines)}${o.fake > 0 ? `\n-# ${o.fake} fake ${o.fake === 1 ? "find" : "finds"} not counted` : ""}`);
     }
     if (o.top.length > 0) {
-        const lines = o.top.map((t, i) => [`**${i + 1}.** <@${t.discordUserId}>`, `\`${t.count}\``, t.emojis].filter(Boolean).join(" · "));
+        const lines = o.top.map((t, i) => [`**${i + 1}.** <@${t.discordUserId}>`, `\`${t.count}\``, t.emojis].filter(Boolean).join(", "));
         blocks.push(`**Top finders**\n${quote(lines)}`);
     }
     const latest = o.latest.map((f) => formatFindLine(data.guildId, f, { finderId: f.discordUserId, time: "R" }));
@@ -94,14 +94,14 @@ function qualityBlocks(data: RareStatsData, period: RarePeriod): Blocks {
         const countWidth = Math.max(...q.biomes.map((b) => `${b.real}/${b.real + b.fake}`.length));
         const bars = q.biomes.map((b) => qualityBar(b.biome, b.real, b.fake, countWidth)).join("\n");
         const pct = Math.round((q.real / (q.real + q.fake)) * 100);
-        blocks.push(`**${pct}% real** · ${q.real} real · ${q.fake} fake\n${formatCodeblock(bars, "ansi")}`);
+        blocks.push(`**${pct}% real**, ${q.real} real, ${q.fake} fake\n${formatCodeblock(bars, "ansi")}`);
     } else {
         blocks.push("No decided votes yet.");
     }
     const votes = [
-        `✅ Real \`${v[VoteStatus.COMMUNITY_REAL]}\` · ❌ Fake \`${v[VoteStatus.COMMUNITY_FAKE]}\` by the community`,
-        `✅ Confirmed \`${v[VoteStatus.ADMIN_CONFIRMED]}\` · ❌ Denied \`${v[VoteStatus.ADMIN_DENIED]}\` by admins`,
-        `⚖️ Tied \`${v[VoteStatus.TIE]}\` · No votes \`${v[VoteStatus.NO_VOTES]}\` · ⏳ Voting \`${v[VoteStatus.OPEN]}\``,
+        `✅ Real \`${v[VoteStatus.COMMUNITY_REAL]}\`, ❌ Fake \`${v[VoteStatus.COMMUNITY_FAKE]}\` by the community`,
+        `✅ Confirmed \`${v[VoteStatus.ADMIN_CONFIRMED]}\`, ❌ Denied \`${v[VoteStatus.ADMIN_DENIED]}\` by admins`,
+        `⚖️ Tied \`${v[VoteStatus.TIE]}\`, No votes \`${v[VoteStatus.NO_VOTES]}\`, ⏳ Voting \`${v[VoteStatus.OPEN]}\``,
         ...(q.avgBallots !== null ? [`Average \`${q.avgBallots.toFixed(1)}\` ballots per vote`] : []),
         ...(q.noVote > 0 ? [`No forward \`${q.noVote}\``] : []),
     ];
@@ -109,7 +109,7 @@ function qualityBlocks(data: RareStatsData, period: RarePeriod): Blocks {
     return blocks;
 }
 
-export function rareMembersPageCount(data: RareStatsData, period: RarePeriod): number {
+function rareMembersPageCount(data: RareStatsData, period: RarePeriod): number {
     return Math.max(1, Math.ceil(rareMembers(findsInPeriod(data, period)).length / RARE_MEMBERS_PER_PAGE));
 }
 
@@ -118,8 +118,8 @@ function membersBlocks(data: RareStatsData, period: RarePeriod, page: number): B
     if (members.length === 0) return ["No decided votes yet."];
     const lines = members.slice(page * RARE_MEMBERS_PER_PAGE, (page + 1) * RARE_MEMBERS_PER_PAGE).map((m) => {
         const pct = Math.round((m.real / (m.real + m.fake)) * 100);
-        const lastFake = m.flagged && m.lastFake ? ` · last fake <t:${unix(m.lastFake)}:R>` : "";
-        return `${m.flagged ? "⚠️ " : ""}<@${m.discordUserId}> · \`${m.real}/${m.real + m.fake}\` real · ${pct}%${lastFake}`;
+        const lastFake = m.flagged && m.lastFake ? `, last fake <t:${unix(m.lastFake)}:R>` : "";
+        return `${m.flagged ? "⚠️ " : ""}<@${m.discordUserId}>, \`${m.real}/${m.real + m.fake}\` real, ${pct}%${lastFake}`;
     });
     return [quote(lines)];
 }
@@ -136,21 +136,19 @@ function paceBlocks(data: RareStatsData, period: RarePeriod): Blocks {
     const p = rarePace(data, period);
     const blocks: Blocks = [];
     if (p.everySeconds !== null) {
-        const lines = p.biomes.map((b) => `${biomeTitle(b.biome)} · every \`${roughTime(b.everySeconds)}\``);
+        const lines = p.biomes.map((b) => `${biomeTitle(b.biome)}, every \`${roughTime(b.everySeconds)}\``);
         blocks.push(
-            `**1 rare every ${roughTime(p.everySeconds)}** of macro time · \`${roughTime(p.macroSeconds)}\` macroed\n${quote(lines)}`,
+            `**1 rare every ${roughTime(p.everySeconds)}** of macro time, \`${roughTime(p.macroSeconds)}\` macroed\n${quote(lines)}`,
         );
     }
     const lastDay = new Date(p.firstDay.getTime() + (PACE_DAYS - 1) * 86_400_000);
     const from = shortDate(p.firstDay);
     const to = shortDate(lastDay);
     const chart = `${ANSI_YELLOW}${sparkline(p.days)}${ANSI_RESET}\n${from}${to.padStart(PACE_DAYS - from.length)}`;
-    blocks.push(
-        `**Last ${PACE_DAYS} days** · this week \`${p.thisWeek}\` · last week \`${p.lastWeek}\`\n${formatCodeblock(chart, "ansi")}`,
-    );
+    blocks.push(`**Last ${PACE_DAYS} days:** this week \`${p.thisWeek}\`, last week \`${p.lastWeek}\`\n${formatCodeblock(chart, "ansi")}`);
     if (p.waiting.length > 0) {
         const lines = p.waiting.map(
-            (w) => `${biomeTitle(w.biome)} · none for \`${roughTime(w.sinceSeconds)}\` · usually every \`${roughTime(w.usualSeconds)}\``,
+            (w) => `${biomeTitle(w.biome)}, none for \`${roughTime(w.sinceSeconds)}\`, usually every \`${roughTime(w.usualSeconds)}\``,
         );
         blocks.push(`**Waiting for**\n${quote(lines)}`);
     }
@@ -163,18 +161,18 @@ function recordsBlocks(data: RareStatsData, period: RarePeriod): Blocks {
     const lines = [
         r.mostInSession &&
             [
-                `🏆 **Most in one session** · \`${r.mostInSession.count}\` · <@${r.mostInSession.discordUserId}> · session \`#${r.mostInSession.sessionId}\``,
+                `🏆 **Most in one session:** \`${r.mostInSession.count}\`, <@${r.mostInSession.discordUserId}>, session \`#${r.mostInSession.sessionId}\``,
                 r.mostInSession.emojis,
             ]
                 .filter(Boolean)
-                .join(" · "),
-        r.bestDay && `📅 **Best day** · \`${r.bestDay.count}\` · <t:${unix(r.bestDay.day) + 43_200}:D>`,
+                .join(", "),
+        r.bestDay && `📅 **Best day:** \`${r.bestDay.count}\`, <t:${unix(r.bestDay.day) + 43_200}:D>`,
         r.fastest &&
-            `⚡ **Fastest** · <@${r.fastest.discordUserId}> · ${plain(r.fastest.biome)} \`${roughTime(r.fastest.seconds)}\` into a session`,
+            `⚡ **Fastest:** <@${r.fastest.discordUserId}>, ${plain(r.fastest.biome)} \`${roughTime(r.fastest.seconds)}\` into a session`,
         r.backToBack &&
-            `🔁 **Back to back** · <@${r.backToBack.discordUserId}> · ${plain(r.backToBack.biome)} twice in \`${roughTime(r.backToBack.seconds)}\``,
-        r.longestWait && `⏳ **Longest wait** · ${plain(r.longestWait.biome)} · \`${roughTime(r.longestWait.seconds)}\` between finds`,
-        r.first && `🥇 **First rare** · <@${r.first.discordUserId}> · ${plain(r.first.biome)} · <t:${unix(r.first.at)}:D>`,
+            `🔁 **Back to back:** <@${r.backToBack.discordUserId}>, ${plain(r.backToBack.biome)} twice in \`${roughTime(r.backToBack.seconds)}\``,
+        r.longestWait && `⏳ **Longest wait:** ${plain(r.longestWait.biome)}, \`${roughTime(r.longestWait.seconds)}\` between finds`,
+        r.first && `🥇 **First rare:** <@${r.first.discordUserId}>, ${plain(r.first.biome)}, <t:${unix(r.first.at)}:D>`,
     ].filter((l): l is string => Boolean(l));
     return [lines.length > 0 ? quote(lines) : "No records yet."];
 }
@@ -185,7 +183,7 @@ function historyFinds(data: RareStatsData, period: RarePeriod, biome: string | n
     return biome ? finds.filter((f) => f.biome === biome) : finds;
 }
 
-export function rareHistoryPageCount(data: RareStatsData, period: RarePeriod, biome: string | null): number {
+function rareHistoryPageCount(data: RareStatsData, period: RarePeriod, biome: string | null): number {
     return Math.max(1, Math.ceil(historyFinds(data, period, biome).length / RARE_HISTORY_PER_PAGE));
 }
 
@@ -215,7 +213,7 @@ export function buildRareSection(
 ): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
     const title = SECTIONS.find((s) => s.key === section)?.title ?? "Rare Finds";
-    const filter = section === "history" && biome ? ` · ${biomeTitle(biome)}` : "";
+    const filter = section === "history" && biome ? `, ${biomeTitle(biome)}` : "";
     container.addTextDisplayComponents((td) => td.setContent(`## 💎 ${title}${filter}`));
     const empty = findsInPeriod(data, period).length === 0;
     const blocks = empty

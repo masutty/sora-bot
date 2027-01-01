@@ -23,14 +23,14 @@ const row = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>
 
 export const quotaPages = (quotas: QuotaRoleRow[]) => Math.max(1, Math.ceil(quotas.length / QUOTAS_PER_PAGE));
 
-export const daysText = (n: number) => (n === 1 ? "1 day" : `${n} days`);
+const daysText = (n: number) => (n === 1 ? "1 day" : `${n} days`);
 /** Whole days when the hours are a round number of days, else hours. */
-export const windowText = (hours: number) => (hours % 24 === 0 ? daysText(hours / 24) : `${hours}h`);
+const windowText = (hours: number) => (hours % 24 === 0 ? daysText(hours / 24) : `${hours}h`);
 
-export const typeLabel = (q: QuotaRoleRow) => (q.mode === "F" ? "Daily reward" : "Live role");
+const typeLabel = (q: QuotaRoleRow) => (q.mode === "F" ? "Daily reward" : "Live role");
 
 /** One quota as a sentence of what members get. */
-export function quotaSentence(q: QuotaRoleRow): string {
+function quotaSentence(q: QuotaRoleRow): string {
     const target = `\`${formatTime(q.quota_target_seconds)}\``;
     return q.mode === "F"
         ? `Macro ${target} in a day → keep it \`${daysText(q.access_duration_days ?? 1)}\``
@@ -44,17 +44,17 @@ const nextCheck = (s: QuotasState) => `<t:${Math.floor(quotaDayWindow(s.evalHour
 
 function listScreen(s: QuotasState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent("**Quotas**\nRoles members earn by macroing."));
+    container.addTextDisplayComponents((td) => td.setContent("## Quotas\nRoles members earn by macroing."));
     divider();
     if (s.quotas.length === 0) {
-        container.addTextDisplayComponents((td) => td.setContent("No quotas yet."));
+        container.addTextDisplayComponents((td) => td.setContent("There are no quotas."));
         divider();
     }
     s.quotas.slice(s.page * QUOTAS_PER_PAGE, (s.page + 1) * QUOTAS_PER_PAGE).forEach((q, slot) => {
         container.addSectionComponents((section) =>
             section
                 .addTextDisplayComponents((td) =>
-                    td.setContent(`<@&${q.role_id}> · ${typeLabel(q)}\n${quotaSentence(q)}\n-# ${holdersText(s.holders[q.role_id] ?? 0)}`),
+                    td.setContent(`<@&${q.role_id}>\n${typeLabel(q)}: ${quotaSentence(q)}\n-# ${holdersText(s.holders[q.role_id] ?? 0)}`),
                 )
                 .setButtonAccessory(kit.button(`edit:${slot}`, (b) => b.setLabel("Edit"))),
         );
@@ -80,6 +80,7 @@ function listScreen(s: QuotasState, kit: RenderKit): Parts {
             kit.button("add", (b) => b.setLabel("Add quota").setStyle(ButtonStyle.Primary)),
             kit.button("checkTime", (b) => b.setLabel("Check time")),
             kit.button("checkNow", (b) => b.setLabel("Check now")),
+            kit.button("close", (b) => b.setLabel("Close")),
         ),
     );
     return parts;
@@ -92,7 +93,7 @@ function editorScreen(s: QuotasState, kit: RenderKit): Parts {
     const target = `- Target: \`${formatTime(q.quota_target_seconds)}\` of macro time`;
     const daily = q.mode === "F";
     container.addTextDisplayComponents((td) =>
-        td.setContent(`## <@&${q.role_id}>\n${typeLabel(q)} · ${daily ? `checked every day at ${nextCheck(s)}` : "checked all the time"}`),
+        td.setContent(`## <@&${q.role_id}>\n${typeLabel(q)}, ${daily ? `checked every day at ${nextCheck(s)}` : "checked all the time"}`),
     );
     divider();
     container.addTextDisplayComponents((td) =>
@@ -104,7 +105,7 @@ function editorScreen(s: QuotasState, kit: RenderKit): Parts {
     );
     divider();
     const holders = holdersText(s.holders[q.role_id] ?? 0);
-    container.addTextDisplayComponents((td) => td.setContent(`-# ${daily ? `${holders} · ${s.hitToday} hit it today` : holders}`));
+    container.addTextDisplayComponents((td) => td.setContent(`-# ${daily ? `${holders}, ${s.hitToday} hit it today` : holders}`));
     return [
         container,
         row(
@@ -119,7 +120,7 @@ function editorScreen(s: QuotasState, kit: RenderKit): Parts {
 
 function addRoleScreen(_s: QuotasState, kit: RenderKit): Parts {
     const { container } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent("**New quota**\nPick the role members will earn."));
+    container.addTextDisplayComponents((td) => td.setContent("## New quota\nPick the role members will earn."));
     container.addActionRowComponents(
         kit.row(kit.roleSelect("addRole", (r) => r.setPlaceholder("Pick a role").setMinValues(1).setMaxValues(1))),
     );
@@ -128,7 +129,7 @@ function addRoleScreen(_s: QuotasState, kit: RenderKit): Parts {
 
 function addPresetScreen(s: QuotasState, kit: RenderKit): Parts {
     const { container } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent(`**New quota for <@&${s.roleId}>**\nStart from a preset, or build your own.`));
+    container.addTextDisplayComponents((td) => td.setContent(`## New quota for <@&${s.roleId}>\nStart from a preset, or build your own.`));
     container.addActionRowComponents(
         kit.row(
             kit.stringSelect("preset", (m) =>
@@ -147,13 +148,13 @@ function addPresetScreen(s: QuotasState, kit: RenderKit): Parts {
 function addTypeScreen(s: QuotasState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
     const title = s.typeFor === "add" ? `New quota for <@&${s.roleId}>` : `Change the type of <@&${s.roleId}>`;
-    container.addTextDisplayComponents((td) => td.setContent(`**${title}**\nHow should members earn it?`));
+    container.addTextDisplayComponents((td) => td.setContent(`## ${title}\nHow should members earn it?`));
     divider();
     const choice = (key: string, name: string, note: string) =>
         container.addSectionComponents((section) =>
             section
                 .addTextDisplayComponents((td) => td.setContent(`**${name}**\n-# ${note}`))
-                .setButtonAccessory(kit.button(key, (b) => b.setLabel("Choose").setStyle(ButtonStyle.Primary))),
+                .setButtonAccessory(kit.button(key, (b) => b.setLabel("Choose"))),
         );
     choice("type:F", "Daily reward", "Checked once a day. Hit the target, get the role for a few days.");
     divider();

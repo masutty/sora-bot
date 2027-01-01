@@ -12,7 +12,7 @@ import {
     setLogChannel,
 } from "../repository/guilds.repository";
 import { changedTargets, emptyGroups, type FindGroupKey, planFinds } from "../services/setup-finds.service";
-import { createLogChannel, createMacroCategory } from "../services/staff-access.service";
+import { createLogChannel, createMacroCategory, readOnlyDeny } from "../services/staff-access.service";
 import type { BiomeForwardRow } from "../types";
 import { defaultForwardsDeps, type ForwardsDeps, forwardsView } from "./forwards.view";
 import { findGroups, renderSetup } from "./setup.screens";
@@ -73,7 +73,7 @@ async function createFindChannels(guild: Guild, keys: FindGroupKey[]): Promise<P
     const me = guild.members.me ?? (await guild.members.fetchMe());
     const wanted = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks];
     const permissionOverwrites = [
-        { id: guild.id, deny: [PermissionFlagsBits.SendMessages] },
+        { id: guild.id, deny: readOnlyDeny(me) },
         { id: me.id, allow: wanted.filter((p) => me.permissions.has(p)) },
     ];
     const made: Array<{ delete(): Promise<unknown> }> = [];
@@ -131,11 +131,17 @@ export function setupView(deps: SetupDeps): ViewDefinition<SetupState, void, Set
         s.savedCategoryIds = [...s.categoryIds];
     }
 
-    /** Saves the picked find channels, asking first when that moves posts the select didn't show. False = the admin said no. */
+    /** Saves the picked find channels, asking first when that moves posts the select didn't show. False = not saved: the admin said no, or may not pick one of them. */
     async function saveFinds(c: SetupContext): Promise<boolean> {
         const s = c.state;
         s.forwards = await deps.forwards.getForwards();
         const { writes, overwrites } = planFinds(findGroups(), s.picks, s.forwards, s.customized);
+        for (const channelId of new Set(writes.map((w) => w.channelId))) {
+            const problem = await deps.forwards.postProblem(c.user.id, channelId);
+            if (!problem) continue;
+            await c.notify(`<#${channelId}>: ${problem}`);
+            return false;
+        }
         const write = async () => {
             for (const w of writes) await deps.forwards.setForward(w.biome, w.channelId, w.roleId);
         };

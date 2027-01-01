@@ -16,7 +16,7 @@ import { EmbedFormatter } from "@/utils/format";
 import { listAnd, permissionName } from "@/utils/permission-names";
 import type { ConfigPatch } from "../repository/guilds.repository";
 import { FLAG_KEYS, FLAGS, flagOn, OWNER_PERM_CHOICES, settings } from "../settings";
-import type { FlagKey, GuildConfig, OwnerPerm } from "../types";
+import { type FlagKey, type GuildConfig, type OwnerPerm, TempVcError } from "../types";
 
 const FLAGS_PER_PAGE = 5;
 const PAGES = Math.ceil(FLAG_KEYS.length / FLAGS_PER_PAGE);
@@ -29,6 +29,8 @@ export interface FlagsDeps {
     save(patch: ConfigPatch): Promise<GuildConfig>;
     /** Owner permissions the bot can't give, by name. */
     lacks(perms: OwnerPerm[]): string[];
+    /** Of these permissions, the ones the person using the menu doesn't have, by name. */
+    setterLacks(perms: OwnerPerm[]): Promise<string[]>;
 }
 
 interface FlagsState {
@@ -58,18 +60,19 @@ function flagItem(config: GuildConfig, key: FlagKey, kit: RenderKit): Item {
 }
 
 function listScreen({ config, page }: FlagsState, kit: RenderKit, back: boolean): ViewRender {
-    const container = addDivider(heading("**Flags**\nTurn optional features on or off for this server."));
+    const container = addDivider(heading("## Flags\nTurn optional features on or off for this server."));
     addItems(
         container,
         FLAG_KEYS.slice(page * FLAGS_PER_PAGE, (page + 1) * FLAGS_PER_PAGE).map((key) => flagItem(config, key, kit)),
     );
-    if (back) addDivider(container).addActionRowComponents(backRow(kit));
+    const leave = back ? backRow(kit) : kit.row(kit.button("close", (b) => b.setLabel("Close")));
+    addDivider(container).addActionRowComponents(leave);
     return { flags: MessageFlags.IsComponentsV2, components: [container, paginationRow(kit, page, PAGES)] };
 }
 
 function ownerPermsScreen({ config, lacking }: FlagsState, kit: RenderKit): ViewRender {
     const on = flagOn(config, "OWNER_PERMS");
-    const container = addDivider(heading(title("OWNER_PERMS")));
+    const container = addDivider(heading(`## ${title("OWNER_PERMS").replaceAll("**", "")}`));
     addItems(container, [
         {
             text: `**Status:** ${on ? "On" : "Off"}`,
@@ -109,8 +112,16 @@ function ownerPermsScreen({ config, lacking }: FlagsState, kit: RenderKit): View
  * With `back`, the list has a Back button that returns the current settings.
  */
 export function flagsView(deps: FlagsDeps, opts: { back: boolean }): ViewDefinition<FlagsState, GuildConfig, GuildConfig> {
+    /** Otherwise someone could give themselves a permission by creating a channel. */
+    const mustHold = async (perms: OwnerPerm[]) => {
+        const missing = await deps.setterLacks(perms);
+        if (missing.length)
+            throw new TempVcError(`You need ${listAnd(missing.map((name) => `**${name}**`))} to give it to channel owners.`);
+    };
+
     const toggle = (key: FlagKey) => async (c: HandlerContext<FlagsState, GuildConfig>) => {
         const enable = !flagOn(c.state.config, key);
+        if (enable && key === "OWNER_PERMS") await mustHold(c.state.config.owner_perms);
         const label = enable ? "Turn on" : "Turn off";
         let saved: GuildConfig | undefined;
         await c.open(
@@ -121,7 +132,6 @@ export function flagsView(deps: FlagsDeps, opts: { back: boolean }): ViewDefinit
                 color: enable ? GREEN : RED,
                 confirmLabel: label,
                 confirmStyle: enable ? ButtonStyle.Success : ButtonStyle.Danger,
-                cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
                     saved = await deps.save({ flags: { ...c.state.config.flags, [key]: enable } });
                     return EmbedFormatter.success("Saved.");
@@ -144,9 +154,12 @@ export function flagsView(deps: FlagsDeps, opts: { back: boolean }): ViewDefinit
             },
             perms: async (c) => {
                 const perms = CHOICES.filter((perm) => c.values.includes(perm));
+                // What is already given stays as it is, so they can still take others away.
+                await mustHold(perms.filter((perm) => !c.state.config.owner_perms.includes(perm)));
                 c.state.config = await deps.save({ owner_perms: perms });
                 c.state.lacking = deps.lacks(perms);
             },
+            close: (c) => c.done(c.state.config),
             back: (c) => {
                 if (c.state.screen === "list") return c.done(c.state.config);
                 c.state.screen = "list";

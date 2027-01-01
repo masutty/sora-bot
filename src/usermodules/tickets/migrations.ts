@@ -99,3 +99,8 @@ CREATE TABLE IF NOT EXISTS tk_ticket_events (
 
 CREATE INDEX IF NOT EXISTS tk_ticket_events_ticket_idx ON tk_ticket_events (ticket_id);
 `;
+
+/** When somebody started closing the ticket, see `beginClose`. */
+export const TICKETS_CLOSING = `
+ALTER TABLE tk_tickets ADD COLUMN IF NOT EXISTS closing_at TIMESTAMPTZ;
+`;

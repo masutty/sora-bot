@@ -49,7 +49,7 @@ function newContainer(color = BLURPLE): { container: ContainerBuilder; divider: 
 
 function step(n: number) {
     const parts = newContainer();
-    parts.text(`**Setup** ${n} of 3`);
+    parts.text(`## Setup\nStep ${n} of 3`);
     parts.divider();
     return parts;
 }
@@ -86,9 +86,7 @@ function findsScreen(s: SetupState, kit: RenderKit): Parts {
     for (const group of findGroups()) {
         const status = groupStatus(group, s.forwards, s.customized);
         text(`**${GROUP_LABELS[group.key]}**\n${group.key === "rest" ? "Weather, biomes and events" : joinNames(group.targets)}`);
-        const placeholder = { none: "Not posted", one: "Not posted", several: "Several channels", some: "Only some are posted" }[
-            status.kind
-        ];
+        const placeholder = { none: "Not set", one: "Not set", several: "Several channels", some: "Only some are posted" }[status.kind];
         const shown = s.picks[group.key] ?? (status.kind === "one" ? status.channelId : null);
         container.addActionRowComponents(
             kit.row(
@@ -153,9 +151,9 @@ function doneScreen(s: SetupState, kit: RenderKit): Parts {
     /** `✅ name channels`, or a warning when nothing is set or the bot can't post there. */
     const line = (name: string, channelIds: string[], checkPosting = true) => {
         const blocked = checkPosting ? channelIds.filter((id) => s.blocked.includes(id)) : [];
-        if (channelIds.length === 0) return `⚠️ **${name}** not set`;
-        if (blocked.length > 0) return `⚠️ **${name}** I can't post in ${blocked.map((id) => `<#${id}>`).join(" ")}`;
-        return `✅ **${name}** ${channelIds.map((id) => `<#${id}>`).join(" ")}`;
+        if (channelIds.length === 0) return `⚠️ **${name}:** Not set`;
+        if (blocked.length > 0) return `⚠️ **${name}:** I can't post in ${blocked.map((id) => `<#${id}>`).join(" ")}`;
+        return `✅ **${name}:** ${channelIds.map((id) => `<#${id}>`).join(" ")}`;
     };
     const channelsOf = (targets: string[]) => [...new Set(s.forwards.filter((f) => targets.includes(f.biome)).map((f) => f.channel_id))];
     text("## Setup is done\nMembers can now run `/bh setup`.");

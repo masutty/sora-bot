@@ -58,7 +58,7 @@ const FAKE_VOTE_ID = "abc12345";
 
 const mention = (d: CardData) => `**@${d.finder}**`;
 /** "Found by" is the main info; the vote id rides after it, smaller in importance. */
-const foundBy = (d: CardData) => `-# Found by ${mention(d)}${d.voteId ? ` · Vote \`${d.voteId}\`` : ""}`;
+const foundBy = (d: CardData) => `-# Found by ${mention(d)}${d.voteId ? `, Vote \`${d.voteId}\`` : ""}`;
 const lastOne = (d: CardData) => `-# Last one <t:${d.lastSeen}:R>`;
 const counter = (d: CardData) => `\`#${d.server}\``;
 const heading = (name: string, isRare: boolean) => (isRare ? `## 🎉 ${name} found!` : `# ${name}`);
@@ -85,7 +85,7 @@ const LAYOUTS: Record<string, Layout> = {
         heading: (d, name, isRare) => [
             foundBy(d),
             heading(name, isRare),
-            `Personal find **#${d.personal}** · Server find **#${d.server}**`,
+            `Personal find **#${d.personal}**, Server find **#${d.server}**`,
             lastOne(d),
         ],
     },
@@ -105,7 +105,7 @@ const LAYOUTS: Record<string, Layout> = {
         heading: (d, name, isRare) => [
             heading(name, isRare),
             foundBy(d),
-            `Personal find **#${d.personal}** · Server find **#${d.server}**`,
+            `Personal find **#${d.personal}**, Server find **#${d.server}**`,
             lastOne(d),
         ],
     },
@@ -123,7 +123,7 @@ function buildCard(layout: Layout, d: CardData): ContainerBuilder {
     if (d.voteId) {
         c.addSeparatorComponents((s) => s.setSpacing(SeparatorSpacingSize.Large));
         c.addTextDisplayComponents((td) =>
-            td.setContent(`**Is this biome real?** · 2 votes · voting closes <t:${unix(new Date(Date.now() + 52_000))}:R>`),
+            td.setContent(`**Is this biome real?**, 2 votes, voting closes <t:${unix(new Date(Date.now() + 52_000))}:R>`),
         );
         c.addActionRowComponents(
             new ActionRowBuilder<ButtonBuilder>().addComponents(

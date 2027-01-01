@@ -3,8 +3,10 @@ import {
     type ChatInputCommandInteraction,
     type Guild,
     type GuildMember,
+    type GuildTextBasedChannel,
     type Message,
     MessageFlags,
+    PermissionFlagsBits,
     type User,
 } from "discord.js";
 import { config } from "../../config";
@@ -13,6 +15,7 @@ import { type RunViewOptions, runView } from "../view/run-view";
 import type { ViewDefinition } from "../view/view";
 import { type CommandArgs, prefixArgs, slashArgs } from "./command-args";
 import type { PrefixArgs } from "./prefix-args";
+import { UserFacingError } from "./user-facing-error";
 
 export type CommandMode = "slash" | "prefix";
 
@@ -161,6 +164,23 @@ export function createSlashContext(interaction: ChatInputCommandInteraction, cli
     return withFirstReplyHook(ctx, deps.onFirstReply);
 }
 
+/** The bot can't answer in this channel. Thrown instead of asking Discord, which counts every refused request against the bot. */
+class CannotAnswerError extends UserFacingError {
+    constructor() {
+        super("I can't send messages in that channel.");
+    }
+}
+
+/** Whether the bot can reply to this message. Unknown counts as yes: Discord then has the last word. */
+export function canAnswerIn(message: Pick<Message, "channel" | "guild">): boolean {
+    const me = message.guild?.members?.me;
+    const channel = message.channel as Partial<Pick<GuildTextBasedChannel, "permissionsFor" | "isThread">>;
+    if (!me || !channel?.permissionsFor) return true;
+    const send = channel.isThread?.() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+    // A reply also needs the history: Discord refuses to answer a message the bot can't read back.
+    return channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, send]) ?? false;
+}
+
 export function createPrefixContext(
     message: Message,
     args: PrefixArgs,
@@ -173,6 +193,9 @@ export function createPrefixContext(
     const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms).unref?.());
     let defaultEphemeral = false;
     let first: Message | null = null;
+    const refuseUnwritable = () => {
+        if (!canAnswerIn(message)) throw new CannotAnswerError();
+    };
     const scheduleDelete = (sent: Message, opts: ReplyOptions | undefined) =>
         schedule(() => void sent.delete().catch(() => {}), opts?.ttlMs ?? config.ui.prefixEphemeralTtlMs);
 
@@ -190,10 +213,11 @@ export function createPrefixContext(
         async defer(opts) {
             defaultEphemeral = opts?.ephemeral ?? defaultEphemeral;
             const channel = message.channel as { sendTyping?: () => Promise<unknown> };
-            await channel.sendTyping?.().catch(() => {});
+            if (canAnswerIn(message)) await channel.sendTyping?.().catch(() => {});
         },
 
         async reply(payload, opts) {
+            refuseUnwritable();
             const sent = await message.reply(toBody(payload) as never);
             first ??= sent;
             if (opts?.ephemeral ?? defaultEphemeral) scheduleDelete(sent, opts);

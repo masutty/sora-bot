@@ -6,7 +6,7 @@ import {
     type StringSelectMenuInteraction,
 } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { defineComponent } from "@/define";
+import { defineComponent, UserFacingError, useCooldown, waitForModal } from "@/define";
 import { Logger } from "@/utils/logging";
 import { OPEN_PREFIX, PICK_PREFIX } from "../constants/ids.constants";
 import { currentPanelMessage, type PanelPayload } from "../services/panel.service";
@@ -27,12 +27,14 @@ export interface OpenComponentDeps {
     /** The panel message as it is now, or null when the panel is gone. */
     panelMessage(panelId: number, guildId: string): Promise<PanelPayload | null>;
     open(client: BotClient, input: OpenInput): Promise<OpenResult>;
+    waitForModal: typeof waitForModal;
 }
 
 const defaultDeps: OpenComponentDeps = {
     getType,
     panelMessage: currentPanelMessage,
     open: (client, input) => openTicket(defaultTicketDeps(client), input),
+    waitForModal,
 };
 
 const asError = (err: unknown): Error => (err instanceof Error ? err : new Error(String(err)));
@@ -82,15 +84,21 @@ async function acknowledge(
     panelId: number,
 ): Promise<(text: string) => Promise<unknown>> {
     if (source === "select") {
-        const payload = await deps.panelMessage(panelId, target.guildId as string);
         const updatable = target as Clicked;
-        if (payload)
-            await updatable.update({
-                components: payload.components,
-                flags: MessageFlags.IsComponentsV2,
-                allowedMentions: payload.allowedMentions,
-            });
-        else await updatable.deferUpdate();
+        try {
+            const payload = await deps.panelMessage(panelId, target.guildId as string);
+            if (payload)
+                await updatable.update({
+                    components: payload.components,
+                    flags: MessageFlags.IsComponentsV2,
+                    allowedMentions: payload.allowedMentions,
+                });
+            else await updatable.deferUpdate();
+        } catch (err) {
+            // Discord can refuse a panel it once took (a deleted emoji, a dead image). The ticket still opens.
+            logger.warn(`Could not reset the panel message: ${asError(err).message}`);
+            await updatable.deferUpdate();
+        }
         return (text) => target.followUp(privateNotice(text));
     }
     await target.deferReply({ flags: MessageFlags.Ephemeral });
@@ -112,6 +120,17 @@ async function resetPanel(interaction: StringSelectMenuInteraction, deps: OpenCo
     }
 }
 
+/** What a check refused with, or null: the select must go back to its start before anyone is told. */
+function refusalOf(check: () => void): string | null {
+    try {
+        check();
+        return null;
+    } catch (err) {
+        if (err instanceof UserFacingError) return err.message;
+        throw err;
+    }
+}
+
 async function handleOpen(
     interaction: Clicked,
     client: BotClient,
@@ -126,22 +145,34 @@ async function handleOpen(
         return;
     }
 
+    const who = { userId: interaction.user.id, guildId: interaction.guildId };
+    // Asked before the form, so nobody fills in one that will be refused, and counted only when the ticket is opened.
+    const wait = refusalOf(() => useCooldown(settings.openCooldown, who, { charge: false }));
+    if (wait) {
+        await (await acknowledge(interaction, source, deps, panelId))(wait);
+        return;
+    }
+
     let target: Clicked | ModalSubmitInteraction = interaction;
     let answers: TicketAnswer[] = [];
     if (type.questions.length > 0) {
         const modalId = `${OPEN_PREFIX}:modal:${type.id}:${interaction.id}`;
         await interaction.showModal(modalFor(modalId, type));
+        const waiting = deps.waitForModal(modalId, interaction.user.id, settings.modalWaitMs);
         // A dismissed modal sends nothing back, so the select would keep the chosen option and picking it again would not fire.
         if (source === "select") await resetPanel(interaction as StringSelectMenuInteraction, deps, panelId);
-        const submit = await interaction
-            .awaitModalSubmit({ filter: (s) => s.customId === modalId && s.user.id === interaction.user.id, time: settings.modalWaitMs })
-            .catch(() => null);
+        const submit = await waiting;
         if (!submit) return;
         target = submit;
         answers = readAnswers(type, submit);
     }
 
+    const late = refusalOf(() => useCooldown(settings.openCooldown, who));
     const send = await acknowledge(target, source, deps, panelId);
+    if (late) {
+        await send(late);
+        return;
+    }
     try {
         const result = await deps.open(client, {
             guildId: type.guild_id,

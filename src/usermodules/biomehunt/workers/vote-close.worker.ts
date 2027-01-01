@@ -1,7 +1,10 @@
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
+import { createFairRunner } from "@/utils/fair-runner";
 import { closeDueVotes } from "../services/biome-vote.service";
 import { settings } from "../settings";
+
+const runner = createFairRunner(settings.queues.votes);
 
 /**
  * Every 5s, resolves every rare-biome community vote whose 1-minute window has elapsed - also
@@ -10,5 +13,5 @@ import { settings } from "../settings";
 export const voteCloseWorker = defineWorker({
     name: "vote-close",
     intervalMs: settings.workers.voteCloseTickMs,
-    run: (client: BotClient) => closeDueVotes(client),
+    run: (client: BotClient) => closeDueVotes(client, undefined, undefined, runner),
 });

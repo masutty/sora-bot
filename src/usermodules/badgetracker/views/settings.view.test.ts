@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { beforeEach, expect, test } from "bun:test";
+import { cooldownStore } from "@/core/limits/cooldown-store";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import type { PostStatus } from "../services/post-status";
 import type { BadgePreview, TrackerConfig, TrackerOverview } from "../services/tracker-config.service";
@@ -8,6 +9,8 @@ import { type TrackerViewDeps, trackerSettingsView } from "./settings.view";
 
 const OWNER = "owner";
 const GUILD = "g1";
+
+beforeEach(() => cooldownStore.clear());
 
 type Json = {
     custom_id?: string;
@@ -175,20 +178,33 @@ const seven = () => [
     badge("7", "Seven"),
 ];
 
+test("previews have a limit per server, said before the form opens", async () => {
+    const { fake, calls } = await open({ previewError: "No such badge." });
+    for (let i = 0; i < 6; i++) await submitForm(fake, "add", { badge: "1" });
+    expect(calls.filter(([name]) => name === "previewBadge")).toHaveLength(5);
+    let asked = false;
+    fake.modalResult = async () => {
+        asked = true;
+        return null;
+    };
+    await fake.emit(fake.click("add", OWNER));
+    expect(asked).toBe(false);
+});
+
 test("overview matches the mock copy", async () => {
     const { fake } = await open({ badges: seven(), channelId: "c1", minutes: 5 });
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Badge Tracker**\nPosts in the channel below when a tracked badge gets new awards.");
+    expect(t).toContain("## Badge Tracker\nPosts in the channel below when a tracked badge gets new awards.");
     expect(t).toContain("**Channel**");
     expect(t).toContain("**Check interval**\nEvery 5 minutes, for all servers");
     expect(t).toContain("**Badges** (7 of 10)");
-    expect(t).toContain("**Glitch Hunter**\n-# 1 · pings <@&r1>");
-    expect(t).toContain("**Dreamspace Visitor**\n-# 2 · no ping");
-    expect(t).toContain("**Cyberspace**\n-# 3 · ⚠️ deleted on Roblox");
+    expect(t).toContain("**Glitch Hunter**\n-# 1, pings <@&r1>");
+    expect(t).toContain("**Dreamspace Visitor**\n-# 2, no ping");
+    expect(t).toContain("**Cyberspace**\n-# 3, ⚠️ deleted on Roblox");
     expect(t).not.toContain("**Six**");
     expect(component(fake.lastPayload(), "channel")?.default_values?.[0]?.id).toBe("c1");
     expect(component(fake.lastPayload(), "channel")?.min_values).toBe(0);
-    expect(labels(fake.lastPayload())).toEqual(expect.arrayContaining(["Change", "Add badge", "Edit", "1 / 2"]));
+    expect(labels(fake.lastPayload())).toEqual(expect.arrayContaining(["Add badge", "Close", "Edit", "1 / 2"]));
 });
 
 test("pagination shows only with more than five badges", async () => {
@@ -233,7 +249,7 @@ test("add flow: modal, preview copy, pick a role, track", async () => {
     expect(calls).toEqual([["previewBadge", "https://www.roblox.com/badges/900"]]);
     const t = text(fake.lastPayload());
     expect(t).toContain(
-        "## Fresh Badge\n-# Brand new.\nAwarded 48,213 times\n-# ID 900 · [View on Roblox](https://www.roblox.com/badges/900)",
+        "## Fresh Badge\n-# Brand new.\nAwarded 48,213 times\n-# ID 900, [View on Roblox](https://www.roblox.com/badges/900)",
     );
     expect(t).toContain("Who gets pinged when it's awarded?");
     expect(labels(fake.lastPayload())).toEqual(expect.arrayContaining(["Track badge", "Cancel"]));
@@ -242,7 +258,7 @@ test("add flow: modal, preview copy, pick a role, track", async () => {
     expect(component(fake.lastPayload(), "previewRole")?.default_values?.[0]?.id).toBe("r5");
     await fake.emit(fake.click("track", OWNER));
     expect(calls.at(-1)).toEqual(["trackBadge", "900", "r5"]);
-    expect(text(fake.lastPayload())).toContain("**Fresh Badge**\n-# 900 · pings <@&r5>");
+    expect(text(fake.lastPayload())).toContain("**Fresh Badge**\n-# 900, pings <@&r5>");
     expect(text(fake.lastPayload())).toContain("**Badges** (1 of 10)");
 });
 
@@ -258,7 +274,7 @@ test("a preview error notifies and keeps the overview", async () => {
     const { fake } = await open({ previewError: "There's no badge with ID `900` on Roblox." });
     await submitForm(fake, "add", { badge: "900" });
     expect(fake.notifies.at(-1)?.content).toBe("There's no badge with ID `900` on Roblox.");
-    expect(text(fake.lastPayload())).toContain("**Badge Tracker**");
+    expect(text(fake.lastPayload())).toContain("## Badge Tracker");
     expect(keys(fake.lastPayload())).toContain("add");
 });
 
@@ -284,7 +300,7 @@ test("editor: custom description label only when one is set", async () => {
     const plain = await open({ badges: [badge("1", "A")] });
     await plain.fake.emit(plain.fake.click("edit:0", OWNER));
     let t = text(plain.fake.lastPayload());
-    expect(t).toContain("## A\nAwarded 48,216 times\n-# ID 1 · [View on Roblox](https://www.roblox.com/badges/1)");
+    expect(t).toContain("## A\nAwarded 48,216 times\n-# ID 1, [View on Roblox](https://www.roblox.com/badges/1)");
     expect(t).toContain("**Description**\nFound the world.");
     expect(t).not.toContain("(custom)");
     expect(t).toContain("**Ping role**");
@@ -401,7 +417,7 @@ test("back returns to the overview", async () => {
     const { fake } = await open({ badges: [badge("1", "A")] });
     await fake.emit(fake.click("edit:0", OWNER));
     await fake.emit(fake.click("back", OWNER));
-    expect(text(fake.lastPayload())).toContain("**Badge Tracker**");
+    expect(text(fake.lastPayload())).toContain("## Badge Tracker");
 });
 
 test("interval form is prefilled and saves", async () => {
@@ -431,7 +447,7 @@ test("the read-only overview lists the badges with no controls", () => {
     expect(t).toContain("<#c1>");
     expect(t).toContain("**Posting**\nOff, nothing is sent");
     expect(t).toContain("Every 1 minute, for all servers");
-    expect(t).toContain("**A**\n-# 1 · pings <@&r1>");
+    expect(t).toContain("**A**\n-# 1, pings <@&r1>");
     expect(t).toContain("I can't post in <#c1>");
     expect(keys({ components: reply.components } as ViewPayload)).toEqual([]);
     expect(reply.allowedMentions).toEqual({ parse: [] });

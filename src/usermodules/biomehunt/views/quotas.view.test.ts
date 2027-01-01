@@ -57,13 +57,15 @@ const baseInput = (quotas: QuotaRoleRow[] = [DAILY, LIVE]): QuotasInput => ({
 
 let holderCount = 0;
 
-function fakeDeps(opts: { canAssign?: boolean } = {}) {
+function fakeDeps(opts: { canAssign?: boolean; refusal?: string; stored?: QuotaRoleRow[] } = {}) {
     const calls: unknown[][] = [];
     const deps: QuotasDeps = {
         upsertQuotaRole: async (guildId, roleId, mode, targetS, windowH, days) => {
             calls.push(["upsertQuotaRole", guildId, roleId, mode, targetS, windowH, days]);
             return quota(roleId, mode, targetS, windowH, days);
         },
+        loadQuotas: async () => opts.stored ?? [],
+        handOutProblem: async () => opts.refusal ?? null,
         deleteQuotaRole: async (guildId, roleId) => {
             calls.push(["deleteQuotaRole", guildId, roleId]);
             return true;
@@ -107,21 +109,21 @@ async function submitForm(fake: Awaited<ReturnType<typeof open>>["fake"], key: s
 test("lists quotas as sentences", async () => {
     const { fake } = await open();
     const t = text(fake.lastPayload());
-    expect(t).toContain("<@&r1> · Daily reward\nMacro `6h` in a day → keep it `3 days`\n-# 14 members have it");
-    expect(t).toContain("<@&r2> · Live role\nHave `20h` in the last `7 days`\n-# 1 member has it");
+    expect(t).toContain("<@&r1>\nDaily reward: Macro `6h` in a day → keep it `3 days`\n-# 14 members have it");
+    expect(t).toContain("<@&r2>\nLive role: Have `20h` in the last `7 days`\n-# 1 member has it");
     expect(t).toMatch(/-# ⏰ Daily rewards are checked every day at <t:\d+:t>/);
 });
 
-test('empty list says "No quotas yet."', async () => {
+test('empty list says "There are no quotas."', async () => {
     const { fake } = await open(baseInput([]));
-    expect(text(fake.lastPayload())).toContain("No quotas yet.");
+    expect(text(fake.lastPayload())).toContain("There are no quotas.");
 });
 
 test("daily edit form has no window field and saves 24", async () => {
     const { fake, calls } = await open();
     await fake.emit(fake.click("edit:0", OWNER));
     expect(text(fake.lastPayload())).toContain("- Role lasts: `3 days` after each day they hit it");
-    expect(text(fake.lastPayload())).toContain("-# 14 members have it · 9 hit it today");
+    expect(text(fake.lastPayload())).toContain("-# 14 members have it, 9 hit it today");
 
     await submitForm(fake, "editNumbers", { target: "5h", extra: "2" });
     const spec = fake.modals.at(-1)?.spec;
@@ -247,4 +249,27 @@ test("deleting a live role says the members keep the role until an admin removes
     await fake.emit(fake.click("edit:1", OWNER));
     await fake.emit(fake.click("delete", OWNER));
     expect(text(fake.lastPayload())).toContain("-# The 1 member who has it keeps the role until an admin removes it.");
+});
+
+test("someone who can't hand the role out can make a quota harder, not easier", async () => {
+    const stored = [quota("r1", "F", 6 * 3600, 24, 3), quota("r2", "RW", 20 * 3600, 168, null)];
+    const { fake, calls } = await open(baseInput(), { refusal: "Your role must be above it.", stored });
+    await fake.emit(fake.click("edit:0", OWNER));
+    for (const [target, extra] of [
+        ["5h", "3"],
+        ["6h", "4"],
+    ]) {
+        await submitForm(fake, "editNumbers", { target, extra });
+        expect(fake.notifies.at(-1)?.content).toBe("Your role must be above it.");
+    }
+    expect(calls).toHaveLength(0);
+    await submitForm(fake, "editNumbers", { target: "7h", extra: "2" });
+    expect(calls).toEqual([["upsertQuotaRole", GUILD, "r1", "F", 7 * 3600, 24, 2]]);
+});
+
+test("a quota is compared with the stored one, not with what the open menu shows", async () => {
+    const { fake, calls } = await open(baseInput(), { refusal: "no", stored: [quota("r1", "F", 10 * 3600, 24, 3)] });
+    await fake.emit(fake.click("edit:0", OWNER));
+    await submitForm(fake, "editNumbers", { target: "8h", extra: "3" });
+    expect(calls).toHaveLength(0);
 });

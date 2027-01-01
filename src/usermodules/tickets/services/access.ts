@@ -58,8 +58,8 @@ export function canManage(member: AccessMember, guild: GuildAccess, type: TypeAc
     return isStaffFor(member, guild, type) ? OK : deny("Only staff of this ticket type can manage it.");
 }
 
+/** Who may close it. A closed ticket is not refused: one whose channel is still there has its channel deleted. */
 export function canClose(member: AccessMember, guild: GuildAccess, type: TypeAccess, ticket: TicketAccess): AccessResult {
-    if (ticket.status !== "open") return closed();
     if (isTicketAdmin(member, guild)) return OK;
     if (ticket.claimed_by) {
         if (ticket.claimed_by === member.id) return OK;

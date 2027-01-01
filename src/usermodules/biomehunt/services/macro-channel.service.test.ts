@@ -191,3 +191,19 @@ test("a category the bot lost access to is skipped, and the admins are told when
     expect(log.guildLog).toHaveBeenCalledTimes(1);
     expect(made).toEqual([]);
 });
+
+test("two setups of the same member at once make one channel", async () => {
+    const t = setup({ cat: category("cat", 1) });
+    let stored: unknown = null;
+    spies.push(
+        spyOn(users, "getMacroChannelByUserId").mockImplementation(async () => stored as never),
+        spyOn(users, "createMacroChannel").mockImplementation(async () => {
+            stored = { channel_id: "made" };
+            (t.guild.channels.cache as Map<string, unknown>).set("made", {});
+            return {} as never;
+        }),
+    );
+    const results = await Promise.allSettled([t.run(), t.run()]);
+    expect(t.parents).toHaveLength(1);
+    expect(results[0].status).toBe("fulfilled");
+});

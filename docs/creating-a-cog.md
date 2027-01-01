@@ -16,7 +16,7 @@ Along the way it uses every piece of the framework:
 | Tests | [`views/*.test.ts`](#8-testing) |
 
 > [!NOTE]
-> This guide shows the *path*. The reference for each API (every command option, views, modals, `flow`, `tabs`, `confirm`) is in [`src/core/README.md`](../src/core/README.md).
+> This guide shows the *path*. The reference for each API (every command option, views, modals, `tabs`, `confirm`) is in [`src/core/README.md`](../src/core/README.md).
 
 ## Final layout
 
@@ -196,7 +196,7 @@ export default defineCommand({
                         renderPage: (page) => ({
                             content: rows
                                 .slice(page * perPage, (page + 1) * perPage)
-                                .map((r) => `**#${r.id}** · 👍 ${r.votes} · ${r.content}`)
+                                .map((r) => `**#${r.id}** 👍 ${r.votes}: ${r.content}`)
                                 .join("\n"),
                         }),
                     }),
@@ -220,6 +220,8 @@ What the framework already does for you, before `run`:
 
 > [!NOTE]
 > On prefix, arguments are positional (the last one takes the rest of the line) or named: `!suggest new text:"more voice channels"`.
+
+If a command does heavy work or posts for others to see, give it a `cooldown`, with the numbers in `settings.ts`: `cooldown: { uses: 3, windowMs: 60_000 }` per user, or with `scope: "server"` for everyone together. `subcommandCooldowns: { new: ... }` limits one subcommand. Everyone also has a general limit on commands and clicks, which needs nothing from you.
 
 To also expose a subcommand as its own command, list it in `aliases`: `aliases: ["list"]` adds `/list` and `!list`, with the subcommand's options, and runs the same `run` with `ctx.args.getSubcommand() === "list"`. An entry can also be `{ name: "ls", subcommand: "list" }` to use another name. The help shows it next to `/suggest list`.
 
@@ -252,6 +254,8 @@ export function upvoteComponent() {
 
 > [!CAUTION]
 > The `prefix` **must** start with the cog's `name` followed by `:`. Otherwise the cog fails to load. That's on purpose: a wrong prefix would never receive a single click, and the mistake would go unnoticed.
+
+A component takes a `cooldown` too. For a menu (`ctx.open`) that only some members may use, pass `allowed: memberGuard(guild, permission)`, so that someone who loses the permission can't go on using it.
 
 ## 6. The worker
 
@@ -310,6 +314,7 @@ export default defineCog({
     // Optional:
     // toggle: { default: false },      // lets each server switch it in /modules; without it, always on
     // events: { async messageCreate(client, message) { ... } },
+    // staffRoles: (guildId) => listStaffRoleIds(guildId), // roles that make someone staff here: only administrators hand them out
     // async onReady(client) { ... },   // runs before the workers start
     // async start(client) { ... },
     // async stop(client) { ... },
@@ -361,6 +366,8 @@ bun test src/usermodules/suggestions
 - [ ] Framework imports only from `@/define`
 - [ ] Component prefixes start with `<cog>:`
 - [ ] View names in the `<cog>.<name>` format
+- [ ] Heavy or public actions have a cooldown, and menus check the permission again (`allowed`)
+- [ ] Anything that gives a role asks `handOutProblem` first
 - [ ] `bun run check:commands`, `bun test` and `bun run lint` passing
 
 ## Disabling or removing

@@ -85,7 +85,7 @@ test("the title block: title, flavor, then the role ping and the relative time o
             flavorText: "Unexpected error occurred. [Code 404]",
         }).toJSON(),
     );
-    expect(text).toMatch(/^## 🎉 .* found!\n-# Unexpected error occurred\. \[Code 404\]\n<@&role-1> · <t:1700000000:R>/);
+    expect(text).toMatch(/^## 🎉 .* found!\n-# Unexpected error occurred\. \[Code 404\]\n<@&role-1> <t:1700000000:R>/);
 });
 
 test("the ping line drops what it lacks: no role, no time, or neither", () => {

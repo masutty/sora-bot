@@ -1,4 +1,12 @@
-import { ChannelType, ContainerBuilder, type Guild, type MessageCreateOptions, MessageFlags, type TextChannel } from "discord.js";
+import {
+    ChannelType,
+    ContainerBuilder,
+    type Guild,
+    type MessageCreateOptions,
+    MessageFlags,
+    PermissionFlagsBits,
+    type TextChannel,
+} from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { encrypt } from "@/utils/crypto";
 import { Logger } from "@/utils/logging";
@@ -68,6 +76,8 @@ export interface LinkDeps {
     server: { id: string; name: string };
     /** Why the channel can't be linked right now, or null. */
     channelProblem(channelId: string): string | null;
+    /** Why this admin may not hand out the channel, or null. Read now, from Discord. */
+    adminProblem(channelId: string): Promise<string | null>;
     ensureUser(memberId: string): Promise<UserRow>;
     /** The member's macro channel, or null when they have none or it was deleted. */
     currentLink(user: UserRow): Promise<CurrentLink | null>;
@@ -112,6 +122,8 @@ export async function linkChannel(request: LinkRequest, deps: LinkDeps): Promise
     const { channelId, memberId } = request;
     const problem = deps.channelProblem(channelId);
     if (problem) throw new BiomeHuntError(problem);
+    const refused = await deps.adminProblem(channelId);
+    if (refused) throw new BiomeHuntError(refused);
 
     const user = await deps.ensureUser(memberId);
     const old = await deps.currentLink(user);
@@ -219,6 +231,18 @@ export async function currentWebhook(guild: Guild, memberId: string): Promise<Cu
     );
 }
 
+/**
+ * Linking gives a member access to the channel, and unlinking can delete it. A staff role of the bot must not become
+ * a way to do that in a channel Discord wouldn't let its holder manage.
+ */
+export async function adminChannelProblem(guild: Guild, adminId: string, channelId: string): Promise<string | null> {
+    const channel = guild.channels.cache.get(channelId);
+    const admin = await guild.members.fetch({ user: adminId, force: true }).catch(() => null);
+    const needed = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ManageChannels];
+    if (channel && admin && channel.permissionsFor(admin).has(needed)) return null;
+    return `You need **View Channel** and **Manage Channels** in <#${channelId}> to link it.`;
+}
+
 async function ensureMember(guild: Guild, memberId: string): Promise<UserRow> {
     await getOrCreateGuildConfig(guild.id);
     return ensureUser(guild.id, memberId);
@@ -239,6 +263,7 @@ export function defaultLinkDeps(client: BotClient, guild: Guild, adminId: string
             const missing = missingPermissions(guild, channel);
             return missing.length > 0 ? `I need ${missing.map((p) => `**${p}**`).join(" and ")} in <#${channelId}>.` : null;
         },
+        adminProblem: (channelId) => adminChannelProblem(guild, adminId, channelId),
         ensureUser: (memberId) => ensureMember(guild, memberId),
         currentLink: async (user) => {
             const row = await getMacroChannelByUserId(user.id);

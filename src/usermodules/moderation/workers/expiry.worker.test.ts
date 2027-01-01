@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { makeHarness } from "../services/case.service.test";
 import type { CaseRow } from "../types";
-import { createExpiryTick, EXPIRY_BATCH, expiryWorker } from "./expiry.worker";
+import { createExpiryTick, expiryWorker } from "./expiry.worker";
 
 const NOW = new Date("2026-02-01T00:00:00Z");
 const base = { guildId: "g1", userId: "u1", moderatorId: "mod1" };
@@ -34,14 +34,18 @@ describe("expiry tick", () => {
         expect(h.cases[0]?.end_reason).toBe("expired");
     });
 
-    test("a failing case does not stop the others, and the batch size is 50", async () => {
-        const rows = [{ id: "A" }, { id: "B" }, { id: "C" }] as CaseRow[];
+    test("a failing case does not stop the others, and is left out of the next read", async () => {
+        const rows = [
+            { id: "A", guild_id: "g" },
+            { id: "B", guild_id: "g" },
+            { id: "C", guild_id: "g" },
+        ] as CaseRow[];
         const done: string[] = [];
-        let limit = 0;
+        const skipped: string[][] = [];
         const tick = createExpiryTick({
             now: () => NOW,
-            dueCases: async (_now, l) => {
-                limit = l;
+            dueCases: async ({ skip }) => {
+                skipped.push(skip.keys);
                 return rows;
             },
             expire: async (row) => {
@@ -51,7 +55,8 @@ describe("expiry tick", () => {
         });
         await tick();
         expect(done).toEqual(["A", "C"]);
-        expect(limit).toBe(EXPIRY_BATCH);
+        await tick();
+        expect(skipped).toEqual([[], ["B"]]);
     });
 
     test("the worker definition runs every minute and on start", () => {

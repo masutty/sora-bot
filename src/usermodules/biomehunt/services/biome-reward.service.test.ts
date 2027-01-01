@@ -29,7 +29,7 @@ test("every rare biome found: the Infinity Gauntlet is granted, with the guild's
     expect(await grantInfinityBadgeIfComplete("g1", 7, d)).toBe(true);
 
     expect(granted).toEqual([INFINITY_BADGE]);
-    expect(jobs).toEqual([["g1", 7, "r1", "add"]]);
+    expect(jobs).toEqual([["g1", 7, "r1", { add: "badge" }]]);
 });
 
 test("one rare biome missing: no Infinity Gauntlet", async () => {

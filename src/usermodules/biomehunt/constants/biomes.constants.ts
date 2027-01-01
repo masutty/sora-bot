@@ -347,16 +347,11 @@ export interface BiomeChoice {
 }
 
 /** The `ALL` / `CAT:<category>` shortcuts `resolveBiomeSelector` accepts. */
-export function getBiomeGroupChoices(): BiomeChoice[] {
+function getBiomeGroupChoices(): BiomeChoice[] {
     return [
         { name: "All", value: "ALL" },
         ...ALL_BIOME_CATEGORIES.map((category) => ({ name: `All ${BIOME_CATEGORY_LABELS[category]}`, value: `CAT:${category}` })),
     ];
-}
-
-/** Individual enabled biomes only (no ALL/category shortcuts) - where a single concrete biome is required. */
-export function getBiomeOnlyChoices(): BiomeChoice[] {
-    return getEnabledBiomes().map((e) => ({ name: e.label, value: e.key }));
 }
 
 /** Discord's cap on autocomplete suggestions and on select menu options. */

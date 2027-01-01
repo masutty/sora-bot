@@ -3,6 +3,7 @@ import { moderationCommands } from "./commands/moderation.commands";
 import { undoComponent } from "./components/undo.component";
 import { MODERATION_SCHEMA } from "./migrations";
 import { dueCases } from "./repository/cases.repository";
+import { getSettings } from "./repository/settings.repository";
 import { caseService } from "./services/runtime";
 import { expiryWorker } from "./workers/expiry.worker";
 
@@ -18,6 +19,8 @@ export default defineCog({
     components: [undoComponent()],
 
     migrations: [MODERATION_SCHEMA],
+
+    staffRoles: async (guildId) => (await getSettings(guildId)).moderator_role_ids,
 
     workers: [expiryWorker((client) => ({ now: () => new Date(), dueCases, expire: (row) => caseService(client).expire(row) }))],
 });

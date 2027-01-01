@@ -123,7 +123,7 @@ export async function getActiveSecondsBetween(userId: number, start: Date, end: 
 
 /**
  * `getActiveSecondsBetween` for every non-paused user of a guild at once - one query instead of one
- * per member, for `/stats quotas`. Users with no activity in the range are included with 0.
+ * per member, for `/stats quotas`. Users with no activity in the range are included with 0, members who left are not.
  *
  * The `FILTER (WHERE s.id IS NOT NULL)` matters: for a user with no session in the range the LEFT
  * JOIN yields NULL session times, and Postgres' LEAST/GREATEST skip NULLs - so the clip would
@@ -140,7 +140,7 @@ export async function getGuildActiveSecondsBetween(
                     FILTER (WHERE s.id IS NOT NULL) AS total
          FROM bh_users u
          LEFT JOIN bh_activity_sessions s ON s.user_id = u.id AND s.counted AND s.ended_at >= $2 AND s.started_at <= $3
-         WHERE u.guild_id = $1 AND u.paused_at IS NULL
+         WHERE u.guild_id = $1 AND u.paused_at IS NULL AND u.left_at IS NULL
          GROUP BY u.id, u.discord_user_id`,
         [guildId, start, end],
     );
@@ -207,12 +207,6 @@ export async function countSessionsForUser(userId: number): Promise<number> {
     return Number(result.rows[0]?.count ?? 0);
 }
 
-/** Deletes one specific session (scoped to `userId` too, so an admin can't accidentally target another user's row by guessing an ID). Returns true iff a row was actually removed. */
-export async function deleteSessionById(userId: number, sessionId: number): Promise<boolean> {
-    const result = await query(`DELETE FROM bh_activity_sessions WHERE id = $1 AND user_id = $2`, [sessionId, userId]);
-    return (result.rowCount ?? 0) > 0;
-}
-
 /** Wipes all session history for a user. Returns the number of sessions removed. */
 export async function deleteAllSessionsForUser(userId: number): Promise<number> {
     const result = await query(`DELETE FROM bh_activity_sessions WHERE user_id = $1`, [userId]);
@@ -226,24 +220,21 @@ export async function deleteSessionsByIds(userId: number, sessionIds: number[]):
     return result.rowCount ?? 0;
 }
 
-/**
- * Removes the `amount` most recently recorded "started" events for a biome - decrements the
- * count `getBiomeCounts` reports without needing to touch any paired "ended" rows (those are
- * never counted). Returns the number of events actually removed.
- */
-export async function decrementBiomeEvents(userId: number, biome: string, amount: number): Promise<number[]> {
-    const result = await query<{ id: number }>(
-        `DELETE FROM bh_activity_events
-         WHERE id IN (
-             SELECT e.id FROM bh_activity_events e
-             WHERE e.user_id = $1 AND e.biome = $2 AND e.event_type = 'started' AND ${NOT_FAKE_SQL}
-             ORDER BY e.received_at DESC
-             LIMIT $3
-         )
-         RETURNING id`,
+/** Locks and returns the `amount` newest finds of a biome that count. Their rewards must go before they do. */
+export async function lockNewestFinds(client: PoolClient, userId: number, biome: string, amount: number): Promise<number[]> {
+    const result = await client.query<{ id: number }>(
+        `SELECT e.id FROM bh_activity_events e
+         WHERE e.user_id = $1 AND e.biome = $2 AND e.event_type = 'started' AND ${NOT_FAKE_SQL}
+         ORDER BY e.received_at DESC
+         LIMIT $3
+         FOR UPDATE OF e`,
         [userId, biome, amount],
     );
     return result.rows.map((r) => r.id);
+}
+
+export async function deleteEvents(client: PoolClient, eventIds: number[]): Promise<void> {
+    await client.query(`DELETE FROM bh_activity_events WHERE id = ANY($1)`, [eventIds]);
 }
 
 /**
@@ -258,15 +249,6 @@ export async function insertManualBiomeEvents(userId: number, biome: string, amo
          RETURNING id`,
         [userId, biome, messageIds],
     );
-    return result.rows.map((r) => r.id);
-}
-
-/** Removes every recorded event (both "started" and "ended") for a biome, fully resetting its count to 0. */
-export async function clearBiomeEvents(userId: number, biome: string): Promise<number[]> {
-    const result = await query<{ id: number }>(`DELETE FROM bh_activity_events WHERE user_id = $1 AND biome = $2 RETURNING id`, [
-        userId,
-        biome,
-    ]);
     return result.rows.map((r) => r.id);
 }
 
@@ -334,32 +316,6 @@ export async function getBiomeCounts(userId: number): Promise<Array<{ biome: str
         [userId],
     );
     return result.rows.map((r) => ({ biome: r.biome, count: Number(r.count) }));
-}
-
-export async function getLeaderboard(
-    guildId: string,
-    windowHours: number,
-    limit: number,
-): Promise<Array<{ discordUserId: string; activeSeconds: number; sessionCount: number }>> {
-    const result = await query<{ discord_user_id: string; active_seconds: string | null; session_count: string }>(
-        `SELECT u.discord_user_id,
-                SUM(GREATEST(0, EXTRACT(EPOCH FROM (
-                    LEAST(s.ended_at, NOW()) - GREATEST(s.started_at, NOW() - ($2 || ' hours')::interval)
-                )))) AS active_seconds,
-                COUNT(s.id) AS session_count
-         FROM bh_users u
-         JOIN bh_activity_sessions s ON s.user_id = u.id
-         WHERE u.guild_id = $1 AND s.counted AND s.ended_at >= NOW() - ($2 || ' hours')::interval
-         GROUP BY u.discord_user_id
-         ORDER BY active_seconds DESC
-         LIMIT $3`,
-        [guildId, windowHours, limit],
-    );
-    return result.rows.map((r) => ({
-        discordUserId: r.discord_user_id,
-        activeSeconds: Number(r.active_seconds ?? 0),
-        sessionCount: Number(r.session_count),
-    }));
 }
 
 /** Guild-wide version of `getBiomeCounts` - every confirmed "started" find across every member of the guild, keyed by biome. */
@@ -559,6 +515,22 @@ function toRareFind(r: RareFindRow): GuildRareFind {
 /** A user's rare finds, newest first (see `rareFindsSql`). Fake finds are NOT filtered - the history lists them; callers decide visibility. */
 export async function getRareFinds(userId: number, rareBiomes: string[]): Promise<RareFind[]> {
     const result = await query<RareFindRow>(rareFindsSql("u.id"), [userId, rareBiomes]);
+    return result.rows.map(toRareFind);
+}
+
+/** The newest of `getRareFinds`, at most `limit`, and only inside `range` when given (bounds included, to the millisecond a `Date` holds). */
+export async function getNewestRareFinds(
+    userId: number,
+    rareBiomes: string[],
+    limit: number,
+    range?: { from: Date; to: Date },
+): Promise<RareFind[]> {
+    const result = await query<RareFindRow>(
+        `SELECT * FROM (${rareFindsSql("u.id")}) f
+         WHERE ($3::timestamptz IS NULL OR at >= $3) AND ($4::timestamptz IS NULL OR at < $4 + INTERVAL '1 millisecond')
+         ORDER BY at DESC LIMIT $5`,
+        [userId, rareBiomes, range?.from ?? null, range?.to ?? null, limit],
+    );
     return result.rows.map(toRareFind);
 }
 

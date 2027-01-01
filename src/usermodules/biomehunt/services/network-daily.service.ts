@@ -1,14 +1,12 @@
 import type { Client, MessageCreateOptions } from "discord.js";
+import { createFairRunner, type FairRunner } from "@/utils/fair-runner";
 import { NO_PINGS } from "@/utils/format";
-import { Logger } from "@/utils/logging";
 import { getMemberNetworkGuilds, recordActivityCheck } from "../repository/network.repository";
 import { getUnnotifiedNetworkAlerts, insertNetworkAlert, markNetworkAlertsNotified } from "../repository/network-posts.repository";
 import { settings } from "../settings";
 import { serverNameLink } from "../views/network-mirror.view";
 import { type EligibilityReport, loadEligibility } from "./network-eligibility.service";
 import { notifyOwners } from "./owner-dm.service";
-
-const logger = new Logger("biomehunt.services.network-daily");
 
 /** Discord's message length limit, minus room for the digest's header. */
 const DIGEST_MAX_CHARS = 1900;
@@ -25,7 +23,7 @@ export interface NetworkDailyDeps {
     guildName: (guildId: string) => string;
 }
 
-export function defaultNetworkDailyDeps(client: Client): NetworkDailyDeps {
+function defaultNetworkDailyDeps(client: Client): NetworkDailyDeps {
     return {
         getMemberNetworkGuilds,
         loadEligibility: (guildId) => loadEligibility(guildId),
@@ -55,15 +53,21 @@ function storedDay(date: Date | null): string | null {
  * the below-minimum streak. When the streak reaches `lowActivityChecksToAlert`, the owners get one
  * DM (and an alert row) - removing the server stays a manual call.
  */
-export async function runActivityChecks(now: Date, deps: NetworkDailyDeps): Promise<void> {
+export async function runActivityChecks(
+    now: Date,
+    deps: NetworkDailyDeps,
+    runner: FairRunner = createFairRunner(settings.queues.networkDaily),
+): Promise<void> {
     const today = utcDay(now);
-    for (const guild of await deps.getMemberNetworkGuilds()) {
-        if (guild.forced || storedDay(guild.last_activity_check) === today) continue;
-        try {
+    const due = (await deps.getMemberNetworkGuilds()).filter((g) => !g.forced && storedDay(g.last_activity_check) !== today);
+    await runner.run(
+        due,
+        (guild) => ({ guildId: guild.guild_id, key: guild.guild_id }),
+        async (guild) => {
             const active = (await deps.loadEligibility(guild.guild_id)).facts.activeMembers;
             const low = active < settings.network.minActiveMembers ? guild.low_activity_checks + 1 : 0;
             await deps.recordActivityCheck(guild.guild_id, today, low);
-            if (low !== settings.network.lowActivityChecksToAlert) continue;
+            if (low !== settings.network.lowActivityChecksToAlert) return;
 
             const details =
                 `${serverNameLink(deps.guildName(guild.guild_id), guild.invite_url)} (\`${guild.guild_id}\`) has had fewer than ${settings.network.minActiveMembers} active members ` +
@@ -77,10 +81,8 @@ export async function runActivityChecks(now: Date, deps: NetworkDailyDeps): Prom
                 notified: true,
             });
             await deps.notifyOwners({ content: `📉 **Low activity**\n${details}`, allowedMentions: NO_PINGS });
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { guildId: guild.guild_id });
-        }
-    }
+        },
+    );
 }
 
 /** In-memory only: a restart after the digest hour may send one extra digest that day - harmless, sent alerts are marked notified. */
@@ -114,8 +116,8 @@ export async function sendMultiMacroDigest(now: Date, state: DigestState, deps: 
 const digestState: DigestState = { lastDigestDay: null };
 
 /** The `network-daily` Worker's tick (hourly). */
-export async function runNetworkDaily(client: Client, now: Date = new Date()): Promise<void> {
+export async function runNetworkDaily(client: Client, now: Date = new Date(), runner?: FairRunner): Promise<void> {
     const deps = defaultNetworkDailyDeps(client);
-    await runActivityChecks(now, deps);
+    await runActivityChecks(now, deps, runner);
     await sendMultiMacroDigest(now, digestState, deps);
 }

@@ -79,7 +79,7 @@ test("herbarium: counts, ???, x N and the equipped Flower in bold", async () => 
     const payload = fake.lastPayload();
     const t = text(payload);
     expect(t).toContain("## Herbarium");
-    expect(t).toContain(`<@${OWNER}> · \`2/${Object.keys(FLOWER_META).length}\` collected`);
+    expect(t).toContain(`<@${OWNER}>, \`2/${Object.keys(FLOWER_META).length}\` collected`);
     expect(t).toContain(`**Common** \`2/${FLOWERS_BY_RARITY[FlowerRarity.COMMON].length}\``);
     expect(t).toContain("**Poppy** ×3");
     expect(t).toContain("Dandelion");

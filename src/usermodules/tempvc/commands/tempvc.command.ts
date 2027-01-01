@@ -1,5 +1,5 @@
 import { ChannelType, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
-import { defineCommand, type GuildCommandContext, UserFacingError } from "@/define";
+import { defineCommand, type GuildCommandContext, memberGuard, UserFacingError } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS, unix } from "@/utils/format";
 import { blockSeconds } from "../services/block-duration";
@@ -21,13 +21,18 @@ export interface TempVcCommandDeps {
     service: Pick<RoomService, "rename" | "block" | "unblock">;
 }
 
+/** The rule of `requireStaff`, asked again on every click. */
+const staffOnly = (c: GuildCommandContext) => memberGuard(c.guild, PermissionFlagsBits.ManageChannels);
+
 const defaultDeps = (ctx: GuildCommandContext): TempVcCommandDeps => ({
-    openSettings: (c) => c.open(settingsView(buildSettingsDeps(c)), undefined, { ephemeral: true }),
+    openSettings: (c) => c.open({ ...settingsView(buildSettingsDeps(c)), allowed: staffOnly(c) }, undefined, { ephemeral: true }),
     async openFlags(c) {
-        const { getConfig, updateConfig, lacks } = buildSettingsDeps(c);
-        await c.open(flagsView({ save: updateConfig, lacks }, { back: false }), await getConfig(), { ephemeral: true });
+        const { getConfig, updateConfig, lacks, setterLacks } = buildSettingsDeps(c);
+        const view = flagsView({ save: updateConfig, lacks, setterLacks }, { back: false });
+        await c.open({ ...view, allowed: staffOnly(c) }, await getConfig(), { ephemeral: true });
     },
-    openGenerator: (c, channelId) => c.open(generatorView(buildSettingsDeps(c)), channelId, { ephemeral: true }),
+    openGenerator: (c, channelId) =>
+        c.open({ ...generatorView(buildSettingsDeps(c)), allowed: staffOnly(c) }, channelId, { ephemeral: true }),
     isTempChannel: (channelId) => state.channel(channelId) !== undefined,
     service: tempVcRuntime(ctx.client).service,
 });

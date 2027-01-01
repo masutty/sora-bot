@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
-import { type Message, MessageFlags } from "discord.js";
+import { type Message, MessageFlags, type ModalSubmitInteraction } from "discord.js";
+import { cooldownStore } from "../limits/cooldown-store";
 import { buildModal, createDiscordTransport } from "./discord-transport";
+import { deliverModal } from "./modal-waits";
 import { hasLiveView } from "./orphan-click";
 import type { ComponentEvent } from "./view-engine";
 
@@ -131,15 +133,11 @@ test("modal: an invalid spec rejects before showing anything, and the click stil
     expect(calls).toEqual(["deferUpdate"]);
 });
 
-test("modal: an awaitModalSubmit timeout resolves null", async () => {
+test("modal: nobody submits in time: resolves null, and the late submit has no taker", async () => {
     const { message } = fakeMessage();
     const t = createDiscordTransport(message);
-    const { e } = click({
-        awaitModalSubmit: async () => {
-            throw new Error("Collector received no interactions before ending with reason: time");
-        },
-    });
-    expect(await t.modal(e, spec, "v:1:modal:1", 1_000)).toBeNull();
+    expect(await t.modal(click().e, spec, "v:1:modal:1", 1)).toBeNull();
+    expect(deliverModal(submitOf("u1"))).toBe(false);
 });
 
 test("acknowledge and component notify reject on a Discord error while open, and are swallowed after close", async () => {
@@ -163,24 +161,18 @@ test("acknowledge and component notify reject on a Discord error while open, and
 
 // ─── Checkpoint fix wave ────────────────────────────────────────────────────
 
-/** An awaitModalSubmit the test settles by hand; the submit it returns records how it was answered. */
-function pendingSubmit() {
-    let resolve!: (submit: unknown) => void;
-    const submitCalls: string[] = [];
-    const submit = {
-        customId: "v:1:modal:1",
-        user: { id: "u1" },
-        fields: { getTextInputValue: () => "typed" },
-        isFromMessage: () => true,
-        deferUpdate: async () => void submitCalls.push("deferUpdate"),
-        update: async () => void submitCalls.push("update"),
-    };
-    const awaitModalSubmit = () =>
-        new Promise((r) => {
-            resolve = r;
-        });
-    return { awaitModalSubmit, submit, submitCalls, arrive: () => resolve(submit) };
-}
+const submitOf = (userId: string) =>
+    ({ customId: "v:1:modal:1", user: { id: userId }, fields: { getTextInputValue: () => "typed" } }) as unknown as ModalSubmitInteraction;
+
+test("modal: the submit of whoever opened it resolves with the values; someone else's doesn't", async () => {
+    const { message } = fakeMessage();
+    const t = createDiscordTransport(message);
+    const result = t.modal(click().e, spec, "v:1:modal:1", 60_000);
+    await new Promise((r) => setImmediate(r));
+    expect(deliverModal(submitOf("u2"))).toBe(false);
+    expect(deliverModal(submitOf("u1"))).toBe(true);
+    expect((await result)?.values).toEqual({ a: "typed" });
+});
 
 test("I3. modal: an interaction that can't show one (a modal submit) rejects instead of resolving null, and still gets answered", async () => {
     const { message } = fakeMessage();
@@ -191,29 +183,37 @@ test("I3. modal: an interaction that can't show one (a modal submit) rejects ins
     expect(calls).toEqual(["deferUpdate"]);
 });
 
-test("I2. modal: aborting the signal resolves null at once; a submit that still arrives is acknowledged", async () => {
-    const { message } = fakeMessage();
-    const t = createDiscordTransport(message);
-    const p = pendingSubmit();
-    const { e } = click({ awaitModalSubmit: p.awaitModalSubmit as Fn });
-    const controller = new AbortController();
-    const result = t.modal(e, spec, "v:1:modal:1", 60_000, controller.signal);
-    await Promise.resolve();
-    controller.abort();
-    expect(await result).toBeNull();
-
-    p.arrive();
-    await new Promise((r) => setImmediate(r));
-    expect(p.submitCalls).toEqual(["deferUpdate"]);
+test("I2. modal: aborting the signal or closing the transport ends the wait, and the submit has no taker", async () => {
+    for (const how of ["abort", "close"]) {
+        const t = createDiscordTransport(fakeMessage().message);
+        const controller = new AbortController();
+        const result = t.modal(click().e, spec, "v:1:modal:1", 60_000, controller.signal);
+        await new Promise((r) => setImmediate(r));
+        if (how === "abort") controller.abort();
+        else t.close();
+        expect(await result).toBeNull();
+        expect(deliverModal(submitOf("u1"))).toBe(false);
+    }
 });
 
-test("I2. modal: close() resolves a pending modal wait with null", async () => {
-    const { message } = fakeMessage();
+test("a View ignores the clicks over the general limit: the router answers those", async () => {
+    cooldownStore.clear();
+    let collect: (i: unknown) => void = () => {};
+    const message = {
+        id: "m-flood",
+        flags: { has: () => false },
+        createMessageComponentCollector: () => ({
+            on: (_: string, fn: typeof collect) => {
+                collect = fn;
+            },
+            stop: () => {},
+        }),
+    } as unknown as Message;
     const t = createDiscordTransport(message);
-    const p = pendingSubmit();
-    const { e } = click({ awaitModalSubmit: p.awaitModalSubmit as Fn });
-    const result = t.modal(e, spec, "v:1:modal:1", 60_000, new AbortController().signal);
-    await Promise.resolve();
+    let seen = 0;
+    t.listen(async () => void seen++);
+    for (let i = 0; i < 20; i++) collect({ user: { id: "flooder" }, customId: "v:1:k", isAnySelectMenu: () => false });
     t.close();
-    expect(await result).toBeNull();
+    cooldownStore.clear();
+    expect(seen).toBe(15);
 });

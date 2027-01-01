@@ -1,10 +1,10 @@
 import { type Message, PermissionFlagsBits } from "discord.js";
 import { UserFacingError } from "@/define";
 
-export const CLEAR_WINDOW_MS = 10 * 60 * 1000;
+const CLEAR_WINDOW_MS = 10 * 60 * 1000;
 
 /** Discord's bulk delete refuses messages older than 14 days; a minute of margin keeps a borderline one from failing the batch. */
-export const BULK_DELETE_MAX_AGE_MS = 14 * 86400 * 1000 - 60_000;
+const BULK_DELETE_MAX_AGE_MS = 14 * 86400 * 1000 - 60_000;
 
 /** Discord fetches and bulk deletes at most 100 messages per call. */
 const BATCH = 100;

@@ -150,7 +150,21 @@ test("session queries return numeric ids from the string BIGSERIAL rows", async 
     expect((await repo.getLongestSessions("g", 5))[0].id).toBe(14);
 });
 
-test("decrementBiomeEvents only removes counted (non-fake) finds", async () => {
-    await repo.decrementBiomeEvents(1, "GLITCHED", 1);
-    expect(sent[0]).toContain(repo.NOT_FAKE_SQL);
+test("lockNewestFinds only takes counted (non-fake) finds, and locks them", async () => {
+    let sql = "";
+    const client = {
+        query: async (text: string) => {
+            sql = text;
+            return { rows: [{ id: 3 }] };
+        },
+    } as never;
+    expect(await repo.lockNewestFinds(client, 1, "GLITCHED", 1)).toEqual([3]);
+    expect(sql).toContain(repo.NOT_FAKE_SQL);
+    expect(sql).toContain("FOR UPDATE OF e");
+});
+
+test("getNewestRareFinds limits in the SQL, and only looks inside the range", async () => {
+    await repo.getNewestRareFinds(7, ["GLITCHED"], 500);
+    expect(sent[0]).toMatch(/ORDER BY at DESC LIMIT \$5\s*$/);
+    expect(sentParams).toEqual([7, ["GLITCHED"], null, null, 500]);
 });

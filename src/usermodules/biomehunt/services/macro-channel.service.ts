@@ -14,6 +14,7 @@ import {
     getUserByDiscordId,
     linkMacroChannel,
     lookupChannel,
+    markMembersPresent,
     registerChannel,
     setNameBadges,
     setUserFlower,
@@ -26,6 +27,7 @@ import { initialChannelName } from "./channel-name.service";
 import { ensureFlower, recordFlowerSafe } from "./flower.service";
 import { clearLogDedup, describeDiscordError, guildLog } from "./guild-log.service";
 import { createMacroCategory } from "./staff-access.service";
+import { createTurns } from "./turns.service";
 
 const logger = new Logger("biomehunt.services.macro-channel");
 
@@ -68,18 +70,39 @@ export async function isChannelGone(guild: Guild, channelId: string): Promise<bo
     );
 }
 
+/** Deletes a macro channel in Discord. One that no longer exists is fine; any other failure throws. */
+export async function deleteDiscordChannel(client: BotClient, channelId: string): Promise<void> {
+    try {
+        await (await client.channels.fetch(channelId))?.delete();
+    } catch (err) {
+        if ((err as { code?: unknown } | null)?.code !== RESTJSONErrorCodes.UnknownChannel) throw err;
+    }
+}
+
+/** Why `deleteDiscordChannel` failed, for a message. */
+export const describeDeleteFailure = (err: unknown) => describeDiscordError(err, { 50013: "I'm missing **Manage Channels** there" });
+
 /** A macro channel deleted by hand counts as an unlink: the member keeps their history and can run `/bh setup` again. */
 export async function forgetMacroChannel(channelId: string): Promise<void> {
     const entry = lookupChannel(channelId);
     if (entry) await deleteMacroChannelOnly(entry.userId, channelId);
 }
 
-/** Creates a member's macro channel. `byStaff`: a channel they already have is replaced, and closed DMs don't undo it. */
-export async function provisionMacroChannel(
+const setupTurns = createTurns();
+
+/**
+ * Creates a member's macro channel. `byStaff`: a channel they already have is replaced, and closed DMs don't undo it.
+ * One setup at a time per member: two at once would both see no channel and make one each.
+ */
+export function provisionMacroChannel(
     guild: Guild,
     member: GuildMember,
     opts: { dmUser?: boolean; byStaff?: boolean } = {},
 ): Promise<MacroChannelResult> {
+    return setupTurns(`${guild.id}:${member.id}`, () => provision(guild, member, opts));
+}
+
+async function provision(guild: Guild, member: GuildMember, opts: { dmUser?: boolean; byStaff?: boolean }): Promise<MacroChannelResult> {
     const dmUser = opts.dmUser ?? true;
 
     const { ready } = await isGuildReady(guild.id);
@@ -92,6 +115,8 @@ export async function provisionMacroChannel(
     let replacedChannelId: string | null = null;
     const isNew = !(await getUserByDiscordId(guild.id, member.id));
     const user = await ensureUser(guild.id, member.id);
+    // They are here: in case the bot didn't see them come back.
+    await markMembersPresent(guild.id, [member.id]);
     const existingChannel = await getMacroChannelByUserId(user.id);
     if (existingChannel && (await isChannelGone(guild, existingChannel.channel_id))) {
         // Deleted by hand while the bot was off: nothing is left to reset.

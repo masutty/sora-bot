@@ -1,18 +1,18 @@
-import { MessageFlags, PermissionFlagsBits, SlashCommandBuilder, TextDisplayBuilder } from "discord.js";
+import { ButtonStyle, MessageFlags, PermissionFlagsBits, SlashCommandBuilder, TextDisplayBuilder } from "discord.js";
 import { confirm, defineCommand, type GuildCommandContext } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
-import { buildSetupContext, buildSetupDeps, setupFlow } from "../flows/setup.flow";
 import { type AccessMember, canClose, canManage, canTakeover, isTicketAdmin } from "../services/access";
+import { isSetUp, setupReads } from "../services/setup.service";
 import { type ActionService, defaultService } from "../services/ticket-actions.service";
 import { getGuild, getTicketByChannel, getType, listTypes } from "../services/ticket-queries";
 import { type GuildRow, type TicketRow, TicketsError, type TypeRow } from "../types";
-import { buildConfigDeps, configView } from "../views/config.view";
-import { buildPanelManagerDeps, panelManagerView } from "../views/panel-manager.view";
+import { closedText, closeWarning } from "../views/close.render";
+import { ADMIN_ONLY } from "../views/guard";
+import { settingsFor, setupFor } from "../views/open";
 import { transferView } from "../views/transfer.view";
 
 const NOT_IN_TICKET = "Use this inside a ticket channel.";
-const ADMIN_ONLY = "Only Ticket Admins can use this.";
 const RED = 0xda373c;
 
 /** What the command needs that would otherwise be a database or Discord call, injected so its tests never hit either. */
@@ -23,8 +23,8 @@ export interface TicketCommandDeps {
     listTypes(guildId: string): Promise<TypeRow[]>;
     service: ActionService;
     openSetup(ctx: GuildCommandContext): Promise<unknown>;
-    openConfig(ctx: GuildCommandContext): Promise<unknown>;
-    openPanels(ctx: GuildCommandContext): Promise<unknown>;
+    openSettings(ctx: GuildCommandContext): Promise<unknown>;
+    isSetUp(guild: GuildRow): Promise<boolean>;
 }
 
 export function defaultTicketCommandDeps(ctx: GuildCommandContext): TicketCommandDeps {
@@ -34,28 +34,17 @@ export function defaultTicketCommandDeps(ctx: GuildCommandContext): TicketComman
         getType,
         listTypes,
         service: defaultService(ctx.client),
-        openSetup: (c) => c.open(setupFlow(buildSetupDeps(c), buildSetupContext(c)), undefined, { ephemeral: true }),
-        openConfig: (c) =>
-            c.open(
-                configView(
-                    buildConfigDeps(c, {
-                        openPanels: async (child) => {
-                            await child.open(panelManagerView(buildPanelManagerDeps(c)), undefined);
-                        },
-                    }),
-                ),
-                undefined,
-                { ephemeral: true },
-            ),
-        openPanels: (c) => c.open(panelManagerView(buildPanelManagerDeps(c)), undefined, { ephemeral: true }),
+        openSetup: (c) => c.open(setupFor(c), {}, { ephemeral: true }),
+        openSettings: (c) => c.open(settingsFor(c), undefined, { ephemeral: true }),
+        isSetUp: async (guild) =>
+            isSetUp(guild, ...(await Promise.all([listTypes(guild.guild_id), setupReads.listPanels(guild.guild_id)]))),
     };
 }
 
 export function buildTicketOptions() {
     return new SlashCommandBuilder()
         .addSubcommand((s) => s.setName("setup").setDescription("Set up tickets for this server."))
-        .addSubcommand((s) => s.setName("config").setDescription("Change the ticket settings and types."))
-        .addSubcommand((s) => s.setName("panel").setDescription("Manage the ticket panels."))
+        .addSubcommand((s) => s.setName("settings").setDescription("Change panels, ticket types, roles, logs and limits."))
         .addSubcommand((s) =>
             s
                 .setName("add")
@@ -80,7 +69,7 @@ export function buildTicketOptions() {
         .addSubcommand((s) => s.setName("transfer").setDescription("Move this ticket to another type."));
 }
 
-/** The command's user as the access rules see them. */
+/** The command's user as the access rules see them now: a menu asks again on its click, and the member events keep `ctx.member` current. */
 function accessMember(ctx: GuildCommandContext): AccessMember {
     return {
         id: ctx.user.id,
@@ -105,9 +94,10 @@ interface Found {
     type: TypeRow | null;
 }
 
-async function requireTicket(ctx: GuildCommandContext, deps: TicketCommandDeps): Promise<Found> {
+/** `closedToo`: a closed ticket whose channel is still there. */
+async function requireTicket(ctx: GuildCommandContext, deps: TicketCommandDeps, closedToo = false): Promise<Found> {
     const ticket = await deps.ticketByChannel(currentChannelId(ctx));
-    if (!ticket || ticket.status !== "open" || ticket.guild_id !== ctx.guild.id) throw new TicketsError(NOT_IN_TICKET);
+    if (!ticket || (ticket.status !== "open" && !closedToo) || ticket.guild_id !== ctx.guild.id) throw new TicketsError(NOT_IN_TICKET);
     const [guild, type] = await Promise.all([
         deps.getGuild(ctx.guild.id),
         ticket.type_id ? deps.getType(ticket.type_id) : Promise.resolve(null),
@@ -128,13 +118,13 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
 
     switch (sub) {
         case "setup":
-        case "config":
-        case "panel": {
+        case "settings": {
             const guild = await deps.getGuild(ctx.guild.id);
             if (!isTicketAdmin(actor, guild)) throw new TicketsError(ADMIN_ONLY);
-            if (sub === "setup") await deps.openSetup(ctx);
-            else if (sub === "config") await deps.openConfig(ctx);
-            else await deps.openPanels(ctx);
+            await ctx.defer({ ephemeral: true });
+            // A server with nothing set has nothing to show in settings.
+            if (sub === "setup" || !(await deps.isSetUp(guild))) await deps.openSetup(ctx);
+            else await deps.openSettings(ctx);
             return;
         }
         case "add":
@@ -174,7 +164,7 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
                     body: `Currently handled by <@${claimer}>.`,
                     confirmLabel: "Take over",
                     onConfirm: async () => {
-                        const r = await deps.service.takeover({ ticketId: ticket.id, actor, expectedClaimer: claimer });
+                        const r = await deps.service.takeover({ ticketId: ticket.id, actor: accessMember(ctx), expectedClaimer: claimer });
                         if (!r.ok) throw new TicketsError(r.reason);
                         return EmbedFormatter.success("You took over this ticket.");
                     },
@@ -185,13 +175,13 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
             return;
         }
         case "close": {
-            const { ticket, guild, type } = await requireTicket(ctx, deps);
+            const { ticket, guild, type } = await requireTicket(ctx, deps, true);
             const reason = ctx.args.getString("reason")?.trim() || null;
             if (reason) {
                 await ctx.defer({ ephemeral: true });
                 // The channel is deleted only after the answer, so the answer never meets a deleted channel.
                 const r = await deps.service.close({ ticketId: ticket.id, actor, reason, deferDelete: true });
-                await say(ctx, r.ok ? `Ticket #${ticket.number} closed.` : r.reason, true);
+                await say(ctx, r.ok ? closedText(ticket.number, r.dmFailed) : r.reason, true);
                 if (r.ok) await r.finish();
                 return;
             }
@@ -204,14 +194,15 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
                     confirm({
                         name: "tickets.close",
                         title: `Close ticket #${ticket.number}?`,
-                        body: "The channel is deleted and a transcript is saved.",
+                        body: closeWarning(guild),
                         color: RED,
                         confirmLabel: "Close",
+                        confirmStyle: ButtonStyle.Danger,
                         onConfirm: async () => {
-                            const r = await deps.service.close({ ticketId: ticket.id, actor, deferDelete: true });
+                            const r = await deps.service.close({ ticketId: ticket.id, actor: accessMember(ctx), deferDelete: true });
                             if (!r.ok) throw new TicketsError(r.reason);
                             finish = r.finish;
-                            return EmbedFormatter.success(`Ticket #${ticket.number} closed.`);
+                            return EmbedFormatter.success(closedText(ticket.number, r.dmFailed));
                         },
                     }),
                     undefined,
@@ -232,7 +223,7 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
                 transferView(
                     others,
                     async (newTypeId) => {
-                        const r = await deps.service.transfer({ ticketId: ticket.id, actor, newTypeId });
+                        const r = await deps.service.transfer({ ticketId: ticket.id, actor: accessMember(ctx), newTypeId });
                         if (!r.ok) return r.reason;
                         return `Transferred to **${r.ticket.type_name}**.${r.unclaimedId ? ` <@${r.unclaimedId}> no longer holds it.` : ""}`;
                     },
@@ -250,13 +241,11 @@ export async function runTicket(ctx: GuildCommandContext, deps: TicketCommandDep
 
 export default defineCommand({
     name: "ticket",
-    description: "Open and manage support tickets.",
+    description: "Set up and manage support tickets.",
     category: CommandCategory.UTILITY,
     showOnHelp: true,
     guildOnly: true,
     options: buildTicketOptions(),
-    // The settings screens are private to the admin: slash only, like their Ticket Admin check.
-    subcommandModes: { setup: "slash", config: "slash", panel: "slash" },
 
     async run(ctx) {
         await runTicket(ctx, defaultTicketCommandDeps(ctx));

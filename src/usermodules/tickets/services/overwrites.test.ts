@@ -1,7 +1,15 @@
 import { expect, test } from "bun:test";
 import { PermissionFlagsBits as P } from "discord.js";
 import { mergeAuthorPerms } from "./author-perms";
-import { limitToBot, memberOverwrite, staffOverwrites, ticketOverwrites, toDiscordOverwrites, toEditOptions } from "./overwrites";
+import {
+    limitToBot,
+    memberOverwrite,
+    settableBits,
+    staffOverwrites,
+    ticketOverwrites,
+    toDiscordOverwrites,
+    toEditOptions,
+} from "./overwrites";
 
 const guild = { guild_id: "g", admin_role_ids: ["admin", "both"], staff_role_ids: ["staff", "both"] };
 
@@ -27,9 +35,9 @@ test("added members get the author allow bits and never a deny", () => {
     expect(o.allow).not.toContain(P.AttachFiles);
 });
 
-test("the bot's own overwrite asks for Manage Roles", () => {
+test("the bot's own overwrite never has Manage Roles: Discord refuses it to a bot that is no administrator", () => {
     const set = ticketOverwrites({ guild, type: null, authorId: "u", botId: "bot", authorPerms: mergeAuthorPerms() });
-    expect(set.at(-1)?.allow).toContain(P.ManageRoles);
+    expect(set.flatMap((o) => [...o.allow, ...o.deny])).not.toContain(P.ManageRoles);
 });
 
 test("roles missing from the guild are dropped", () => {
@@ -41,9 +49,9 @@ test("roles missing from the guild are dropped", () => {
 
 test("limitToBot drops the bits the bot lacks, allow and deny alike", () => {
     const set = ticketOverwrites({ guild, type: null, authorId: "u", botId: "bot", authorPerms: mergeAuthorPerms() });
-    const have = ~(P.AttachFiles | P.SendVoiceMessages | P.ManageRoles) & ((1n << 50n) - 1n) & ~P.Administrator;
+    const have = ~(P.AttachFiles | P.SendVoiceMessages) & ((1n << 50n) - 1n) & ~P.Administrator;
     const { specs, dropped } = limitToBot(set, have);
-    expect(dropped).toEqual(expect.arrayContaining([P.AttachFiles, P.SendVoiceMessages, P.ManageRoles]));
+    expect(dropped).toEqual(expect.arrayContaining([P.AttachFiles, P.SendVoiceMessages]));
     const bits = specs.flatMap((o) => [...o.allow, ...o.deny]);
     expect(bits).not.toContain(P.AttachFiles);
     expect(bits).not.toContain(P.SendVoiceMessages);
@@ -61,4 +69,12 @@ test("discord payload maps role and member types", () => {
     );
     expect(payload[0].type).toBe(0);
     expect(payload[1].type).toBe(1);
+});
+
+test("a permission only the category gives the bot can't be set on a new channel", () => {
+    expect(settableBits(P.ViewChannel, P.ViewChannel | P.AttachFiles)).toBe(P.ViewChannel);
+    expect(settableBits(P.ViewChannel | P.AttachFiles, P.ViewChannel)).toBe(P.ViewChannel);
+    expect(limitToBot([{ id: "u", type: "member", allow: [P.AttachFiles], deny: [] }], settableBits(P.Administrator, 0n)).dropped).toEqual(
+        [],
+    );
 });

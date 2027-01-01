@@ -427,7 +427,9 @@ test("getActiveGrantEnd returns null when no grant is active", async () => {
 
 test("getDueGrants maps rows with the Discord id", async () => {
     script = [{ match: "bh_shop_role_grants", rows: [{ guild_id: "g1", discord_user_id: "d3", role_id: "r1" }] }];
-    expect(await repo.getDueGrants(NOW, 50)).toEqual([{ guildId: "g1", discordUserId: "d3", roleId: "r1" }]);
+    expect(await repo.getDueGrants({ now: NOW, perGuild: 5, total: 50, skip: { keys: [], guilds: [] } })).toEqual([
+        { guildId: "g1", discordUserId: "d3", roleId: "r1" },
+    ]);
     expect(calls[0].sql).toContain("ends_at <= ");
 });
 

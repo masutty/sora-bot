@@ -68,6 +68,7 @@ async function setup(opts: Options = {}) {
         isTempChannel: (id) => id === "temp",
         missingPerms: () => opts.missing ?? [],
         lacks: () => [],
+        setterLacks: async () => [],
         listNames: async () => names,
         async clearName(id) {
             names = names.filter((n) => n.user_id !== id);
@@ -105,7 +106,7 @@ test("Home shows every setting with its value", async () => {
         "**Channels per member:** 1",
         "**Channels in the server:** 20",
         "**Delete when empty:** right away",
-        "**Alert channel:** none",
+        "**Alert channel:** Not set",
         "**Blocked members:** 1",
         "**Flags**",
     ])
@@ -232,7 +233,7 @@ test("a flag change from the Flags screen is kept on the way back", async () => 
     expect(t.log).toEqual([{ flags: { COPY_GENERATOR: false } }]);
     await t.click("back");
     await t.fake.flush();
-    expect(t.screen()).toContain("**Temp voice settings**");
+    expect(t.screen()).toContain("## Temp voice settings");
     await t.click("open:flags");
     expect(byKey(t.fake.lastPayload(), "toggle:COPY_GENERATOR")).toMatchObject({ label: "Turn on" });
 });

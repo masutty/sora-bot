@@ -17,7 +17,7 @@ const post: MirrorPost = {
 const board = { real: 5, fake: 2 };
 
 test("formatScoreboard: one count per side, in people", () => {
-    expect(formatScoreboard(board)).toBe("✅ Real **5** · ❌ Fake **2**");
+    expect(formatScoreboard(board)).toBe("✅ Real **5**, ❌ Fake **2**");
 });
 
 /** Every text display's content in the container, joined by newlines. */

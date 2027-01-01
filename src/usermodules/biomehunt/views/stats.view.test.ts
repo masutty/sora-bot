@@ -22,6 +22,7 @@ function fakeUser(id: number): UserRow {
         xp: 0,
         flower: null,
         webhook_regenerated_at: null,
+        left_at: null,
     };
 }
 
@@ -171,7 +172,7 @@ test("biomehunt.stats-biomes: History pages every find under its day, and the bi
 
     await fake.emit(fake.click("rare-biome", OWNER, ["DREAMSPACE"]));
     const filtered = text(fake.lastPayload());
-    expect(filtered).toContain("## 💎 Rare History · ");
+    expect(filtered).toContain("## 💎 Rare History, ");
     expect(filtered.match(/^- /gm)).toHaveLength(1);
 
     await fake.emit(fake.click("rare-biome", OWNER, ["all"]));

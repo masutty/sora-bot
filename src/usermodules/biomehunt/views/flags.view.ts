@@ -1,4 +1,4 @@
-import { type ActionRowBuilder, type ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags } from "discord.js";
+import { ActionRowBuilder, type ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags } from "discord.js";
 import {
     addDivider,
     addItems,
@@ -29,7 +29,7 @@ export const defaultFlagsDeps: FlagsDeps = { setFlag: setGuildFlag };
 
 export interface FlagsInput {
     guildId: string;
-    /** The guild's current value of every flag (`getGuildFlags`). */
+    /** The server's current value of every flag (`getGuildFlags`). */
     flags: Record<FlagName, boolean>;
 }
 
@@ -40,7 +40,7 @@ interface FlagsState extends FlagsInput {
 const GREEN = 0x248046;
 const RED = 0xda373c;
 
-export function flagsPageCount(): number {
+function flagsPageCount(): number {
     return Math.max(1, Math.ceil(MENU_FLAGS.length / FLAGS_PER_PAGE));
 }
 
@@ -59,12 +59,12 @@ const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1
 function confirmBody(flag: FlagName, enable: boolean): string[] {
     const def = FLAG_DEFINITIONS[flag];
     const applies = def.description ?? capitalize((enable ? def.on : def.off) ?? "");
-    return [`**${flag}** (default: ${defaultLabel(flag)})`, applies];
+    return [`**${def.title}** (default: ${defaultLabel(flag)})`, applies];
 }
 
 function flagsContainer(state: FlagsState, kit: RenderKit): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(0x5865f2);
-    container.addTextDisplayComponents((td) => td.setContent("**Flags**\nTurn optional features on or off for this server."));
+    container.addTextDisplayComponents((td) => td.setContent("## Flags\nTurn optional features on or off for this server."));
     addDivider(container);
 
     const from = state.page * FLAGS_PER_PAGE;
@@ -73,8 +73,8 @@ function flagsContainer(state: FlagsState, kit: RenderKit): ContainerBuilder {
         MENU_FLAGS.slice(from, from + FLAGS_PER_PAGE).map((flag) => {
             const on = state.flags[flag];
             return {
-                // The current state as an inline-code emoji, then the key and its default.
-                text: `\`${on ? "✅" : "❌"}\` **${flag}** (default: ${defaultLabel(flag)})`,
+                // The current state as an inline-code emoji, then the title and its default.
+                text: `\`${on ? "✅" : "❌"}\` **${FLAG_DEFINITIONS[flag].title}** (default: ${defaultLabel(flag)})`,
                 button: kit.button(`toggle:${flag}`, (b) =>
                     b.setLabel(on ? "Turn off" : "Turn on").setStyle(on ? ButtonStyle.Danger : ButtonStyle.Success),
                 ),
@@ -120,9 +120,11 @@ export function flagsView(deps: FlagsDeps): ViewDefinition<FlagsState, void, Fla
         initial: (input) => ({ ...input, page: 0 }),
         render: (state, kit): ViewPayload => {
             const rows: ActionRowBuilder<ButtonBuilder>[] = flagsPageCount() > 1 ? [paginationRow(kit, state.page, flagsPageCount())] : [];
+            rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("close", (b) => b.setLabel("Close"))));
             return { flags: MessageFlags.IsComponentsV2, components: [flagsContainer(state, kit), ...rows] };
         },
         on: {
+            close: (c) => c.done(),
             ...paginationHandlers<FlagsState>({ pages: flagsPageCount() }),
             ...Object.fromEntries(MENU_FLAGS.map((flag) => [`toggle:${flag}`, toggle(flag)])),
         },

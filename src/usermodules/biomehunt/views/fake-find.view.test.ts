@@ -25,12 +25,12 @@ const text = (input: Partial<FakeFindInput> = {}) =>
 test("member report for a deny lists removed, taken back and lost badge", () => {
     const out = text();
     expect(out).toContain("## ❌ Fake find");
-    expect(out).toContain(`> ${emoji} **Glitched** · <t:1767225600:f>`);
+    expect(out).toContain(`> ${emoji} **Glitched** <t:1767225600:f>`);
     expect(out).toContain("> Denied by <@999>");
     expect(out).toContain("- Removed from your biomes");
     expect(out).toContain("- `120 🌱` `40 XP` taken back");
     expect(out).toContain(`- Lost the ${emoji} Glitched badge`);
-    expect(out).toContain("-# fakefind · [Forward](https://discord.com/channels/g/c/m)");
+    expect(out).toContain("-# fakefind, [Forward](https://discord.com/channels/g/c/m)");
 });
 
 test("community fake report says no rewards given", () => {

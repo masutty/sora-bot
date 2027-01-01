@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
+import { patchWeeklyMinimum } from "../repository/weekly-minimum.repository";
+import { schedule } from "../services/weekly-minimum.service";
 import type { WeeklyMinimum } from "../types";
 import type { QuotaStatsInput } from "./quota-report.view";
 import { type WeeklyMinimumDeps, weeklyMinimumView } from "./weekly-minimum.view";
@@ -22,18 +24,44 @@ const minimum: WeeklyMinimum = {
 
 async function open(start: WeeklyMinimum | null, logChannelId: string | null = "log") {
     const saved: WeeklyMinimum[] = [];
+    const patches: unknown[] = [];
     /** The stored row, like the table: a save keeps its close unless it reschedules. */
     let stored = start;
     let removed = 0;
+    const run = (async (fn: (db: unknown) => Promise<unknown>) =>
+        fn({
+            query: async (sql: string, p: unknown[]) => {
+                if (sql.startsWith("SELECT")) return { rows: stored ? [stored] : [] };
+                const [guild_id, target_seconds, close_day_utc, close_hour_utc, exempt_role_ids, exempt_user_ids, remind, next, reminded] =
+                    p;
+                stored = {
+                    guild_id,
+                    target_seconds,
+                    close_day_utc,
+                    close_hour_utc,
+                    exempt_role_ids,
+                    exempt_user_ids,
+                    remind,
+                    next_close_at: next,
+                    reminded,
+                } as WeeklyMinimum;
+                saved.push(stored);
+                return { rows: [stored] };
+            },
+        })) as never;
     const day = { start: NOW, end: NOW, inProgress: true, roles: [], members: [] };
     const week = { start: NOW, end: NOW, inProgress: true, targetS: 72_000, members: [] };
     const deps: WeeklyMinimumDeps = {
-        load: async () => ({ minimum: start, logChannelId }),
-        save: async (m, reschedule) => {
-            const keep = stored && !reschedule ? { next_close_at: stored.next_close_at, reminded: stored.reminded } : {};
-            stored = { ...m, ...keep };
-            saved.push(stored);
-            return stored;
+        load: async () => ({ minimum: stored, logChannelId }),
+        create: async (m) => {
+            if (stored) return null;
+            stored = m;
+            saved.push(m);
+            return m;
+        },
+        patch: async (patch) => {
+            patches.push(patch);
+            return patchWeeklyMinimum("g", patch, (m) => schedule(m, NOW), run);
         },
         remove: async () => void removed++,
         loadStats: async (): Promise<QuotaStatsInput> => ({
@@ -55,7 +83,11 @@ async function open(start: WeeklyMinimum | null, logChannelId: string | null = "
     const closeWeek = (next: Date) => {
         if (stored) stored = { ...stored, next_close_at: next, reminded: false };
     };
-    return { closeWeek, fake, saved, removed: () => removed, click, form, done };
+    /** What another admin does with the same menu open. */
+    const meanwhile = (row: WeeklyMinimum | null) => {
+        stored = row;
+    };
+    return { closeWeek, meanwhile, patches, fake, saved, removed: () => removed, click, form, done };
 }
 
 test("setting it up saves a Sunday close with the reminder on", async () => {
@@ -126,4 +158,34 @@ test("a week that closes while the menu is open stays closed after a change", as
     await form({ target: "10h", hour: "22" });
     await click("remind");
     expect(saved.map((m) => m.next_close_at)).toEqual([next, next, next]);
+});
+
+test("a change never brings back what another admin changed meanwhile", async () => {
+    const { saved, patches, click, meanwhile } = await open(minimum);
+    meanwhile({ ...minimum, target_seconds: 3600, close_hour_utc: 5, exempt_role_ids: ["theirs"] });
+    await click("exemptUsers", ["u1"]);
+    expect(saved.at(-1)).toMatchObject({ target_seconds: 3600, close_hour_utc: 5, exempt_role_ids: ["theirs"], exempt_user_ids: ["u1"] });
+    meanwhile({ ...minimum, close_hour_utc: 7 });
+    await click("day", ["1"]);
+    // The close is worked out from the stored hour, not the one the menu shows.
+    expect(saved.at(-1)?.next_close_at).toEqual(new Date("2026-12-28T07:00:00Z"));
+    expect(patches).toEqual([{ exempt_user_ids: ["u1"] }, { close_day_utc: 1 }]);
+});
+
+test("a minimum removed meanwhile stays removed", async () => {
+    const { fake, saved, click, meanwhile } = await open(minimum);
+    meanwhile(null);
+    await click("remind");
+    expect(saved).toEqual([]);
+    expect(text(fake.lastPayload())).toContain("Set up");
+    expect(fake.notifies.at(-1)?.content).toBe("Someone removed the weekly minimum, so nothing was saved.");
+});
+
+test("one another admin set up meanwhile is kept", async () => {
+    const { fake, saved, form, meanwhile } = await open(null);
+    meanwhile(minimum);
+    await form({ target: "15h", hour: "3" });
+    expect(saved).toEqual([]);
+    expect(text(fake.lastPayload())).toContain("`20h` every week");
+    expect(fake.notifies.at(-1)?.content).toContain("yours wasn't saved");
 });

@@ -1,5 +1,6 @@
 import { Logger } from "@/utils/logging";
 import { isKnownBiome, isNormalBiome, normalizeBiomeName } from "../constants/biomes.constants";
+import { settings } from "../settings";
 import { type BiomeExtraction, type EmbedLike, type ExtractionStep, MacroParser } from "./types";
 
 const logger = new Logger("biomehunt.macro-parsers");
@@ -19,13 +20,20 @@ const BIOME_WORD = String.raw`[\p{L}\p{M}\p{N}_]+(?:['’-][\p{L}\p{M}\p{N}_]+)*
  * into unrelated text around the name (e.g. a "Join Server" link on the same line) -
  * `findBiomeInWords` picks the biome out of it.
  */
-export const BIOME_WORDS_PATTERN = String.raw`(?<words>${BIOME_WORD}(?:\s+${BIOME_WORD}){0,${MAX_BIOME_NAME_WORDS - 1}})`;
+const BIOME_WORDS_PATTERN = String.raw`(?<words>${BIOME_WORD}(?:\s+${BIOME_WORD}){0,${MAX_BIOME_NAME_WORDS - 1}})`;
 
 /** Matches "Biome Started/Ended - NAME". */
 export const DEFAULT_BIOME_REGEX = new RegExp(String.raw`Biome\s+(?<event>Started|Ended)\b[^\p{L}\p{N}]*` + BIOME_WORDS_PATTERN, "iu");
 
-/** Matches "NAME Biome Started/Ended" - the biome name comes before the anchor, not after. */
-export const NAME_FIRST_BIOME_REGEX = new RegExp(BIOME_WORDS_PATTERN + String.raw`\s+Biome\s+(?<event>Started|Ended)\b`, "iu");
+/**
+ * Matches "NAME Biome Started/Ended" - the biome name comes before the anchor, not after. The name starts
+ * where a word does: trying again from every letter of a word finds nothing new, and takes time that grows
+ * with the square of its length.
+ */
+export const NAME_FIRST_BIOME_REGEX = new RegExp(
+    String.raw`(?<![\p{L}\p{M}\p{N}_]['’-]?)` + BIOME_WORDS_PATTERN + String.raw`\s+Biome\s+(?<event>Started|Ended)\b`,
+    "iu",
+);
 
 const DEFAULT_THUMBNAIL_REGEX = /\/([A-Z_]+)\.png$/i;
 
@@ -128,7 +136,7 @@ export class DefaultMacroParser extends MacroParser {
 
             if (unknownName !== null) {
                 steps?.push({ source, text, outcome: "unknown-biome", biome: unknownName });
-                logger.warn(`Unknown biome: ${unknownName}`);
+                logger.warn(`Unknown biome: ${unknownName.slice(0, settings.macroLog.maxChars)}`);
                 return { biome: null, eventType: null };
             }
             steps?.push({ source, text, outcome: "no-match" });
@@ -154,7 +162,7 @@ export class DefaultMacroParser extends MacroParser {
                 }
 
                 steps?.push({ source: "thumbnail", text: thumb, outcome: "unknown-biome", biome });
-                logger.warn(`Unknown biome "${biome}" from thumbnail`);
+                logger.warn(`Unknown biome "${biome.slice(0, settings.macroLog.maxChars)}" from thumbnail`);
             } else {
                 steps?.push({ source: "thumbnail", text: thumb, outcome: "no-match" });
                 logger.verbose("Thumbnail regex did not match.");

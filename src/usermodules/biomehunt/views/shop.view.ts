@@ -117,18 +117,18 @@ function boughtText(b: NonNullable<MemberShopState["bought"]>): string {
 
 /** The second line of a purchase in My purchases. */
 function purchaseStatus(p: PurchaseRow, now: Date): string {
-    if (p.status === "pending") return `⏳ Pending · <t:${unix(p.created_at)}:R>`;
-    if (p.status === "refunded") return `↩️ Refunded · <t:${unix(p.decided_at ?? p.created_at)}:R>`;
+    if (p.status === "pending") return `⏳ Pending <t:${unix(p.created_at)}:R>`;
+    if (p.status === "refunded") return `↩️ Refunded <t:${unix(p.decided_at ?? p.created_at)}:R>`;
     if (isRoleKind(p.kind) && p.role_id) {
         if (p.kind === "timed_role" && p.role_ends_at) {
             const end = unix(p.role_ends_at);
             return p.role_ends_at > now
-                ? `✅ Delivered · <@&${p.role_id}> runs out <t:${end}:R>`
-                : `✅ Delivered · <@&${p.role_id}> ran out <t:${end}:D>`;
+                ? `✅ Delivered, <@&${p.role_id}> runs out <t:${end}:R>`
+                : `✅ Delivered, <@&${p.role_id}> ran out <t:${end}:D>`;
         }
-        return `✅ Delivered · <@&${p.role_id}>`;
+        return `✅ Delivered, <@&${p.role_id}>`;
     }
-    return `✅ Delivered · <t:${unix(p.decided_at ?? p.created_at)}:R>`;
+    return `✅ Delivered <t:${unix(p.decided_at ?? p.created_at)}:R>`;
 }
 
 function container(): { container: ContainerBuilder; divider: () => void } {
@@ -150,6 +150,7 @@ function tabsRow(s: MemberShopState, kit: RenderKit): ActionRowBuilder<ButtonBui
                     .setDisabled(t.key === s.screen),
             ),
         ),
+        kit.button("close", (b) => b.setLabel("Close")),
     );
 }
 
@@ -161,11 +162,11 @@ function listScreen(s: MemberShopState, kit: RenderKit): Parts {
         divider();
         if (s.items.length === 0) c.addTextDisplayComponents((td) => td.setContent("Nothing for sale yet."));
         s.items.slice(s.page * SHOP_ITEMS_PER_PAGE, (s.page + 1) * SHOP_ITEMS_PER_PAGE).forEach((item, slot, shown) => {
-            const sub = [...gives(item), ...limits(item)].join(" · ");
+            const sub = [...gives(item), ...limits(item)].join(", ");
             c.addSectionComponents((section) =>
                 section
                     .addTextDisplayComponents((td) =>
-                        td.setContent(`${nameLine(item)} · ${formatSeeds(item.price)}${sub ? `\n-# ${sub}` : ""}`),
+                        td.setContent(`${nameLine(item)} ${formatSeeds(item.price)}${sub ? `\n-# ${sub}` : ""}`),
                     )
                     .setButtonAccessory(kit.button(`view:${slot}`, (b) => b.setLabel("View"))),
             );
@@ -189,7 +190,7 @@ function itemScreen(s: MemberShopState, kit: RenderKit): Parts {
         );
     } else c.addTextDisplayComponents((td) => td.setContent(heading));
     divider();
-    c.addTextDisplayComponents((td) => td.setContent([formatSeeds(item.price), ...gives(item), ...limits(item)].join(" · ")));
+    c.addTextDisplayComponents((td) => td.setContent([formatSeeds(item.price), ...gives(item), ...limits(item)].join(", ")));
     const blocker = s.blocker;
     return [
         c,
@@ -233,7 +234,7 @@ function boughtScreen(s: MemberShopState, kit: RenderKit): Parts {
 
 function purchasesScreen(s: MemberShopState, kit: RenderKit, now: Date): Parts {
     const { container: c, divider } = container();
-    c.addTextDisplayComponents((td) => td.setContent("**My purchases**"));
+    c.addTextDisplayComponents((td) => td.setContent("## My purchases"));
     divider();
     if (s.purchases.length === 0) c.addTextDisplayComponents((td) => td.setContent("No purchases yet."));
     else {
@@ -242,7 +243,7 @@ function purchasesScreen(s: MemberShopState, kit: RenderKit, now: Date): Parts {
                 s.purchases
                     .map(
                         (p) =>
-                            `\`${formatPurchaseCode(p.code)}\` · ${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}** · ${formatSeeds(p.price)}\n-# ${purchaseStatus(p, now)}`,
+                            `\`${formatPurchaseCode(p.code)}\` ${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}** ${formatSeeds(p.price)}\n-# ${purchaseStatus(p, now)}`,
                     )
                     .join("\n"),
             ),

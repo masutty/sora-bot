@@ -20,6 +20,7 @@ mock.module("../repository/activity.repository", () => ({
 }));
 mock.module("../services/rare-finds.service", () => ({
     loadRareFinds: async () => [],
+    loadSessionFinds: async () => [],
     findsInSession: (all: RareFind[]) => all,
     formatFindLine: (_g: string, f: RareFind) => `- **${f.biome}**\n  -# <t:1:t> · [Macro message](https://x/${f.biome})`,
 }));
@@ -76,7 +77,7 @@ const input = (f: RareFind[]) => ({
 
 test("renders rare finds as a bullet list", () => {
     const out = text({ components: [buildSessionContainer(input([find("A"), find("B")]))] });
-    expect(out).toContain("## Session `#7` · `1h");
+    expect(out).toContain("## Session `#7`, `1h");
     expect(out).toContain("<@u1>");
     expect(out).toContain(
         "**Rare finds**\n- **A**\n  -# <t:1:t> · [Macro message](https://x/A)\n- **B**\n  -# <t:1:t> · [Macro message](https://x/B)",

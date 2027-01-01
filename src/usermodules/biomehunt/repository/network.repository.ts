@@ -76,6 +76,16 @@ export async function transitionNetworkStatus(
     return result.rows[0] ?? null;
 }
 
+/** True for the one call that may tell the owners about this server's request: once per `everyMs`, however often it asks. */
+export async function claimOwnerNotice(guildId: string, everyMs: number): Promise<boolean> {
+    const result = await query(
+        `UPDATE bh_network_guilds SET owner_notified_at = NOW()
+          WHERE guild_id = $1 AND (owner_notified_at IS NULL OR owner_notified_at <= NOW() - $2 * INTERVAL '1 millisecond')`,
+        [guildId, everyMs],
+    );
+    return (result.rowCount ?? 0) > 0;
+}
+
 export async function getNetworkPings(guildId: string): Promise<NetworkPingRow[]> {
     const result = await query<NetworkPingRow>(`SELECT * FROM bh_network_pings WHERE guild_id = $1 ORDER BY biome`, [guildId]);
     return result.rows;
@@ -127,6 +137,22 @@ export async function addNetworkExclusion(guildId: string, discordUserId: string
 export async function removeNetworkExclusion(guildId: string, discordUserId: string): Promise<boolean> {
     const result = await query(`DELETE FROM bh_network_exclusions WHERE guild_id = $1 AND discord_user_id = $2`, [guildId, discordUserId]);
     return (result.rowCount ?? 0) > 0;
+}
+
+export interface NetworkExclusionRow {
+    discord_user_id: string;
+    excluded_by: string;
+    created_at: Date;
+}
+
+/** Who this server keeps out of the Network, newest first. */
+export async function getNetworkExclusions(guildId: string): Promise<NetworkExclusionRow[]> {
+    const result = await query<NetworkExclusionRow>(
+        `SELECT discord_user_id, excluded_by, created_at FROM bh_network_exclusions
+          WHERE guild_id = $1 ORDER BY created_at DESC, discord_user_id`,
+        [guildId],
+    );
+    return result.rows;
 }
 
 export async function getMemberNetworkGuilds(): Promise<NetworkGuildRow[]> {

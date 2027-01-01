@@ -20,7 +20,7 @@ import { clickerLevel } from "../services/staff.service";
 
 const logger = new Logger("biomehunt.welcome");
 
-export const WELCOME_PREFIX = "biomehunt:welcome";
+const WELCOME_PREFIX = "biomehunt:welcome";
 
 const ACCENT = 0x5865f2;
 
@@ -85,7 +85,7 @@ export function buildAbout(prefix: string) {
 }
 
 /** The system channel, else the first text channel the bot can post in, else `null`. */
-export function welcomeChannel(guild: Guild, me: NonNullable<Guild["members"]["me"]>): TextChannel | null {
+function welcomeChannel(guild: Guild, me: NonNullable<Guild["members"]["me"]>): TextChannel | null {
     const canPost = (channel: TextChannel) =>
         channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) ?? false;
     if (guild.systemChannel && canPost(guild.systemChannel)) return guild.systemChannel;

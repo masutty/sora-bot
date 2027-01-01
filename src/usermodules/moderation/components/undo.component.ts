@@ -20,6 +20,8 @@ export interface UndoComponentDeps {
 
 const ACTION: Partial<Record<CaseKind, ModAction>> = { warn: "moderate", mute: "moderate", temprole: "roles", ban: "ban" };
 
+const REFUSED = "You don't have permission to do that.";
+
 const refuse = (i: MessageComponentInteraction, content: string) => i.reply({ content, flags: MessageFlags.Ephemeral });
 
 /** `moderation:undo:<caseId>:<postedAt>` - the undo button on a Created post of the Case Channel. */
@@ -33,16 +35,15 @@ export function undoComponent(deps: UndoComponentDeps = { service: caseService, 
             if (!id) return void (await refuse(interaction, "This button is not valid."));
             const { caseId } = id;
             if (Math.floor(deps.now().getTime() / 1000) - id.postedAt > UNDO_WINDOW_S) {
-                return void (await refuse(interaction, `This button expired, so use \`case ${caseId}\` instead.`));
+                return void (await refuse(interaction, `This button expired, so use \`/case ${caseId}\` instead.`));
             }
             const row = interaction.guildId ? await deps.getCase(interaction.guildId, caseId) : null;
             const label = row ? UNDO_LABELS[row.kind] : undefined;
             const action = row ? ACTION[row.kind] : undefined;
             if (!row || !label || action === undefined) return void (await refuse(interaction, `No case \`${caseId}\`.`));
-            const member = { permissions: interaction.memberPermissions, roles: interaction.member?.roles };
-            if (!canModerate(member, action, await deps.getSettings(row.guild_id))) {
-                return void (await refuse(interaction, "You don't have permission to do that."));
-            }
+            const mayUndo = async (i: Pick<MessageComponentInteraction, "memberPermissions" | "member">) =>
+                canModerate({ permissions: i.memberPermissions, roles: i.member?.roles }, action, await deps.getSettings(row.guild_id));
+            if (!(await mayUndo(interaction))) return void (await refuse(interaction, REFUSED));
             if (row.ended_at) return void (await refuse(interaction, `Case \`${caseId}\` already ended.`));
 
             const modalId = `${UNDO_PREFIX}:modal:${caseId}:${interaction.id}`;
@@ -73,6 +74,12 @@ export function undoComponent(deps: UndoComponentDeps = { service: caseService, 
             const fromMessage = submit.isFromMessage();
             if (fromMessage) await submit.deferUpdate();
             else await submit.deferReply({ flags: MessageFlags.Ephemeral });
+
+            // The form can stay open for minutes: what the submit says about the member is from now.
+            if (!(await mayUndo(submit))) {
+                await submit.followUp({ content: REFUSED, flags: MessageFlags.Ephemeral });
+                return;
+            }
 
             const reason = submit.fields.getTextInputValue("reason").trim() || undefined;
             const service = deps.service(client);

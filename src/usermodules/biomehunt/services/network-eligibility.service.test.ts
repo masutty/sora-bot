@@ -7,7 +7,6 @@ import {
     type EligibilityFacts,
     evaluateEligibility,
     getNetworkBiomes,
-    isConfigGap,
     loadEligibility,
 } from "./network-eligibility.service";
 
@@ -53,14 +52,6 @@ test("evaluateEligibility: staff needs both a channel and a role", () => {
 
 test("evaluateEligibility: fewer active members than the minimum reports the current count", () => {
     expect(evaluateEligibility(facts({ activeMembers: 2 }))).toEqual([{ kind: "activity", activeMembers: 2 }]);
-});
-
-test("isConfigGap: only channel/staff gaps are fixable by the config flow", () => {
-    expect(isConfigGap({ kind: "network_channel" })).toBe(true);
-    expect(isConfigGap({ kind: "network_channel_conflict" })).toBe(true);
-    expect(isConfigGap({ kind: "staff" })).toBe(true);
-    expect(isConfigGap({ kind: "forwards", missing: ["GLITCHED"] })).toBe(false);
-    expect(isConfigGap({ kind: "activity", activeMembers: 0 })).toBe(false);
 });
 
 test("countActiveMembers: exactly 5h counts, one second less does not", () => {

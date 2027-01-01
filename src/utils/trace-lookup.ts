@@ -1,8 +1,8 @@
 import { createReadStream } from "node:fs";
-import { readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { createInterface } from "node:readline";
 import { logBuffer } from "./log-buffer";
+import { listLogFiles } from "./log-files";
 
 /** Where trace lines come from; injected so tests never touch disk. */
 export interface TraceSources {
@@ -114,19 +114,15 @@ export async function findTraceLines(
         .flatMap((e) => e.split("\n").map((line) => sanitizePaths(line, paths)));
 }
 
-const COMBINED_FILE = /^combined-\d{4}-\d{2}-\d{2}.*\.log$/;
-
-/** Memory buffer plus `logs/combined-*.log`, newest `retentionDays` files, streamed line by line. */
+/** Memory buffer plus the combined log files of the newest `retentionDays` days, streamed line by line. */
 export function diskTraceSources(retentionDays: number, dir = "logs"): TraceSources {
     return {
         bufferLines: () => logBuffer.entries().map((e) => e.text),
-        logFiles: async () =>
-            (await readdir(dir))
-                .filter((f) => COMBINED_FILE.test(f))
-                .sort()
-                .reverse()
-                .slice(0, retentionDays)
-                .map((f) => `${dir}/${f}`),
+        logFiles: async () => {
+            const files = (await listLogFiles(dir)).filter((f) => f.kind === "combined");
+            const days = new Set([...new Set(files.map((f) => f.date))].slice(0, retentionDays));
+            return files.filter((f) => days.has(f.date)).map((f) => `${dir}/${f.name}`);
+        },
         readLines: (file) => createInterface({ input: createReadStream(file, "utf8"), crlfDelay: Infinity }),
     };
 }

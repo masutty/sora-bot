@@ -1,4 +1,4 @@
-import { formatBiomeName, getBiomesByCategory } from "../constants/biomes.constants";
+import { getBiomesByCategory } from "../constants/biomes.constants";
 import { getGuildActiveSecondsBetween } from "../repository/activity.repository";
 import { getDelayedForwardConfigs } from "../repository/delayed-forwards.repository";
 import { getForwardConfigs } from "../repository/forwards.repository";
@@ -41,34 +41,12 @@ export function evaluateEligibility(facts: EligibilityFacts): EligibilityGap[] {
     return gaps;
 }
 
-/** The gaps the Network config flow can fix - `/network join` checks the OTHER ones before opening it. */
-export function isConfigGap(gap: EligibilityGap): boolean {
-    return gap.kind === "network_channel" || gap.kind === "network_channel_conflict" || gap.kind === "staff";
-}
-
-export function describeGap(gap: EligibilityGap): string {
-    switch (gap.kind) {
-        case "forwards":
-            return `A local forward (live or delayed) for: ${gap.missing.map(formatBiomeName).join(", ")}`;
-        case "network_channel":
-            return "A Network channel";
-        case "network_channel_conflict":
-            return "A Network channel that is not one of your local forward channels";
-        case "staff":
-            return "A staff channel and a staff role";
-        case "activity": {
-            const { minActiveMembers, activeMemberMinSeconds, activeMemberWindowDays } = settings.network;
-            return `At least ${minActiveMembers} active members (${activeMemberMinSeconds / 3600}h+ of macro in the last ${activeMemberWindowDays} days) - you have ${gap.activeMembers}`;
-        }
-    }
-}
-
 /** Members with at least `activeMemberMinSeconds` of macro time - exactly the minimum counts. */
 export function countActiveMembers(rows: ReadonlyArray<{ activeSeconds: number }>): number {
     return rows.filter((r) => r.activeSeconds >= settings.network.activeMemberMinSeconds).length;
 }
 
-/** The server card a bot owner sees on a join request (and admins on `/network status`). */
+/** The server card a bot owner sees on a join request (and members on `/network`). */
 export interface ServerCard {
     activeMembers: number;
     macroHours7d: number;
@@ -94,7 +72,7 @@ export interface EligibilityDeps {
     getGuildActiveSecondsBetween: typeof getGuildActiveSecondsBetween;
 }
 
-export function defaultEligibilityDeps(): EligibilityDeps {
+function defaultEligibilityDeps(): EligibilityDeps {
     return { getNetworkGuild, getForwardConfigs, getDelayedForwardConfigs, getGuildActiveSecondsBetween };
 }
 

@@ -82,20 +82,20 @@ test("queue: lists each item with its reasons", async () => {
         row(5, { status: VoteStatus.COMMUNITY_REAL, real: 3, fake: 2, finderHadFake: true, finderDiscordId: null }),
     ]);
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Review queue**");
-    expect(t).toMatch(/\*\*Glitched\*\* · <@finder-1> · <t:\d+:R>\nTie/);
-    expect(t).toMatch(/<@finder-2> · <t:\d+:R>\nNo votes/);
-    expect(t).toMatch(/<@finder-3> · <t:\d+:R>\nWon by 1 vote \(3–2\)\n/);
-    expect(t).toMatch(/<@finder-4> · <t:\d+:R>\nFinder had a fake\n/);
-    expect(t).toMatch(/\*unknown\* · <t:\d+:R>\nWon by 1 vote \(3–2\) · Finder had a fake/);
+    expect(t).toContain("## Review queue");
+    expect(t).toMatch(/\*\*Glitched\*\* by <@finder-1> <t:\d+:R>\nTie/);
+    expect(t).toMatch(/<@finder-2> <t:\d+:R>\nNo votes/);
+    expect(t).toMatch(/<@finder-3> <t:\d+:R>\nWon by 1 vote \(3–2\)\n/);
+    expect(t).toMatch(/<@finder-4> <t:\d+:R>\nFinder had a fake\n/);
+    expect(t).toMatch(/\*unknown\* <t:\d+:R>\nWon by 1 vote \(3–2\), Finder had a fake/);
     expect(checks(fake.lastPayload())).toBe(5);
     expect(labels(fake.lastPayload())).not.toContain("1 / 1");
 });
 
 test("queue: empty says so", async () => {
     const { fake } = await open([]);
-    expect(text(fake.lastPayload())).toBe("Nothing to review.");
-    expect(labels(fake.lastPayload())).toEqual([]);
+    expect(text(fake.lastPayload())).toBe("## Review queue\nNothing to review.");
+    expect(labels(fake.lastPayload())).toEqual(["Close"]);
 });
 
 test("queue: Check opens that vote's review, and the queue reloads when it returns", async () => {

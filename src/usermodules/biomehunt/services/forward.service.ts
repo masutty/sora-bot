@@ -68,7 +68,7 @@ function forwardFailure(biome: string, finderDiscordId: string | null, channelId
     };
 }
 
-export function defaultForwardServiceDeps(): ForwardServiceDeps {
+function defaultForwardServiceDeps(): ForwardServiceDeps {
     return {
         getForwardConfig,
         getDelayedForwardConfig,
@@ -303,7 +303,7 @@ export interface DelayedForwardDeps {
     quickJoin: (guildId: string) => Promise<boolean>;
 }
 
-export function defaultDelayedForwardDeps(): DelayedForwardDeps {
+function defaultDelayedForwardDeps(): DelayedForwardDeps {
     return {
         eventExists: (eventId, target) => (isMerchantTarget(target) ? merchantEventExists(eventId) : eventExists(eventId)),
         getVoteById,

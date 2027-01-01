@@ -53,7 +53,7 @@ async function open(total: number) {
 test("lists newest first with the total", async () => {
     const { fake } = await open(3);
     const t = text(fake.lastPayload());
-    expect(t).toContain("Cases of <@u1>**\\n-# 3 cases");
+    expect(t).toContain("## Cases of <@u1>\\n-# 3 cases");
     expect(t.indexOf("CASE003")).toBeLessThan(t.indexOf("CASE001"));
 });
 
@@ -77,6 +77,6 @@ test("without a member it lists the server, with the member on each line", async
     void fake.run(casesView({ userId: null, title: "Recent warns", count: async () => 1, list: async () => [row(1)] }), undefined, OWNER);
     await fake.flush();
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Recent warns**");
+    expect(t).toContain("## Recent warns");
     expect(t).toContain(`**Warn** <@${row(1).user_id}> (active)`);
 });

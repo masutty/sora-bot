@@ -21,7 +21,7 @@ import {
     type LeaderboardRow,
 } from "../repository/leaderboard.repository";
 
-export const LEADERBOARD_PER_PAGE = 10;
+const LEADERBOARD_PER_PAGE = 10;
 
 const METRICS: Array<{ key: LeaderboardMetric; label: string }> = [
     { key: "hours", label: "Hours" },
@@ -113,7 +113,7 @@ function gapLine(metric: LeaderboardMetric, above: LeaderboardRow, value: number
 }
 
 /** Number of pages for `count` ranked members (at least 1). */
-export function leaderboardPageCount(count: number): number {
+function leaderboardPageCount(count: number): number {
     return Math.max(1, Math.ceil(count / LEADERBOARD_PER_PAGE));
 }
 

@@ -55,7 +55,7 @@ export default {
 
         const lines = [
             `🟢 Currently macroing (started <t:${unix(ongoingStartedAt)}:R>)`,
-            ...sessions.map((s) => `⏱️ \`#${s.id}\` · \`${formatTime(s.duration_seconds)}\` · ended <t:${unix(s.ended_at)}:R>`),
+            ...sessions.map((s) => `⏱️ \`#${s.id}\`, \`${formatTime(s.duration_seconds)}\`, ended <t:${unix(s.ended_at)}:R>`),
         ];
         container.addTextDisplayComponents((td) => td.setContent(lines.join("\n")));
 

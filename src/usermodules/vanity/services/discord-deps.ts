@@ -1,4 +1,5 @@
 import { type Client, type Guild, PermissionFlagsBits } from "discord.js";
+import { handOutProblem, isStaffRole } from "@/define";
 import { giveRoleProblem, roleDanger } from "@/utils/member-hierarchy";
 import type { VanityDiscord } from "./vanity.service";
 
@@ -20,6 +21,8 @@ export function createVanityDiscord(client: Client): VanityDiscord {
             if (!actor) return "You're not in that server.";
             return giveRoleProblem({ id: guildId, ownerId: guild.ownerId }, me, actor, roleOf(guild, roleId));
         },
+        handOutProblem: (guildId, actorId, roleId) => handOutProblem(guildOf(guildId), actorId, roleId),
+        isStaffRole,
         async canBotGive(guildId, roleId) {
             const guild = guildOf(guildId);
             const me = guild.members.me ?? (await guild.members.fetchMe());

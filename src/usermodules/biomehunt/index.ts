@@ -1,3 +1,4 @@
+import type { Guild } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { slashSync } from "@/core/command/slash-sync";
 import { defineCog } from "@/define";
@@ -21,16 +22,26 @@ import { pauseNoticeComponent } from "./components/pause-notice.component";
 import { shopManageComponent } from "./components/shop-manage.component";
 import { webhookComponent } from "./components/webhook.component";
 import { sendWelcome, welcomeComponent } from "./components/welcome.component";
-import { BIOMEHUNT_SCHEMA, HERBARIUM_BACKFILL, INFINITY_BADGE_BACKFILL, PAUSE_BACKFILL } from "./migrations";
+import {
+    BIOMEHUNT_SCHEMA,
+    HELD_LOGS,
+    HERBARIUM_BACKFILL,
+    INFINITY_BADGE_BACKFILL,
+    LEFT_AT_SCHEMA,
+    NETWORK_OWNER_NOTICE,
+    PAUSE_BACKFILL,
+    ROLE_APPROVALS,
+    ROLE_JOBS_OUTLIVE_PROFILE,
+} from "./migrations";
 import { loadBiomeRegistry, seedDefaultBiomes } from "./repository/biomes.repository";
 import { forgetActivityRole, forgetChannel, getGuildsWithoutStaffAccess, getSettingsChannels } from "./repository/guilds.repository";
 import { loadMerchantRegistry, seedDefaultMerchants } from "./repository/merchants.repository";
-import { loadChannelIndex } from "./repository/users.repository";
+import { loadChannelIndex, markMembersPresent } from "./repository/users.repository";
 import { processIncomingMessage } from "./services/activity.service";
 import { forgetMacroChannel, isChannelGone } from "./services/macro-channel.service";
-import { memberCameBack, memberLeft } from "./services/member-left.service";
+import { memberCameBack, memberLeft, reconcileMembers } from "./services/member-left.service";
 import { loadNormalBiome } from "./services/normal-biome.service";
-import { forgetStaffRoles, loadStaffRoles } from "./services/staff.service";
+import { forgetStaffRoles, getStaffRoles, loadStaffRoles } from "./services/staff.service";
 import { syncStaffAccess } from "./services/staff-access.service";
 import { channelNameWorker } from "./workers/channel-name.worker";
 import { counterWorker } from "./workers/counter.worker";
@@ -45,8 +56,22 @@ import { weeklyMinimumWorker } from "./workers/weekly-minimum.worker";
 
 const logger = new Logger("biomehunt");
 
+let memberChecks: Promise<void> = Promise.resolve();
+
+/** One server at a time: after an outage many come back together, and Discord limits how often members can be asked for. */
+function checkMembers(guild: Guild): Promise<void> {
+    memberChecks = memberChecks
+        .then(() => reconcileMembers(guild))
+        .catch((err) => logger.error(err instanceof Error ? err : new Error(String(err)), { guild: guild.id }));
+    return memberChecks;
+}
+
 /** What Discord changed, or an older version didn't do, while the bot was off. */
 async function catchUp(client: BotClient): Promise<void> {
+    for (const guild of client.guilds.cache.values()) {
+        if (!guild.available) continue;
+        await checkMembers(guild);
+    }
     for (const { guild_id, channel_id } of await getSettingsChannels()) {
         const guild = client.guilds.cache.get(guild_id);
         if (!guild?.available) continue;
@@ -71,7 +96,17 @@ export default defineCog({
 
     commands: [_bh, _admin, _owner, _stats, _manageMember, _checkVote, _network, _networkAdmin, _vote, _webhook],
 
-    migrations: [BIOMEHUNT_SCHEMA, INFINITY_BADGE_BACKFILL, HERBARIUM_BACKFILL, PAUSE_BACKFILL],
+    migrations: [
+        BIOMEHUNT_SCHEMA,
+        INFINITY_BADGE_BACKFILL,
+        HERBARIUM_BACKFILL,
+        PAUSE_BACKFILL,
+        LEFT_AT_SCHEMA,
+        ROLE_JOBS_OUTLIVE_PROFILE,
+        NETWORK_OWNER_NOTICE,
+        ROLE_APPROVALS,
+        HELD_LOGS,
+    ],
 
     workers: [
         statusWorker,
@@ -101,6 +136,13 @@ export default defineCog({
     events: {
         async guildCreate(client, guild) {
             await sendWelcome(client, guild);
+            await checkMembers(guild);
+        },
+
+        /** It was down, maybe since boot: joins and leaves in that time came without an event. */
+        async guildAvailable(client, guild) {
+            // While the bot starts, `catchUp` does this.
+            if (client.isReady()) await checkMembers(guild);
         },
 
         async roleDelete(client, role) {
@@ -116,6 +158,9 @@ export default defineCog({
 
         async guildMemberAdd(_client, member) {
             memberCameBack(member.guild.id, member.id);
+            await markMembersPresent(member.guild.id, [member.id]).catch((err) =>
+                logger.error(err instanceof Error ? err : new Error(String(err)), { guild: member.guild.id }),
+            );
             await regrantOnJoin(member);
         },
 
@@ -131,6 +176,8 @@ export default defineCog({
             });
         },
     },
+
+    staffRoles: (guildId) => Object.values(getStaffRoles(guildId)).flat(),
 
     start: loadStaffRoles,
 

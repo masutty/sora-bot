@@ -1,6 +1,7 @@
 import { settings } from "../settings";
 import type { PanelEntryRow, PanelGroup, PanelRow, TypeRow } from "../types";
 import { TicketsError } from "../types";
+import type { Drafts } from "./guard";
 import { type CapacityResult, type VisibleEntry, visibleEntries } from "./panel.render";
 
 export type ManagerScreen = "list" | "editor" | "channel" | "preview" | "report" | "entries" | "entry" | "groups" | "group";
@@ -15,8 +16,6 @@ export interface OnePerTypeReport {
 
 export interface ManagerState {
     screen: ManagerScreen;
-    /** "Back" when a parent view opened this one. */
-    exitLabel: "Close" | "Back";
     /** Page of the list on the current screen (panels, entries or groups). */
     page: number;
     panels: PanelRow[];
@@ -31,6 +30,7 @@ export interface ManagerState {
     channelAction: ChannelAction;
     channelId: string | null;
     report: OnePerTypeReport | null;
+    drafts: Drafts;
 }
 
 export const MAX_GROUPS = 10;

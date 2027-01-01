@@ -17,7 +17,7 @@ import {
 
 /** Identifies a biome config file, so `import` refuses any other JSON. */
 export const BIOME_CONFIG_FORMAT = "sora-bot.biomes";
-export const BIOME_CONFIG_VERSION = 1;
+const BIOME_CONFIG_VERSION = 1;
 
 /** One biome in the file - the same fields `/owner biome add` takes, in the same forms. */
 export interface BiomeConfigEntry {
@@ -232,7 +232,7 @@ export interface BiomeConfigDeps {
     reloadRegistry: () => Promise<void>;
 }
 
-export function defaultBiomeConfigDeps(): BiomeConfigDeps {
+function defaultBiomeConfigDeps(): BiomeConfigDeps {
     return { saveAllBiomes, reloadRegistry: loadBiomeRegistry };
 }
 

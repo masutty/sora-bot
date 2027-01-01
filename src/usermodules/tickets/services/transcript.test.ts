@@ -22,6 +22,26 @@ const message = (over: Partial<TranscriptMessage> = {}): TranscriptMessage => ({
 });
 
 describe("buildTranscriptHtml", () => {
+    const page = (over: object) => buildTranscriptHtml({ ticket, serverName: "s", authorName: "a", saved: [], messages: [], ...over });
+    const CUT = /This ticket was too long to save whole\. Only its newest messages are here: ([\d,]+)\./;
+
+    test("past the byte limit the oldest messages are left out, and the page says how many it kept", () => {
+        const messages = Array.from({ length: 50 }, (_, i) => message({ id: `${i}`, content: `<${i}>${"&".repeat(200)}` }));
+        const html = page({ messages, maxBytes: 20_000 });
+        const kept = Number(CUT.exec(html)?.[1]);
+        expect(kept).toBeGreaterThan(5);
+        expect(kept).toBeLessThan(50);
+        expect(Buffer.byteLength(html)).toBeLessThan(23_000);
+        expect(html.match(/class="msg"/g)).toHaveLength(kept);
+        expect(html).toContain("&lt;49&gt;");
+        expect(html).not.toContain("&lt;0&gt;");
+    });
+
+    test("a ticket cut while it was read says so, a whole one doesn't", () => {
+        expect(CUT.exec(page({ messages: [message()], cut: true }))?.[1]).toBe("1");
+        expect(page({ messages: [message()], maxBytes: 10_000 })).not.toMatch(CUT);
+    });
+
     test("escapes every user text and keeps the markup safe", () => {
         const html = buildTranscriptHtml({
             ticket,

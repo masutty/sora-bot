@@ -1,6 +1,6 @@
 import { PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { GuildCommandContext } from "@/core/command/command-context";
-import { defineCommand } from "@/define";
+import { defineCommand, memberGuard } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { createPanelDeps } from "../services/panel-deps";
@@ -25,7 +25,10 @@ async function idOf<T extends { id: string }>(value: T | null | Promise<T | null
 }
 
 const openPanel = (ctx: GuildCommandContext, deps: VanityCommandDeps, start: PanelStart) =>
-    ctx.open(panelView(deps.panel), { guildId: ctx.guild.id, by: ctx.user.id, start });
+    ctx.open(
+        { ...panelView(deps.panel), allowed: memberGuard(ctx.guild, PermissionFlagsBits.ManageRoles) },
+        { guildId: ctx.guild.id, by: ctx.user.id, start },
+    );
 
 export async function runVanity(ctx: GuildCommandContext, deps: VanityCommandDeps): Promise<void> {
     const guildId = ctx.guild.id;

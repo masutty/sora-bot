@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import * as connection from "@/database/connection";
-import * as repo from "./shop.repository";
+import type * as Repo from "./shop.repository";
 
 const calls: Array<{ sql: string; params: unknown[] }> = [];
 let rows: unknown[] = [];
@@ -10,9 +10,14 @@ const run = async (sql: string, params: unknown[] = []) => {
     return { rows, rowCount: rows.length };
 };
 
-/* Spies, not mock.module: bun shares one module registry across test files, so a second mock.module of the connection is ignored. */
+/*
+ * Spies, not mock.module: bun shares one module registry across test files, so a second mock.module of the connection is ignored.
+ * The repository is loaded as its own copy: the shared one may hold the connection another test file mocked.
+ */
+let repo: typeof Repo;
 const spies: Array<{ mockRestore: () => void }> = [];
-beforeAll(() => {
+beforeAll(async () => {
+    repo = await import("./shop.repository?own-copy" as "./shop.repository");
     spies.push(spyOn(connection, "query").mockImplementation(run as never));
     spies.push(
         spyOn(connection, "transaction").mockImplementation((async (fn: (client: { query: typeof run }) => Promise<unknown>) =>

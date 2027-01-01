@@ -31,7 +31,7 @@ export interface ConfirmOptions {
     /** Confirm button label and style. Default "Confirm" / Success. */
     confirmLabel?: string;
     confirmStyle?: ButtonStyle;
-    /** Cancel button label and style. Default "Cancel" / Danger. */
+    /** Cancel button label and style. Default "Cancel" / Secondary. */
     cancelLabel?: string;
     cancelStyle?: ButtonStyle;
     /** Attachments sent with the question (e.g. the image `thumbnailAttachment` names). */
@@ -73,7 +73,7 @@ function summaryContainer(opts: ConfirmOptions): ContainerBuilder {
 function confirmRow(kit: RenderKit, opts: ConfirmOptions): ActionRowBuilder<ButtonBuilder> {
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
         kit.button("yes", (b) => b.setLabel(opts.confirmLabel ?? "Confirm").setStyle(opts.confirmStyle ?? ButtonStyle.Success)),
-        kit.button("no", (b) => b.setLabel(opts.cancelLabel ?? "Cancel").setStyle(opts.cancelStyle ?? ButtonStyle.Danger)),
+        kit.button("no", (b) => b.setLabel(opts.cancelLabel ?? "Cancel").setStyle(opts.cancelStyle ?? ButtonStyle.Secondary)),
     );
 }
 
@@ -83,7 +83,7 @@ function confirmRow(kit: RenderKit, opts: ConfirmOptions): ActionRowBuilder<Butt
  * Cancel ("Action cancelled.") or when `onConfirm` threw (the error is the final screen);
  * `undefined` on idle expiry ("Confirmation expired.").
  * Opened as a child (`c.open`), the opener's next screen replaces `onConfirm`'s payload (a failure
- * is still told to the user, as a private notice), and it runs on the root's clock (e.g. a flow step's).
+ * is still told to the user, as a private notice), and it runs on the root's clock.
  *
  * @example
  * await ctx.open(confirm({

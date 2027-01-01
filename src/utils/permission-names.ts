@@ -25,3 +25,8 @@ export function permissionNames(bits: bigint): string[] {
 export function listAnd(items: string[]): string {
     return items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
+
+/** The refusal for someone without a permission: "You need **Manage Server** to use this menu." */
+export function youNeed(bits: bigint, to: string): string {
+    return `You need ${listAnd(permissionNames(bits).map((name) => `**${name}**`))} to ${to}.`;
+}

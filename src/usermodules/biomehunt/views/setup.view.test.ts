@@ -55,6 +55,8 @@ interface Setup {
     logChannelId?: string | null;
     forwards?: BiomeForwardRow[];
     blocked?: string[];
+    /** Channels the admin may not post in through the bot. */
+    refused?: string[];
     noCreate?: boolean;
 }
 
@@ -85,6 +87,8 @@ async function open(setup: Setup = {}, input: SetupInput = {}) {
         forwards: {
             getForwards: async () => data.forwards,
             getDelayedForwards: async () => [],
+            pingProblem: async () => null,
+            postProblem: async (_userId, id) => ((setup.refused ?? []).includes(id) ? "You can't post there." : null),
             setForward: async (biome, channelId, roleId) => {
                 calls.push(["setForward", biome, channelId, roleId]);
                 data.forwards = [...data.forwards.filter((f) => f.biome !== biome), fwd(biome, channelId, roleId)];
@@ -107,7 +111,7 @@ async function open(setup: Setup = {}, input: SetupInput = {}) {
 
 test("a new server: three steps, then what is set", async () => {
     const t = await open();
-    expect(text(t.last())).toContain("**Setup** 1 of 3");
+    expect(text(t.last())).toContain("## Setup\nStep 1 of 3");
     expect(comp(t.last(), "next")?.disabled).toBe(true);
     await t.click("categories", ["cat1"]);
     expect(t.calls).toEqual([]);
@@ -130,10 +134,10 @@ test("a new server: three steps, then what is set", async () => {
     await t.click("next");
     expect(t.calls.at(-1)).toEqual(["setLogChannel", "staff"]);
     const done = text(t.last());
-    expect(done).toContain("✅ **Macro channels** <#cat1>");
-    expect(done).toContain("✅ **Rare biomes** <#rares>");
-    expect(done).toContain("⚠️ **Merchants** not set");
-    expect(done).toContain("✅ **Log channel** <#staff>");
+    expect(done).toContain("✅ **Macro channels:** <#cat1>");
+    expect(done).toContain("✅ **Rare biomes:** <#rares>");
+    expect(done).toContain("⚠️ **Merchants:** Not set");
+    expect(done).toContain("✅ **Log channel:** <#staff>");
 });
 
 test("Skip saves nothing", async () => {
@@ -144,7 +148,7 @@ test("Skip saves nothing", async () => {
     await t.click("log", ["staff"]);
     await t.click("skip");
     expect(t.calls).toEqual([]);
-    expect(text(t.last())).toContain("⚠️ **Log channel** not set");
+    expect(text(t.last())).toContain("⚠️ **Log channel:** Not set");
     expect(comp(t.last(), "test")?.disabled).toBe(true);
 });
 
@@ -223,11 +227,11 @@ test("a rerun shows what is stored, changes nothing by itself and asks before mo
     expect(text(t.last())).toContain("Move these posts?");
     await t.click("no");
     expect(t.calls).toEqual([]);
-    expect(text(t.last())).toContain("**Setup** 2 of 3");
+    expect(text(t.last())).toContain("## Setup\nStep 2 of 3");
     await t.click("next");
     await t.click("yes");
     expect(t.calls).toEqual([["setForward", b, "one", null]]);
-    expect(text(t.last())).toContain("**Setup** 3 of 3");
+    expect(text(t.last())).toContain("## Setup\nStep 3 of 3");
 });
 
 test("a biome changed in Customize keeps its channel when the group moves", async () => {
@@ -235,12 +239,12 @@ test("a biome changed in Customize keeps its channel when the group moves", asyn
     await t.click("next");
     await t.click("group:rare", ["rares"]);
     await t.click("customize");
-    expect(text(t.last())).toContain("**Instant posts**");
+    expect(text(t.last())).toContain("## Instant posts");
     await t.click("edit:0");
     await t.click("channel", ["own"]);
     await t.click("back");
     await t.click("close");
-    expect(text(t.last())).toContain("**Setup** 2 of 3");
+    expect(text(t.last())).toContain("## Setup\nStep 2 of 3");
     expect(comp(t.last(), "group:rare")?.default_values?.[0]?.id).toBe("rares");
     expect(comp(t.last(), "group:rare")?.min_values).toBe(1);
     const before = t.forwardsWritten().length;
@@ -256,7 +260,7 @@ test("the last screen warns about a channel the bot can't post in, and its butto
     await t.click("next");
     await t.click("skip");
     await t.click("skip");
-    expect(text(t.last())).toContain("⚠️ **Rare biomes** I can't post in <#locked>");
+    expect(text(t.last())).toContain("⚠️ **Rare biomes:** I can't post in <#locked>");
     await t.click("test");
     await t.click("roles");
     await t.click("guide");
@@ -289,4 +293,15 @@ test("every screen fits Discord's 40 components", async () => {
         await t.click(key);
     }
     expect(flatten(t.last()).filter((c) => c.type !== undefined).length).toBeLessThanOrEqual(40);
+});
+
+test("a find channel the admin can't post in is refused and nothing is saved", async () => {
+    const t = await open({ categoryIds: ["cat1"], refused: ["hidden"] });
+    await t.click("next");
+    await t.click("group:rest", ["mine"]);
+    await t.click("group:rare", ["hidden"]);
+    await t.click("next");
+    expect(t.forwardsWritten()).toEqual([]);
+    expect(t.fake.notifies.at(-1)?.content).toBe("<#hidden>: You can't post there.");
+    expect(text(t.last())).toContain("## Setup\nStep 2 of 3");
 });

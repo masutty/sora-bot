@@ -1,6 +1,6 @@
 import { ContainerBuilder, MessageFlags, SeparatorSpacingSize, SlashCommandBuilder } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { type CommandContext, defineCommand, defineView, paginate, type ReplyOptions, type ViewDefinition } from "@/define";
+import { type CommandContext, defineCommand, defineView, ownerGuard, paginate, type ReplyOptions, type ViewDefinition } from "@/define";
 import { CommandCategory } from "@/types";
 import { EmbedFormatter } from "@/utils/format";
 import { loadTestCases, resolveTestPages, type TestPayload } from "../registry";
@@ -55,7 +55,8 @@ async function openTestPages(ctx: CommandContext, pages: TestPayload[]): Promise
         await ctx.reply(pages[0], REPLY_OPTS);
         return;
     }
-    await ctx.open(paginate({ name: "tests.pages", pages: pages.length, renderPage: (page) => pages[page] }), undefined, REPLY_OPTS);
+    const view = paginate({ name: "tests.pages", pages: pages.length, renderPage: (page) => pages[page] });
+    await ctx.open({ ...view, allowed: ownerGuard }, undefined, REPLY_OPTS);
 }
 
 async function runTestCase(ctx: CommandContext, key: string, client: BotClient): Promise<void> {
@@ -69,7 +70,7 @@ async function runTestCase(ctx: CommandContext, key: string, client: BotClient):
     }
 
     if (testCase.view) {
-        await ctx.open(testCase.view(client), undefined, REPLY_OPTS);
+        await ctx.open({ ...testCase.view(client), allowed: ownerGuard }, undefined, REPLY_OPTS);
         return;
     }
 
@@ -168,7 +169,7 @@ async function runPicker(ctx: CommandContext, client: BotClient): Promise<void> 
         key,
         description: (cases.get(key)?.description ?? "").slice(0, 100) || undefined,
     }));
-    await ctx.open(pickerView(client), options, REPLY_OPTS);
+    await ctx.open({ ...pickerView(client), allowed: ownerGuard }, options, REPLY_OPTS);
 }
 
 export default defineCommand({

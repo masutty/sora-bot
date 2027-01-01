@@ -59,7 +59,7 @@ function preferences({ ms, prefs }: TimeState, kit: RenderKit, now: number): (Co
                     ),
             ),
         );
-    const container = box("### Time preferences\n**Formats**").addActionRowComponents(
+    const container = box("## Time preferences\n**Formats**").addActionRowComponents(
         select("formats", ALL_FORMATS, formats, ALL_FORMATS.length) as never,
     );
     if (formats.length > 1)
@@ -72,7 +72,7 @@ function preferences({ ms, prefs }: TimeState, kit: RenderKit, now: number): (Co
         [
             {
                 text: `**Time zone**\n${zone ? `${cityOf(zone)}, ${clock} now` : "Not set"}`,
-                button: kit.button("zone", (b) => b.setLabel(zone ? "Change" : "Set")),
+                button: kit.button("zone", (b) => b.setLabel("Edit")),
             },
             {
                 text: `**Dates**\n${dateOrder === "dm" ? "25/12" : "12/25"} is 25 December`,
@@ -81,7 +81,8 @@ function preferences({ ms, prefs }: TimeState, kit: RenderKit, now: number): (Co
         ],
         { dividers: false },
     );
-    return ms === null ? [container] : [container, kit.row(kit.button("back", (b) => b.setLabel("Back")))];
+    const leave = ms === null ? kit.button("close", (b) => b.setLabel("Close")) : kit.button("back", (b) => b.setLabel("Back"));
+    return [container, kit.row(leave)];
 }
 
 /** The answer of `/time`, and the preferences behind its button. It is only ever opened privately, for its owner. */
@@ -107,6 +108,7 @@ export function timeView(save: typeof savePreferences = savePreferences, now: ()
             allowedMentions: NO_PINGS,
         }),
         on: {
+            close: (c) => c.done(),
             prefs: (c) => {
                 c.state.inPrefs = true;
             },

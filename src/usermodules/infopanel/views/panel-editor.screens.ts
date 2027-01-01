@@ -56,11 +56,13 @@ export function blockLabel(block: Block, index: number): string {
             : block.t === "img"
               ? "Image"
               : `${block.t === "title" ? "Title" : "Text"}: ${block.v.replace(/\s+/g, " ")}`;
-    return `${index + 1} · ${text}`.slice(0, 100);
+    return `${index + 1}. ${text}`.slice(0, 100);
 }
 
 function panelsScreen(s: EditorState, kit: RenderKit): Parts {
     const container = accent();
+    container.addTextDisplayComponents((td) => td.setContent("## Info panels"));
+    divider(container);
     if (s.panels.length === 0) container.addTextDisplayComponents((td) => td.setContent("No panels yet."));
     const shown = s.panels.slice(s.page * settings.listPerPage, (s.page + 1) * settings.listPerPage);
     shown.forEach((panel, slot) => {
@@ -171,7 +173,7 @@ function pageScreen(s: EditorState, kit: RenderKit): Parts {
 
 function optionsScreen(s: EditorState, kit: RenderKit): Parts {
     const container = accent();
-    container.addTextDisplayComponents((td) => td.setContent("**Options**"));
+    container.addTextDisplayComponents((td) => td.setContent("## Options"));
     divider(container);
     if (s.options.length === 0) container.addTextDisplayComponents((td) => td.setContent("No options yet."));
     const shown = s.options.slice(s.page * settings.listPerPage, (s.page + 1) * settings.listPerPage);
@@ -204,6 +206,7 @@ function optionsScreen(s: EditorState, kit: RenderKit): Parts {
 function publishScreen(s: EditorState, kit: RenderKit): Parts {
     const panel = currentPanel(s);
     const container = accent();
+    container.addTextDisplayComponents((td) => td.setContent("## Publish"));
     container.addActionRowComponents(
         kit.row(
             kit.channelSelect("channel", (c) => {

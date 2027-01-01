@@ -32,7 +32,6 @@ export interface CaseRepo {
     activeWarns(guildId: string, userId: string, now: Date): Promise<CaseRow[]>;
     activeOfKind(guildId: string, userId: string, kind: CaseKind): Promise<CaseRow[]>;
     endCase(id: string, end: { reason: EndReason; by: string | null; note: string | null; at: Date }): Promise<CaseRow | null>;
-    reopenCase(id: string): Promise<void>;
     updateReason(id: string, reason: string): Promise<CaseRow | null>;
     setDmDelivered(id: string, delivered: boolean): Promise<void>;
     setLogMessage(id: string, ref: PostRef): Promise<void>;
@@ -193,6 +192,22 @@ type Action = "mute" | "kick" | "ban";
 export function createCaseService(deps: CaseDeps): CaseService {
     const { repo, discord } = deps;
 
+    /**
+     * Runs one change of a member's ban or temporary role at a time. Otherwise a ban given while an older one
+     * runs out could be lifted with it, before its Case is there to be seen.
+     */
+    const queues = new Map<string, Promise<unknown>>();
+    function inTurn<T>({ guildId, userId }: { guildId: string; userId: string }, fn: () => Promise<T>): Promise<T> {
+        const key = `${guildId}:${userId}`;
+        const run = (queues.get(key) ?? Promise.resolve()).then(fn, fn);
+        queues.set(key, run);
+        const clear = () => {
+            if (queues.get(key) === run) queues.delete(key);
+        };
+        run.then(clear, clear);
+        return run;
+    }
+
     const undoPosts = createUndoTracker(async (ref) => void (await discord.removeButtons?.(ref)));
 
     async function post(cfg: ModSettings, event: CaseChannelEvent): Promise<void> {
@@ -314,7 +329,9 @@ export function createCaseService(deps: CaseDeps): CaseService {
         }
     }
 
-    async function punish(
+    const punish = (...args: Parameters<typeof punishNow>) => inTurn(args[1], () => punishNow(...args));
+
+    async function punishNow(
         kind: "mute" | "kick" | "ban" | "softban",
         input: Omit<Target, "moderatorId"> & {
             moderatorId: string | null;
@@ -409,6 +426,70 @@ export function createCaseService(deps: CaseDeps): CaseService {
         }
     }
 
+    async function giveTempRole(input: Target & { durationS: number; roleId: string }): Promise<CaseRow> {
+        const { guildId, userId, moderatorId, roleId, durationS } = input;
+        const reason = reasonText(input.reason);
+        checkDuration(durationS, settings.maxLongSeconds, "a");
+        await refuse(guildId, moderatorId, userId);
+        if (!(await discord.isMember(guildId, userId))) throw new ModerationError("That user is not in this server.");
+        const roleRefusal = await discord.canGiveRole(guildId, moderatorId, userId, roleId);
+        if (roleRefusal) throw new ModerationError(roleRefusal);
+        const cfg = await repo.getSettings(guildId);
+        const now = deps.now();
+        const draft = draftCase(
+            {
+                guild_id: guildId,
+                kind: "temprole",
+                user_id: userId,
+                moderator_id: moderatorId,
+                reason,
+                role_id: roleId,
+                expires_at: new Date(now.getTime() + durationS * 1000),
+            },
+            now,
+        );
+        const prior = (await repo.activeOfKind(guildId, userId, "temprole")).filter((r) => r.role_id === roleId);
+        await act(() => discord.addRole(guildId, userId, roleId));
+        const row = await insertDraft(draft);
+        await record(cfg, row, moderatorId, prior);
+        return row;
+    }
+
+    /** The Case that took over what this one holds on Discord, if any. */
+    async function successor(row: CaseRow): Promise<CaseRow | undefined> {
+        if (row.kind !== "ban" && row.kind !== "temprole") return undefined;
+        const open = await repo.activeOfKind(row.guild_id, row.user_id, row.kind);
+        return open.find((r) => r.role_id === row.role_id && r.created_at > row.created_at);
+    }
+
+    async function expireNow({ id, guild_id }: CaseRow): Promise<CaseRow | null> {
+        const row = await repo.getCase(guild_id, id);
+        if (!row || row.ended_at) return null;
+        const cfg = await repo.getSettings(guild_id);
+        const next = await successor(row);
+        if (next) return finish(cfg, row, { reason: "replaced", by: null, note: `Replaced by \`${next.id}\`` }, "replaced");
+
+        // Lift first: a crash before the Case ends only makes the next tick lift again, which changes nothing.
+        let failure: string | null = null;
+        try {
+            await lift(row);
+        } catch (err) {
+            failure = permanentFailure(err);
+            if (!failure) throw err; // may pass (network...): the Case is still open, so the next tick tries again
+            logger.error(asError(err), { caseId: id });
+        }
+        const at = deps.now();
+        const ended = await repo.endCase(id, { reason: "expired", by: null, note: null, at });
+        if (!ended) return null;
+        const data = failure ? { note: `Couldn't lift: ${failure}` } : {};
+        await repo.insertEvent({ caseId: id, kind: "expired", byId: null, data, at });
+        await post(cfg, { event: "expired", case: ended, by: null, note: failure ? `Couldn't lift: ${failure}` : null, at });
+        if (!failure && row.kind !== "temprole") {
+            await sendDm(cfg, guild_id, row.user_id, { type: "ended", case: ended, reason: "Expired" });
+        }
+        return ended;
+    }
+
     return {
         async warn(input) {
             const { guildId, userId, moderatorId } = input;
@@ -459,33 +540,7 @@ export function createCaseService(deps: CaseDeps): CaseService {
             return { staff, confirm: staff || (ban === true && cfg.confirmation_before_bans) };
         },
 
-        async temprole(input) {
-            const { guildId, userId, moderatorId, roleId, durationS } = input;
-            const reason = reasonText(input.reason);
-            checkDuration(durationS, settings.maxLongSeconds, "a");
-            await refuse(guildId, moderatorId, userId);
-            if (!(await discord.isMember(guildId, userId))) throw new ModerationError("That user is not in this server.");
-            const roleRefusal = await discord.canGiveRole(guildId, moderatorId, userId, roleId);
-            if (roleRefusal) throw new ModerationError(roleRefusal);
-            const cfg = await repo.getSettings(guildId);
-            const now = deps.now();
-            const draft = draftCase(
-                {
-                    guild_id: guildId,
-                    kind: "temprole",
-                    user_id: userId,
-                    moderator_id: moderatorId,
-                    reason,
-                    role_id: roleId,
-                    expires_at: new Date(now.getTime() + durationS * 1000),
-                },
-                now,
-            );
-            await act(() => discord.addRole(guildId, userId, roleId));
-            const row = await insertDraft(draft);
-            await record(cfg, row, moderatorId);
-            return row;
-        },
+        temprole: (input) => inTurn(input, () => giveTempRole(input)),
 
         async unwarn({ guildId, caseId, by, reason }) {
             const note = reasonText(reason);
@@ -562,30 +617,6 @@ export function createCaseService(deps: CaseDeps): CaseService {
             return updated;
         },
 
-        async expire(row) {
-            const cfg = await repo.getSettings(row.guild_id);
-            // Claim first: a second run finds nothing and lifts nothing twice.
-            const at = deps.now();
-            const ended = await repo.endCase(row.id, { reason: "expired", by: null, note: null, at });
-            if (!ended) return null;
-            let failure: string | null = null;
-            try {
-                await lift(row);
-            } catch (err) {
-                failure = permanentFailure(err);
-                if (!failure) {
-                    await repo.reopenCase(row.id); // may pass (network...): the next tick tries again
-                    throw err;
-                }
-                logger.error(asError(err), { caseId: row.id });
-            }
-            const data = failure ? { note: `Couldn't lift: ${failure}` } : {};
-            await repo.insertEvent({ caseId: row.id, kind: "expired", byId: null, data, at });
-            await post(cfg, { event: "expired", case: ended, by: null, note: failure ? `Couldn't lift: ${failure}` : null, at });
-            if (!failure && row.kind !== "temprole") {
-                await sendDm(cfg, row.guild_id, row.user_id, { type: "ended", case: ended, reason: "Expired" });
-            }
-            return ended;
-        },
+        expire: (row) => inTurn({ guildId: row.guild_id, userId: row.user_id }, () => expireNow(row)),
     };
 }

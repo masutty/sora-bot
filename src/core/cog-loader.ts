@@ -2,14 +2,16 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { Events, Guild } from "discord.js";
 import { config } from "@/config";
+import { withoutStatementTimeout } from "@/database/connection";
 import { runModuleMigrations } from "@/database/migrate";
 import type { Cog } from "@/types";
 import { Logger } from "@/utils/logging";
 import { newTraceRef, runWithTrace, type TraceContext } from "@/utils/trace";
 import type { BotClient } from "./bot-client";
 import { describeConflicts, findConflictsWithLoaded, partitionByConflicts } from "./command/command-conflicts";
-import { dispatchModal, routeComponent, validateComponentPrefix } from "./component/component-router";
+import { routeComponent, routeModal, validateComponentPrefix } from "./component/component-router";
 import { isModuleRunning, registerToggle } from "./modules/module-state";
+import { registerStaffRoles } from "./roles/staff-roles";
 import { type RunningWorker, startWorker } from "./worker/worker";
 
 const logger = new Logger("core.cogloader");
@@ -130,6 +132,7 @@ export async function unloadCog(client: BotClient, cogName: string): Promise<voi
     for (const worker of cogWorkers.get(cogName) ?? []) worker.stop();
     cogWorkers.delete(cogName);
 
+    // Its staff roles stay known: they still make someone staff once it is back, and a running worker may ask meanwhile.
     client.cogs.delete(cogName);
     logger.info(`Unloaded cog: ${cogName}`);
 }
@@ -154,6 +157,7 @@ const HOT_RELOAD_KEEP_ALIVE = [
     require.resolve("../utils/logging"),
     require.resolve("../utils/metrics"),
     require.resolve("./bot-client"),
+    require.resolve("./limits/cooldown-store"),
     require.resolve("./moderation/bot-ban-cache"),
     require.resolve("./modules/module-state"),
 ];
@@ -248,14 +252,14 @@ let componentRouterListening = false;
 
 /**
  * Wires the single global `interactionCreate` listener that routes persistent components
- * (`Cog.components`) and answers clicks nothing listens to (see `routeComponent`) - called once from `loadCogs` (boot, and again after
+ * (`Cog.components`) and answers clicks and forms nothing listens to (see `routeComponent`, `routeModal`) - called once from `loadCogs` (boot, and again after
  * `hotReloadBot` wipes every `InteractionCreate` listener and calls `loadCogs` fresh).
  */
 function ensureComponentRouter(client: BotClient): void {
     if (componentRouterListening) return;
     componentRouterListening = true;
     client.on(Events.InteractionCreate, (interaction) => {
-        if (interaction.isModalSubmit()) void dispatchModal(client, interaction);
+        if (interaction.isModalSubmit()) void routeModal(client, interaction);
         if (interaction.isMessageComponent()) void routeComponent(client, interaction);
     });
 }
@@ -266,10 +270,12 @@ async function registerCog(client: BotClient, cog: Cog): Promise<void> {
     }
 
     if (cog.migrations?.length) {
-        await runModuleMigrations(cog.name, cog.migrations);
+        const { name, migrations } = cog;
+        await withoutStatementTimeout(() => runModuleMigrations(name, migrations));
     }
 
     registerToggle(cog.name, cog.toggle);
+    registerStaffRoles(cog.name, cog.staffRoles);
     for (const cmd of cog.commands ?? []) {
         cmd.module = cog.title ?? cog.name;
         cmd.cog = cog.name;

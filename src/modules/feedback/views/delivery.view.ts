@@ -82,7 +82,7 @@ export function deliveryView(client: Client, overrides: Partial<DeliveryDeps> = 
                       : "nowhere, it stays saved here";
             const container = addText(
                 new ContainerBuilder().setAccentColor(settings.colors.waiting),
-                `### Feedback settings\n**Goes to:** ${place}`,
+                `## Feedback settings\n**Goes to:** ${place}`,
             );
             container.addActionRowComponents(
                 kit.row(

@@ -40,7 +40,7 @@ import {
     sessionsOnPage,
 } from "./stats-builders";
 
-export const BADGES_PER_PAGE = 5;
+const BADGES_PER_PAGE = 5;
 /** Discord shows at most this many options in a select. */
 const MAX_SELECT_OPTIONS = 25;
 
@@ -87,7 +87,7 @@ function addRowUnless(limited: boolean, container: ContainerBuilder, text: strin
 const buttonRow = (...buttons: ButtonBuilder[]) => new ActionRowBuilder<ButtonBuilder>().addComponents(...buttons);
 
 /** Every badge an admin can give or take, then any earned badge outside that list. */
-export function listedBadges(data: ProfileData): string[] {
+function listedBadges(data: ProfileData): string[] {
     const listed = getAwardableBadges();
     return [...listed, ...data.badges.map((b) => b.badge).filter((b) => !listed.includes(b))];
 }
@@ -127,7 +127,7 @@ function adminBox(s: MemberAdminState, data: ProfileData, kit: RenderKit): Conta
     addRowUnless(
         s.limited,
         container,
-        `**Macro channel**\n${channel ? `<#${channel.channelId}> · webhook ${channel.webhookWorking ? "working" : "not working"}` : "No channel"}`,
+        `**Macro channel**\n${channel ? `<#${channel.channelId}>, webhook ${channel.webhookWorking ? "working" : "not working"}` : "No channel"}`,
         kit.button("manage", (b) => b.setLabel("Manage")),
     );
     const pause = s.pause;
@@ -150,7 +150,7 @@ Deletes the channel ${formatHours(s.deleteAfterS)} after they go inactive.`;
         divider();
         addRow(
             container,
-            `**Seeds & XP**\n\`${num(data.user.seeds)} 🌱\` · \`${num(data.user.xp)} XP\``,
+            `**Seeds & XP**\n\`${num(data.user.seeds)} 🌱\`, \`${num(data.user.xp)} XP\``,
             kit.button("adjust", (b) => b.setLabel("Adjust")),
         );
     }
@@ -214,7 +214,7 @@ function sessionRows(s: MemberAdminState, data: ProfileData, kit: RenderKit): Ac
                         .setMaxValues(slice.length)
                         .addOptions(
                             slice.map((x) => ({
-                                label: `#${x.id} · ${formatTime(x.duration_seconds)}`,
+                                label: `#${x.id}, ${formatTime(x.duration_seconds)}`,
                                 description: formatRange(x.started_at, x.ended_at),
                                 value: String(x.id),
                             })),
@@ -302,14 +302,14 @@ export function qualityEventText(event: QualityEvent, guildId: string): string {
             vote?.status === VoteStatus.ADMIN_DENIED
                 ? `❌ ${biome} marked fake${by(vote.decidedBy)}`
                 : `❌ ${biome} voted fake \`✅ ${vote?.real ?? 0}\` \`❌ ${vote?.fake ?? 0}\``;
-        return `${line}\n-# ${date} · this server`;
+        return `${line}\n-# ${date}, this server`;
     }
     if (event.type === "network") {
         const p = event.post;
         const line = p.vote_decided_by
             ? `❌ **${formatBiomeName(p.biome)}** marked fake${by(p.vote_decided_by)}`
             : `❌ **${formatBiomeName(p.biome)}** voted fake by the Network`;
-        return `${line}\n-# ${date} · Network${p.origin_guild_id === guildId ? "" : ` · from ${p.origin_name}`}`;
+        return `${line}\n-# ${date}, Network${p.origin_guild_id === guildId ? "" : `, from ${p.origin_name}`}`;
     }
     return `${logLine(event.log)}\n-# ${date}`;
 }
@@ -334,8 +334,8 @@ function qualityContainer(member: GuildMember, s: MemberAdminState, q: MemberQua
     const fakes = q.local.fake + q.network.fake;
     const summary =
         q.level === "none"
-            ? `${style.label} · ${plural(tallyTotal(q.local) + tallyTotal(q.network), "rare find")}`
-            : `${style.label} · ${plural(fakes, "fake")} in ${plural(decided, "rare find")}`;
+            ? `${style.label}, ${plural(tallyTotal(q.local) + tallyTotal(q.network), "rare find")}`
+            : `${style.label}, ${plural(fakes, "fake")} in ${plural(decided, "rare find")}`;
     container.addSectionComponents((section) =>
         section
             .addTextDisplayComponents((td) => td.setContent(`## \`${member.user.username}\`'s Quality\n${summary}`))
@@ -355,7 +355,7 @@ function qualityContainer(member: GuildMember, s: MemberAdminState, q: MemberQua
     ].filter(Boolean);
     if (actions.length > 0) {
         divider();
-        container.addTextDisplayComponents((td) => td.setContent(`**Admin actions**\n${actions.join(" · ")}`));
+        container.addTextDisplayComponents((td) => td.setContent(`**Admin actions**\n${actions.join(", ")}`));
     }
     divider();
     if (q.history.length === 0) {
@@ -390,7 +390,7 @@ function biomeSelectRow(data: ProfileData, kit: RenderKit): ActionRowBuilder<But
                     const category = getBiomeMeta(biome)?.category;
                     return {
                         label: formatBiomeName(biome),
-                        description: `${category ? BIOME_CATEGORY_LABELS[category] : "Other"} · ${count > 0 ? `${count} found` : "none yet"}`,
+                        description: `${category ? BIOME_CATEGORY_LABELS[category] : "Other"}, ${count > 0 ? `${count} found` : "none yet"}`,
                         value: biome,
                     };
                 }),
@@ -447,7 +447,7 @@ function channelScreen(s: MemberAdminState, kit: RenderKit): Parts {
         buttonRow(
             kit.button("recreate", (b) => b.setLabel(channel ? "Recreate channel" : "Create channel")),
             kit.button("existing", (b) => b.setLabel("Use an existing channel")),
-            ...(channel ? [kit.button("unlinkChannel", (b) => b.setLabel("Unlink, keep the channel"))] : []),
+            ...(channel ? [kit.button("unlinkChannel", (b) => b.setLabel("Unlink, keep channel").setStyle(ButtonStyle.Danger))] : []),
         ),
         buttonRow(kit.button("back", (b) => b.setLabel("Back"))),
     ];
@@ -455,9 +455,7 @@ function channelScreen(s: MemberAdminState, kit: RenderKit): Parts {
 
 function existingScreen(kit: RenderKit): Parts {
     const { container } = newContainer();
-    container.addTextDisplayComponents((td) =>
-        td.setContent("**Use an existing channel**\nPick the channel their macro already posts to."),
-    );
+    container.addTextDisplayComponents((td) => td.setContent("## Use an existing channel\nPick the channel their macro already posts to."));
     container.addActionRowComponents(
         kit.row(
             kit.channelSelect("existingChannel", (c) =>
@@ -473,10 +471,16 @@ function existingScreen(kit: RenderKit): Parts {
 function dangerScreen(kit: RenderKit, hasChannel: boolean): Parts {
     const { container, divider } = newContainer(RED);
     container.addTextDisplayComponents((td) => td.setContent("## Danger zone"));
+    addDangerRows(container, divider, kit, hasChannel);
+    return [container, buttonRow(kit.button("back", (b) => b.setLabel("Back")))];
+}
+
+/** Unlink, Reset and Delete everything, one row each. */
+export function addDangerRows(container: ContainerBuilder, divider: () => void, kit: RenderKit, hasChannel: boolean): void {
     addRow(
         container,
-        "**Unlink member**\n-# Deletes the channel, keeps the data.",
-        kit.button("unlink", (b) => b.setLabel("Unlink").setStyle(ButtonStyle.Danger).setDisabled(!hasChannel)),
+        "**Unlink member**\n-# Deletes their macro channel, keeps their data.",
+        kit.button("unlink", (b) => b.setLabel("Unlink, delete channel").setStyle(ButtonStyle.Danger).setDisabled(!hasChannel)),
     );
     divider();
     addRow(
@@ -490,7 +494,6 @@ function dangerScreen(kit: RenderKit, hasChannel: boolean): Parts {
         "**Delete everything**\n-# Removes their whole profile.",
         kit.button("deleteAll", (b) => b.setLabel("Delete").setStyle(ButtonStyle.Danger)),
     );
-    return [container, buttonRow(kit.button("back", (b) => b.setLabel("Back")))];
 }
 
 // --- No profile ---
@@ -504,13 +507,14 @@ function noProfileScreen(member: GuildMember, s: MemberAdminState, kit: RenderKi
             )
             .setThumbnailAccessory((t) => t.setURL(member.displayAvatarURL())),
     );
-    if (s.limited) return [container];
+    if (s.limited) return [container, buttonRow(closeButton(kit))];
     return [
         container,
         buttonRow(
             kit.button("setupDm", (b) => b.setLabel("Set up and DM them").setStyle(ButtonStyle.Primary)),
             kit.button("setupOnly", (b) => b.setLabel("Set up only")),
             kit.button("existing", (b) => b.setLabel("Use an existing channel")),
+            closeButton(kit),
         ),
     ];
 }
@@ -543,6 +547,8 @@ function tabScreen(member: GuildMember, s: MemberAdminState, data: ProfileData, 
     }
 }
 
+const closeButton = (kit: RenderKit) => kit.button("close", (b) => b.setLabel("Close"));
+
 /** Builds the render for one member: the screen the state is on, as one message. */
 export function renderMemberAdmin(member: GuildMember): (s: MemberAdminState, kit: RenderKit) => ViewRender {
     return (s, kit) => {
@@ -553,7 +559,7 @@ export function renderMemberAdmin(member: GuildMember): (s: MemberAdminState, ki
         else if (s.screen === "channel") components = channelScreen(s, kit);
         else if (s.screen === "biome" && s.biome) components = biomeEditor(data, s.biome, kit);
         else if (s.screen === "danger") components = dangerScreen(kit, s.channel !== null);
-        else components = tabScreen(member, s, data, kit);
+        else components = [...tabScreen(member, s, data, kit), buttonRow(closeButton(kit))];
         return { flags: MessageFlags.IsComponentsV2, components, allowedMentions: NO_PINGS };
     };
 }

@@ -74,17 +74,19 @@ export function ownerView(deps: OwnerDeps): ViewDefinition<OwnerState, void, voi
             const container = new ContainerBuilder()
                 .setAccentColor(settings.accentColor)
                 .addTextDisplayComponents((td) =>
-                    td.setContent(["**Sticky settings**", `Default limit: ${s.defaultLimit}`, ...lines].join("\n")),
+                    td.setContent(["## Sticky settings", `Default limit: ${s.defaultLimit}`, ...lines].join("\n")),
                 )
                 .addActionRowComponents(
                     kit.row(
                         kit.button("defaultLimit", (b) => b.setLabel("Default limit").setStyle(ButtonStyle.Primary)),
                         kit.button("guildLimit", (b) => b.setLabel("Server limit").setStyle(ButtonStyle.Secondary)),
+                        kit.button("close", (b) => b.setLabel("Close")),
                     ),
                 );
             return { flags: MessageFlags.IsComponentsV2, components: [container], allowedMentions: NO_PINGS };
         },
         on: {
+            close: (c) => c.done(),
             defaultLimit: async (c) => {
                 const values = await c.modal({
                     title: "Default limit",

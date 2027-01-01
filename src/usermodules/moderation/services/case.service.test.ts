@@ -70,11 +70,6 @@ export function makeHarness(
             Object.assign(row, { ended_at: end.at, end_reason: end.reason, ended_by: end.by, end_note: end.note });
             return { ...row };
         },
-        async reopenCase(id) {
-            calls.push("db:reopen");
-            const row = cases.find((c) => c.id === id);
-            if (row) Object.assign(row, { ended_at: null, end_reason: null, ended_by: null, end_note: null });
-        },
         async updateReason(id, reason) {
             const row = cases.find((c) => c.id === id);
             if (!row) return null;
@@ -591,7 +586,7 @@ describe("expire", () => {
         expect(h.calls).not.toContain("dm");
     });
 
-    test("claims the case before lifting: an already ended ban is not unbanned", async () => {
+    test("an already ended ban is not unbanned", async () => {
         const h = makeHarness();
         const ban = await h.service.ban({ ...target, durationS: 60 });
         await h.service.expire(ban);
@@ -610,11 +605,10 @@ describe("expire", () => {
             const ended = await h.service.expire(ban);
             expect(ended?.end_reason).toBe("expired");
             expect(h.events.at(-1)?.data?.note).toMatch(/Couldn't lift/);
-            expect(h.calls).not.toContain("db:reopen");
         }
     });
 
-    test("a lift that fails for another reason reopens the case for the next tick", async () => {
+    test("a lift that fails for another reason leaves the case open for the next tick", async () => {
         const h = makeHarness();
         const ban = await h.service.ban({ ...target, durationS: 60 });
         h.deps.discord.unban = async () => {
@@ -622,6 +616,86 @@ describe("expire", () => {
         };
         await expect(h.service.expire(ban)).rejects.toThrow("network");
         expect(h.cases[0]?.ended_at).toBeNull();
+    });
+});
+
+describe("a newer case decides", () => {
+    test("extending a temprole replaces the older case, so its end takes nothing away", async () => {
+        const h = makeHarness();
+        const old = await h.service.temprole({ ...target, durationS: 60, roleId: "r1" });
+        const other = await h.service.temprole({ ...target, durationS: 60, roleId: "r2" });
+        h.advance(1000);
+        await h.service.temprole({ ...target, durationS: 3600, roleId: "r1" });
+        expect(h.cases[0]?.end_reason).toBe("replaced");
+        expect(h.cases.find((c) => c.id === other.id)?.ended_at).toBeNull();
+        expect(await h.service.expire(old)).toBeNull();
+        expect(h.calls).not.toContain("removeRole");
+    });
+
+    test("a shorter second temprole ends the role at its own time", async () => {
+        const h = makeHarness();
+        await h.service.temprole({ ...target, durationS: 3600, roleId: "r1" });
+        h.advance(1000);
+        const short = await h.service.temprole({ ...target, durationS: 60, roleId: "r1" });
+        await h.service.expire(short);
+        expect(h.calls.filter((c) => c === "removeRole")).toHaveLength(1);
+        expect(h.cases.every((c) => c.ended_at)).toBe(true);
+    });
+
+    test("an older open case left from before is closed without lifting", async () => {
+        const h = makeHarness();
+        const old = await h.service.temprole({ ...target, durationS: 60, roleId: "r1" });
+        h.advance(1000);
+        await h.service.temprole({ ...target, durationS: 3600, roleId: "r1" });
+        Object.assign(h.cases[0] as CaseRow, { ended_at: null, end_reason: null });
+        expect((await h.service.expire(old))?.end_reason).toBe("replaced");
+        expect(h.calls).not.toContain("removeRole");
+    });
+});
+
+describe("a crash or a race around the end of a case", () => {
+    test("the case is still open while the ban is lifted, so a crash there is tried again", async () => {
+        const h = makeHarness();
+        const ban = await h.service.ban({ ...target, durationS: 60 });
+        let openDuringLift = false;
+        h.deps.discord.unban = async () => {
+            openDuringLift = h.cases[0]?.ended_at === null;
+        };
+        await h.service.expire(ban);
+        expect(openDuringLift).toBe(true);
+        expect(h.cases[0]?.end_reason).toBe("expired");
+    });
+
+    test("a new ban waits for the old one to be lifted, and stays", async () => {
+        const h = makeHarness();
+        const old = await h.service.ban({ ...target, durationS: 60 });
+        h.advance(61_000);
+        h.calls.length = 0;
+        let lifted = () => {};
+        h.deps.discord.unban = () =>
+            new Promise((resolve) => {
+                lifted = () => {
+                    h.calls.push("unban");
+                    resolve();
+                };
+            });
+        const expiring = h.service.expire(old);
+        await Bun.sleep(1);
+        const banning = h.service.ban(target);
+        await Bun.sleep(1);
+        lifted();
+        await Promise.all([expiring, banning]);
+        const acts = h.calls.filter((c) => c === "unban" || c.startsWith("ban:"));
+        expect(acts).toEqual(["unban", "ban:0"]);
+    });
+
+    test("a ban that lands first keeps the old one from being lifted", async () => {
+        const h = makeHarness();
+        const old = await h.service.ban({ ...target, durationS: 60 });
+        h.advance(61_000);
+        h.calls.length = 0;
+        await Promise.all([h.service.ban(target), h.service.expire(old)]);
+        expect(h.calls).not.toContain("unban");
     });
 });
 

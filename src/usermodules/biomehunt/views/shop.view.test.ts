@@ -158,8 +158,8 @@ for (const [name, setup] of [
         expect(text(fake.lastPayload())).toContain("## Shop\nThe shop is closed.");
         expect(text(fake.lastPayload())).not.toContain("Item 1");
         await fake.emit(fake.click("tab:purchases", OWNER));
-        expect(text(fake.lastPayload())).toContain("**My purchases**");
-        expect(text(fake.lastPayload())).toContain("`#K7Q2M1` · **Thing 1** · `100 🌱`");
+        expect(text(fake.lastPayload())).toContain("## My purchases");
+        expect(text(fake.lastPayload())).toContain("`#K7Q2M1` **Thing 1** `100 🌱`");
     });
 }
 
@@ -189,7 +189,7 @@ test("the list shows five items per page with View buttons and Sold out", async 
     const items = [item(1, { stock: 0 }), item(2), item(3), item(4), item(5), item(6)];
     const { fake } = await open({ items });
     const t = text(fake.lastPayload());
-    expect(t).toContain("**Item 1** · `500 🌱`\n-# Sold out");
+    expect(t).toContain("**Item 1** `500 🌱`\n-# Sold out");
     expect(t).not.toContain("Item 6");
     expect(labels(fake.lastPayload()).filter((l) => l === "View")).toHaveLength(5);
     expect(labels(fake.lastPayload())).toContain("1 / 2");
@@ -214,7 +214,7 @@ test("a sold-out item is disabled on the card", async () => {
 test("the card offers Buy to a member who can buy", async () => {
     const { fake } = await open({ items: [item(1, { kind: "role", role_id: "r1", stock: 12, max_per_member: 1 })] });
     await fake.emit(fake.click("view:0", OWNER));
-    expect(text(fake.lastPayload())).toContain("`500 🌱` · <@&r1> · 12 left · 1 per member");
+    expect(text(fake.lastPayload())).toContain("`500 🌱`, <@&r1>, 12 left, 1 per member");
     expect(button(fake.lastPayload(), "Buy")?.style).toBe(ButtonSuccess);
 });
 
@@ -351,10 +351,10 @@ test("My purchases shows runs out for a future end and ran out for a past one", 
     const { fake } = await open({ purchases: [future, past, pending, refunded] });
     await fake.emit(fake.click("tab:purchases", OWNER));
     const t = text(fake.lastPayload());
-    expect(t).toContain(`✅ Delivered · <@&r1> runs out <t:${ts("2026-01-20T00:00:00Z")}:R>`);
-    expect(t).toContain(`✅ Delivered · <@&r1> ran out <t:${ts("2026-01-05T00:00:00Z")}:D>`);
-    expect(t).toContain(`⏳ Pending · <t:${ts("2026-01-01T00:00:00Z")}:R>`);
-    expect(t).toContain(`↩️ Refunded · <t:${ts("2026-01-02T00:00:00Z")}:R>`);
+    expect(t).toContain(`✅ Delivered, <@&r1> runs out <t:${ts("2026-01-20T00:00:00Z")}:R>`);
+    expect(t).toContain(`✅ Delivered, <@&r1> ran out <t:${ts("2026-01-05T00:00:00Z")}:D>`);
+    expect(t).toContain(`⏳ Pending <t:${ts("2026-01-01T00:00:00Z")}:R>`);
+    expect(t).toContain(`↩️ Refunded <t:${ts("2026-01-02T00:00:00Z")}:R>`);
 });
 
 test("My purchases pages ten at a time", async () => {

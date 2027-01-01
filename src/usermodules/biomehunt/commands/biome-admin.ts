@@ -1,12 +1,13 @@
 import {
     AttachmentBuilder,
     type AutocompleteInteraction,
+    ButtonStyle,
     MessageFlags,
     type SlashCommandSubcommandBuilder,
     type SlashCommandSubcommandGroupBuilder,
 } from "discord.js";
 import type { CommandArgs } from "@/core/command/command-args";
-import { type CommandContext, confirm } from "@/define";
+import { type CommandContext, confirm, ownerGuard } from "@/define";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
 import {
     ALL_BIOME_CATEGORIES,
@@ -263,7 +264,7 @@ export async function runBiomeAdminSubcommand(ctx: CommandContext): Promise<void
             await ctx.reply(EmbedFormatter.success(await configureNormalBiome(args.getString("biome"))));
             return;
         case "list":
-            await ctx.open(biomeListView(), undefined);
+            await ctx.open({ ...biomeListView(), allowed: ownerGuard }, undefined);
             return;
         case "export":
             return runBiomeExport(ctx);
@@ -317,17 +318,24 @@ async function runBiomeImport(ctx: CommandContext): Promise<void> {
     }
 
     await ctx.open(
-        confirm({
-            name: "biomehunt.biome-import",
-            title: `Import ${incoming.length} biomes from ${attachment.name}?`,
-            fields: importFields(plan, mirror),
-            color: mirror ? 0xf97316 : undefined,
-            onConfirm: async () => {
-                await applyBiomeImport(plan);
-                const changed = plan.added.length + plan.updated.length + plan.disabled.length;
-                return EmbedFormatter.success(`Imported - ${changed} biome(s) changed. It applies right away.`);
-            },
-        }),
+        {
+            ...confirm({
+                name: "biomehunt.biome-import",
+                title: `Import ${incoming.length} biomes from ${attachment.name}?`,
+                fields: importFields(plan, mirror),
+                // Replacing everything turns biomes off; a merge only adds and updates.
+                color: mirror ? 0xda373c : undefined,
+                confirmLabel: "Import",
+                confirmStyle: mirror ? ButtonStyle.Danger : ButtonStyle.Success,
+                cancelStyle: ButtonStyle.Secondary,
+                onConfirm: async () => {
+                    await applyBiomeImport(plan);
+                    const changed = plan.added.length + plan.updated.length + plan.disabled.length;
+                    return EmbedFormatter.success(`Imported - ${changed} biome(s) changed. It applies right away.`);
+                },
+            }),
+            allowed: ownerGuard,
+        },
         undefined,
     );
 }

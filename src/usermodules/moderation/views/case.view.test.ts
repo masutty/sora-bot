@@ -31,11 +31,7 @@ const warn = (extra: Partial<CaseRow> = {}): CaseRow => ({
 
 const json = (p: ViewPayload) => JSON.stringify((p.components ?? []).map((c) => (c as { toJSON(): unknown }).toJSON()));
 
-async function open(
-    row: CaseRow,
-    unwarn = async (_input: Record<string, unknown>) => ({ case: row, undone: [] as CaseRow[] }),
-    canRevoke?: () => Promise<boolean>,
-) {
+async function open(row: CaseRow, unwarn = async (_input: Record<string, unknown>) => ({ case: row, undone: [] as CaseRow[] })) {
     const calls: Record<string, unknown>[] = [];
     let current = row;
     const fake = createFakeViewTransport();
@@ -43,7 +39,6 @@ async function open(
         caseView({
             guildId: "g1",
             row,
-            canRevoke,
             service: {
                 unwarn: async (input) => {
                     calls.push(input);
@@ -89,11 +84,4 @@ test("a ModerationError is notified and the case stays", async () => {
     await submit(fake, "");
     expect(fake.notifies.at(-1)?.content).toBe("Nope.");
     expect(json(fake.lastPayload())).toContain(":unwarn");
-});
-
-test("Revoke is refused when the viewer no longer has the right", async () => {
-    const { fake, calls } = await open(warn(), undefined, async () => false);
-    await submit(fake, "x");
-    expect(fake.notifies.at(-1)?.content).toContain("permission");
-    expect(calls).toEqual([]);
 });

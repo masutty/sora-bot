@@ -31,7 +31,7 @@ export function buildAccountContainer(a: AccountInfo, ban: BanState): ContainerB
     const container = new ContainerBuilder().setAccentColor(ban ? BANNED_COLOR : INFO_COLOR);
     container.addSectionComponents(
         new SectionBuilder()
-            .addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${a.displayName}\n@${a.username} · \`${a.id}\``))
+            .addTextDisplayComponents(new TextDisplayBuilder().setContent(`## ${a.displayName}\n@${a.username}, \`${a.id}\``))
             .setThumbnailAccessory(new ThumbnailBuilder({ media: { url: a.avatarUrl } })),
     );
     container.addSeparatorComponents((s) => s.setDivider(true).setSpacing(SeparatorSpacingSize.Small));

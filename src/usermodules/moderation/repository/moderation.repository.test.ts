@@ -104,10 +104,10 @@ test("activeWarns excludes ended and past-expiry warns", async () => {
 test("activeOfKind, dueCases and listUserCases pass their parameters", async () => {
     const now = new Date(10);
     await cases.activeOfKind("g1", "u1", "mute");
-    await cases.dueCases(now, 50);
+    await cases.dueCases({ now, perGuild: 10, total: 50, skip: { keys: ["C1"], guilds: ["g2"] } });
     await cases.listUserCases("g1", "u1", { limit: 8, offset: 16 });
     expect(calls[0]?.params).toEqual(["g1", "u1", "mute"]);
-    expect(calls[1]?.params).toEqual([now, 50]);
+    expect(calls[1]?.params).toEqual([now, ["C1"], ["g2"], 10, 50]);
     expect(calls[2]?.sql).toContain("ORDER BY created_at DESC");
     expect(calls[2]?.params).toEqual(["g1", "u1", 8, 16]);
 });

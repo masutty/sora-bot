@@ -1,8 +1,11 @@
 import { MessageFlags } from "discord.js";
 import { defineComponent } from "@/define";
+import { Logger } from "@/utils/logging";
 import * as repo from "../repository/panels.repository";
 import type { OptionRow, PanelRow } from "../types";
 import { buildOptionPage, buildRootPage, PICK_PREFIX, type PickSource } from "../views/panel.render";
+
+const logger = new Logger("infopanel");
 
 /** What the handler reads, injected so tests never hit the database. */
 export interface PickDeps {
@@ -43,7 +46,13 @@ export function panelPickComponent(deps: PickDeps = defaultDeps) {
                 await interaction.update(page);
                 return;
             }
-            await interaction.update(buildRootPage(panel, options));
+            try {
+                await interaction.update(buildRootPage(panel, options));
+            } catch (err) {
+                // Discord can refuse a panel it once took (a deleted emoji, a dead image). The page still opens.
+                logger.warn(`Could not reset panel ${panel.id}: ${err instanceof Error ? err.message : String(err)}`);
+                await interaction.deferUpdate();
+            }
             await interaction.followUp({ ...page, flags: MessageFlags.IsComponentsV2 | MessageFlags.Ephemeral });
         },
     });

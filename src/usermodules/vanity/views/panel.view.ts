@@ -30,8 +30,8 @@ export interface PanelDeps {
     post(): Promise<{ channelId: string } | null>;
     /** Role changes already queued in the server, which a new removal waits behind. */
     backlog(): number;
-    /** Posts in the channel, deletes the old post; resolves with a refusal or null. */
-    postIn(channelId: string): Promise<string | null>;
+    /** Posts in the channel if this member could too, and deletes the old post; resolves with a refusal or null. */
+    postIn(channelId: string, userId: string): Promise<string | null>;
     /** Takes the role off these members through the role batch. */
     takeOffMany(
         roleId: string,
@@ -102,7 +102,7 @@ function homeScreen(s: PanelState, deps: PanelDeps, kit: RenderKit): ViewRender 
     const pages = pagesOf(list.length, ROLES_PER_PAGE);
     const c = new ContainerBuilder().setAccentColor(ACCENT);
     const where = s.post ? `Posted in <#${s.post.channelId}>.` : "Not posted.";
-    text(c, `**Vanity roles**\n${where}${s.search ? `\nMatching "${s.search}".` : ""}`);
+    text(c, `## Vanity roles\n${where}${s.search ? `\nMatching "${s.search}".` : ""}`);
     if (list.length === 0) {
         divider(c);
         text(c, s.search ? "No vanity role matches that." : "No vanity roles yet.");
@@ -121,14 +121,15 @@ function homeScreen(s: PanelState, deps: PanelDeps, kit: RenderKit): ViewRender 
             kit.button("addRole", (b) => b.setLabel("Add role").setStyle(ButtonStyle.Primary)),
             kit.button("postIn", (b) => b.setLabel("Post in...")),
             kit.button("search", (b) => b.setLabel(s.search ? "Clear search" : "Search")),
+            kit.button("close", (b) => b.setLabel("Close")),
         ),
     ];
-    return payload([c], pages > 1 ? [...rows, paginationRow(kit, s.page, pages)] : rows);
+    return payload([c], pages > 1 ? [paginationRow(kit, s.page, pages), ...rows] : rows);
 }
 
 function pickScreen(s: PanelState, kit: RenderKit): ViewRender {
     const c = new ContainerBuilder().setAccentColor(ACCENT);
-    text(c, s.screen === "addRole" ? "**Add a vanity role**" : "**Post the Choose roles button**");
+    text(c, s.screen === "addRole" ? "## Add a vanity role" : "## Post the Choose roles button");
     notice(c, s);
     const select =
         s.screen === "addRole"
@@ -141,7 +142,7 @@ function roleScreen(s: PanelState, deps: PanelDeps, kit: RenderKit): ViewRender 
     const pages = pagesOf(s.members.length, MEMBERS_PER_PAGE);
     const slice = pageSlice(s.members, s.memberPage, MEMBERS_PER_PAGE);
     const c = new ContainerBuilder().setAccentColor(ACCENT);
-    text(c, `**<@&${s.roleId}>**`);
+    text(c, `## <@&${s.roleId}>`);
     divider(c);
     text(c, slice.length ? users(slice) : "Nobody has it yet.");
     notice(c, s);
@@ -175,7 +176,7 @@ function memberScreen(s: PanelState, deps: PanelDeps, kit: RenderKit): ViewRende
     const list = filtered(s, deps);
     const pages = pagesOf(list.length, ROLES_PER_PAGE);
     const c = new ContainerBuilder().setAccentColor(ACCENT);
-    text(c, `**Vanity roles of <@${s.userId}>**${s.search ? `\nMatching "${s.search}".` : ""}`);
+    text(c, `## Vanity roles of <@${s.userId}>${s.search ? `\nMatching "${s.search}".` : ""}`);
     if (list.length === 0) {
         divider(c);
         text(c, s.search ? "No vanity role matches that." : "No vanity roles yet.");
@@ -194,7 +195,12 @@ function memberScreen(s: PanelState, deps: PanelDeps, kit: RenderKit): ViewRende
         );
     });
     notice(c, s);
-    const rows = [kit.row(kit.button("search", (b) => b.setLabel(s.search ? "Clear search" : "Search")))];
+    const rows = [
+        kit.row(
+            kit.button("search", (b) => b.setLabel(s.search ? "Clear search" : "Search")),
+            kit.button("close", (b) => b.setLabel("Close")),
+        ),
+    ];
     return payload([c], pages > 1 ? [paginationRow(kit, s.page, pages), ...rows] : rows);
 }
 
@@ -388,6 +394,7 @@ export function panelView(deps: PanelDeps) {
             next: (c) => turn(c.state, (p, n) => (p < n - 1 ? p + 1 : 0)),
             last: (c) => turn(c.state, (_p, n) => n - 1),
             jump: () => {},
+            close: (c) => c.done(),
             addRole: async (c) => goTo(c.state, deps, "addRole"),
             postIn: async (c) => goTo(c.state, deps, "postIn"),
             back: async (c) => {
@@ -418,7 +425,7 @@ export function panelView(deps: PanelDeps) {
             pickChannel: async (c) => {
                 const channelId = c.values[0];
                 if (!channelId) return;
-                const refusal = await deps.postIn(channelId);
+                const refusal = await deps.postIn(channelId, c.user.id);
                 await goTo(c.state, deps, "home");
                 c.state.notice = refusal ?? `Posted in <#${channelId}>.`;
             },

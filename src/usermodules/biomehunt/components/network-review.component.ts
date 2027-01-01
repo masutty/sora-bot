@@ -15,7 +15,7 @@ export interface NetworkReviewComponentDeps {
     renderDecided: (client: BotClient, guildId: string, approved: boolean, ownerId: string) => Promise<ContainerBuilder>;
 }
 
-export function defaultNetworkReviewDeps(): NetworkReviewComponentDeps {
+function defaultNetworkReviewDeps(): NetworkReviewComponentDeps {
     return {
         ownerIds: () => config.bot.ownerIds,
         decide: (client, guildId, ownerId, approve) => decideJoinRequest(guildId, ownerId, approve, defaultMembershipDeps(client)),

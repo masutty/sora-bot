@@ -2,7 +2,7 @@ import { MessageFlags, type SlashCommandBuilder, type User } from "discord.js";
 import { banFromBot, unbanFromBot } from "@/core/moderation/bot-ban";
 import { cachedBan } from "@/core/moderation/bot-ban-cache";
 import { deleteBotNote, getBotNotes, getBotPunishments, insertBotNote } from "@/database/bot-moderation.repository";
-import { type CommandContext, tabs, UserFacingError, type ViewPayload } from "@/define";
+import { type CommandContext, ownerGuard, tabs, UserFacingError, type ViewPayload } from "@/define";
 import { EmbedFormatter, NO_PINGS } from "@/utils/format";
 import { type AccountInfo, buildAccountContainer, buildNotesContainer, buildPunishmentsContainer } from "../views/bot-user.view";
 
@@ -140,23 +140,21 @@ async function runInfo(ctx: CommandContext, user: User): Promise<void> {
     };
     const history = await getBotPunishments(user.id, HISTORY_LIMIT);
 
-    await ctx.open(
-        tabs<InfoState, void>({
-            name: "bot_internals.user-info",
-            initial: () => ({ tab: "account", account }),
-            tabs: [
-                { key: "account", label: "Account" },
-                { key: "punishments", label: "Punishments" },
-            ],
-            // Read live on every render - a ban/unban from another command shows up on the next tab click.
-            renderTab: (s) => ({
-                payload: v2(
-                    s.tab === "account"
-                        ? buildAccountContainer(s.account, cachedBan(s.account.id))
-                        : buildPunishmentsContainer(cachedBan(s.account.id), history),
-                ),
-            }),
+    const view = tabs<InfoState, void>({
+        name: "bot_internals.user-info",
+        initial: () => ({ tab: "account", account }),
+        tabs: [
+            { key: "account", label: "Account" },
+            { key: "punishments", label: "Punishments" },
+        ],
+        // Read live on every render - a ban/unban from another command shows up on the next tab click.
+        renderTab: (s) => ({
+            payload: v2(
+                s.tab === "account"
+                    ? buildAccountContainer(s.account, cachedBan(s.account.id))
+                    : buildPunishmentsContainer(cachedBan(s.account.id), history),
+            ),
         }),
-        undefined,
-    );
+    });
+    await ctx.open({ ...view, allowed: ownerGuard }, undefined);
 }

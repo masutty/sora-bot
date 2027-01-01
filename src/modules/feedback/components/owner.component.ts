@@ -1,6 +1,6 @@
 import { type Client, MessageFlags } from "discord.js";
 import { config } from "@/config";
-import { defineComponent, type RunViewOptions, runView } from "@/define";
+import { defineComponent, ownerGuard, type RunViewOptions, runView } from "@/define";
 import { parseId } from "@/utils/text";
 import { OWNER_PREFIX } from "../constants";
 import { getThread } from "../repository/feedback.repository";
@@ -42,7 +42,7 @@ export function ownerComponent(overrides: Partial<OwnerDeps> = {}) {
             if (action === "see") {
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                 await runView(
-                    manageView(client, { service }),
+                    { ...manageView(client, { service }), allowed: ownerGuard },
                     { id },
                     {
                         respond: (payload) => interaction.editReply(payload as never),

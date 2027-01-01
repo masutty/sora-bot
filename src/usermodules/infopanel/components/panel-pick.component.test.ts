@@ -13,6 +13,7 @@ function fakeInteraction(values: string[], guildId = "g1") {
         isStringSelectMenu: () => true,
         reply: async (arg: unknown) => void calls.push({ kind: "reply", arg }),
         update: async (arg: unknown) => void calls.push({ kind: "update", arg }),
+        deferUpdate: async () => void calls.push({ kind: "deferUpdate", arg: null }),
         followUp: async (arg: unknown) => void calls.push({ kind: "followUp", arg }),
     };
     return { interaction, calls };
@@ -56,4 +57,11 @@ test("a deleted panel, a bad id or another server's panel answer privately", asy
         await handler().handle(interaction as never, [...parts], {} as never);
         expect(calls).toEqual([{ kind: "reply", arg: { content: "This panel no longer exists.", flags: MessageFlags.Ephemeral } }]);
     }
+});
+
+test("a panel Discord refuses to take back still opens the page", async () => {
+    const { interaction, calls } = fakeInteraction(["2"]);
+    const refused = { ...interaction, update: async () => Promise.reject(new Error("Invalid Form Body")) };
+    await handler().handle(refused as never, ["7", "root"], {} as never);
+    expect(calls.map((c) => c.kind)).toEqual(["deferUpdate", "followUp"]);
 });

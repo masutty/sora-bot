@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Collection } from "discord.js";
 import sharp from "sharp";
 import type { CommandContext } from "@/define";
-import { runMake } from "./make.command";
+import { createLimiter } from "@/utils/limiter";
+import make, { runMake } from "./make.command";
 
 let png: Buffer;
 let fetched: string[];
@@ -68,6 +69,27 @@ describe("/make gif", () => {
         await expect(run(slash(file("a.txt", "text/plain")))).rejects.toThrow("isn't an image");
         await expect(run(slash(file("a.png", "image/png", 1e9)))).rejects.toThrow("too big");
         expect(fetched).toEqual([]);
+    });
+});
+
+describe("the encode queue", () => {
+    test("a full queue refuses before the defer, and the image isn't downloaded", async () => {
+        const queue = createLimiter({ concurrent: 1, queue: 0 });
+        let finish = () => {};
+        const busy = queue.run(() => new Promise<void>((resolve) => (finish = resolve)));
+        let deferred = false;
+        const defer = async () => {
+            deferred = true;
+        };
+        const ctx = { raw: slash(file("cat.png")), args: { getBoolean: () => null }, defer };
+        await expect(runMake(ctx as unknown as CommandContext, queue)).rejects.toThrow("converting other images");
+        expect([deferred, fetched]).toEqual([false, []]);
+        finish();
+        await busy;
+    });
+
+    test("gif has its cooldown", () => {
+        expect(make.subcommandCooldowns?.gif).toEqual({ uses: 1, windowMs: 20_000, scope: "user" });
     });
 });
 

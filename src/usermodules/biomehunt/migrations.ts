@@ -878,3 +878,56 @@ BEGIN
     END IF;
 END $$;
 `;
+
+/**
+ * On its own: a changed block runs again in full, and the main schema would bring back badge emojis an owner cleared.
+ * Set while the member is not in the server: their data stays, but counts and lists skip them. The epoch means the time is unknown.
+ */
+export const LEFT_AT_SCHEMA = `
+ALTER TABLE bh_users ADD COLUMN IF NOT EXISTS left_at TIMESTAMPTZ;
+`;
+
+/** When the owners were last told about a server's request to join the Network. */
+export const NETWORK_OWNER_NOTICE = `
+ALTER TABLE bh_network_guilds ADD COLUMN IF NOT EXISTS owner_notified_at TIMESTAMPTZ;
+`;
+
+/**
+ * Staff roles an Administrator chose to have the bot give, and for what. `role_use` tells the role worker what a job is for.
+ */
+export const ROLE_APPROVALS = `
+CREATE TABLE IF NOT EXISTS bh_role_approvals (
+    guild_id    VARCHAR(20) NOT NULL REFERENCES bh_guilds(guild_id) ON DELETE CASCADE,
+    role_id     VARCHAR(20) NOT NULL,
+    role_use    VARCHAR(10) NOT NULL,
+    approved_by VARCHAR(20) NOT NULL,
+    approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (guild_id, role_id, role_use)
+);
+ALTER TABLE bh_role_jobs ADD COLUMN IF NOT EXISTS role_use VARCHAR(10);
+`;
+
+/** Problems of a server that couldn't be posted in its log channel. Rows without a key never conflict. */
+export const HELD_LOGS = `
+CREATE TABLE IF NOT EXISTS bh_held_logs (
+    id         SERIAL PRIMARY KEY,
+    guild_id   VARCHAR(20) NOT NULL REFERENCES bh_guilds(guild_id) ON DELETE CASCADE,
+    title      TEXT NOT NULL,
+    body       TEXT NOT NULL,
+    footer     TEXT,
+    dedup_key  TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (guild_id, dedup_key)
+);
+`;
+
+/** Role jobs by Discord id: one that takes a role back must outlive the profile it came from. */
+export const ROLE_JOBS_OUTLIVE_PROFILE = `
+ALTER TABLE bh_role_jobs ADD COLUMN IF NOT EXISTS discord_user_id VARCHAR(20);
+UPDATE bh_role_jobs j SET discord_user_id = u.discord_user_id FROM bh_users u WHERE u.id = j.user_id AND j.discord_user_id IS NULL;
+ALTER TABLE bh_role_jobs ALTER COLUMN user_id DROP NOT NULL;
+ALTER TABLE bh_role_jobs DROP CONSTRAINT IF EXISTS bh_role_jobs_user_id_fkey;
+ALTER TABLE bh_role_jobs ADD CONSTRAINT bh_role_jobs_user_id_fkey FOREIGN KEY (user_id) REFERENCES bh_users(id) ON DELETE SET NULL;
+CREATE INDEX IF NOT EXISTS bh_role_jobs_user ON bh_role_jobs(user_id);
+CREATE INDEX IF NOT EXISTS bh_role_jobs_member_role ON bh_role_jobs(guild_id, discord_user_id, role_id, id);
+`;

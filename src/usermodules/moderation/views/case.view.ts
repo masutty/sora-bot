@@ -15,8 +15,6 @@ export interface CaseViewDeps {
     guildId: string;
     row: CaseRow;
     service: Pick<CaseService, "unwarn">;
-    /** Checked on every Revoke click; the viewer may have lost the right since the Case was opened. */
-    canRevoke?(userId: string): Promise<boolean>;
     /** The Case and its events as they are now. */
     reload(): Promise<CaseViewState>;
 }
@@ -37,18 +35,12 @@ export function caseView(deps: CaseViewDeps): ViewDefinition<CaseViewState, void
         },
         on: {
             unwarn: async (c) => {
-                // The modal must be the first answer to the click (no slow work before it), so the
-                // permission is checked once it is submitted.
                 const { id } = c.state.row;
                 const values = await c.modal({
                     title: `Revoke ${id}`,
                     fields: [{ key: "reason", label: "Reason (optional)", required: false, maxLength: REASON_MAX }],
                 });
                 if (!values) return;
-                if (deps.canRevoke && !(await deps.canRevoke(c.user.id))) {
-                    await c.notify("You don't have permission to do that.");
-                    return;
-                }
                 try {
                     await deps.service.unwarn({
                         guildId: deps.guildId,

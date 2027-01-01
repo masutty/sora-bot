@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PermissionFlagsBits, PermissionsBitField } from "discord.js";
 import type { GuildCommandContext } from "@/define";
 import { fakeClient, fakeGuild, fakeMember, fakeUser } from "../../../core/command/fakes";
 import { deriveSchema, deriveSubcommandSchema, PrefixArgs, replyUserArgs, typedUser } from "../../../core/command/prefix-args";
@@ -210,6 +211,71 @@ describe("prefix parsing", () => {
         expect(json).toContain(`✅ **Kicked** <@${TARGET}> (\`K7XQ2MP\`)`);
         expect(json).toContain("> **Reason:** r");
         expect(json).toContain("-# I couldn't DM this user, so they weren't told about this case.");
+    });
+});
+
+describe("menus ask for the command's permission again", () => {
+    type Opened = { allowed?: (userId: string) => Promise<unknown> };
+    /** What `name` opened, with a service that always asks first. */
+    async function opened(name: string, args: Record<string, unknown>, moderatorRoles: string[] = []) {
+        const views: Opened[] = [];
+        const member = (permission: bigint, roles: string[] = []) => ({
+            permissions: new PermissionsBitField(permission),
+            roles: { cache: new Map(roles.map((r) => [r, {}])) },
+        });
+        const people: Record<string, unknown> = {
+            manager: member(PermissionFlagsBits.ManageGuild),
+            moderates: member(PermissionFlagsBits.ModerateMembers),
+            bans: member(PermissionFlagsBits.BanMembers),
+            roles: member(PermissionFlagsBits.ManageRoles),
+            holder: member(0n, ["mod-role"]),
+        };
+        const ctx = {
+            mode: "slash",
+            client: fakeClient({}),
+            guild: { id: GUILD, members: { fetch: async (id: string) => people[id] ?? Promise.reject(new Error("Unknown Member")) } },
+            user: { id: "mod" },
+            args: {
+                getUser: async () => ({ id: TARGET }),
+                getRole: async () => ({ id: ROLE }),
+                getString: (n: string) => args[n] ?? null,
+                isNamed: () => true,
+                getInteger: () => null,
+                getSubcommand: () => args.sub ?? null,
+            },
+            raw: { kind: "slash" },
+            defer: async () => {},
+            reply: async () => {},
+            open: async (view: Opened) => void views.push(view),
+        } as unknown as GuildCommandContext;
+        const repo = {
+            listTemplates: async () => [],
+            getSettings: async () => ({ moderator_role_ids: moderatorRoles }),
+            getCase: async () => ({ id: "K7XQ2MP", triggered_by: null }),
+            listEvents: async () => [],
+        };
+        const service = { preflight: async () => ({ confirm: true, staff: false }) };
+        await handlers[name as "warn"](ctx, { repo, service } as unknown as ModCommandDeps);
+        const passed: string[] = [];
+        for (const id of [...Object.keys(people), "gone"]) if ((await views[0]?.allowed?.(id)) === true) passed.push(id);
+        return passed;
+    }
+
+    test("a confirm needs the permission of its own command", async () => {
+        expect(await opened("ban", {})).toEqual(["bans"]);
+        expect(await opened("softban", {})).toEqual(["bans"]);
+        expect(await opened("warn", {})).toEqual(["moderates"]);
+        expect(await opened("temprole", { sub: "add", duration: "1h" })).toEqual(["roles"]);
+    });
+
+    test("with moderator roles set, only their holders pass", async () => {
+        expect(await opened("ban", {}, ["mod-role"])).toEqual(["holder"]);
+    });
+
+    test("the lists and the Case menu need the moderation permission, the settings Manage Server", async () => {
+        expect(await opened("cases", {})).toEqual(["moderates"]);
+        expect(await opened("case", { id: "K7XQ2MP" })).toEqual(["moderates"]);
+        expect(await opened("settings", {})).toEqual(["manager"]);
     });
 });
 

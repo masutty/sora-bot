@@ -23,7 +23,7 @@ export interface FakeFindDeps {
     log: typeof guildLog;
 }
 
-export function defaultFakeFindDeps(): FakeFindDeps {
+function defaultFakeFindDeps(): FakeFindDeps {
     return { markFakeReported, isFlagEnabled, getMacroChannelByUserId, getUserById, getEventReceivedAt, getBallotsForVote, log: guildLog };
 }
 

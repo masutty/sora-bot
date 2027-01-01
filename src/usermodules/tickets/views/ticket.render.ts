@@ -8,6 +8,7 @@ import {
     SeparatorSpacingSize,
     TextDisplayBuilder,
 } from "discord.js";
+import { clip, quote, tidy } from "@/utils/text";
 import { actCustomId, type TicketAction } from "../constants/ids.constants";
 import { effectiveStaffRoles } from "../services/access";
 import { renderTemplate } from "../services/template";
@@ -44,21 +45,6 @@ export function mentionRoleIds(
     if (!type || type.mention_mode === "none") return [];
     const ids = type.mention_mode === "roles" ? type.mention_role_ids : effectiveStaffRoles(guild, type);
     return [...new Set(ids)].filter((id) => id !== guild.guild_id);
-}
-
-/** The value as a block quote of at most `max` characters (cut with an ellipsis). */
-function quote(value: string, max: number): string {
-    const text = value.replace(/\r/g, "").trim();
-    let cut = Math.min(text.length, ANSWER_MAX);
-    for (;;) {
-        const shown = cut < text.length ? `${text.slice(0, Math.max(0, cut - 1))}…` : text;
-        const quoted = shown
-            .split("\n")
-            .map((line) => `> ${line}`)
-            .join("\n");
-        if (quoted.length <= max || cut <= 1) return quoted;
-        cut = Math.max(1, cut - (quoted.length - max));
-    }
 }
 
 /** The author mention plus as many role mentions as fit `MENTION_MAX`. */
@@ -133,7 +119,7 @@ export function buildTicketMessage(
         const each = Math.floor(left / ticket.answers.length);
         const blocks = ticket.answers.map((a) => {
             const title = `**${a.label}**\n`;
-            return `${title}${quote(a.value, Math.max(2, each - title.length))}`;
+            return `${title}${quote(clip(tidy(a.value), ANSWER_MAX), Math.max(2, each - title.length))}`;
         });
         divider(container).addTextDisplayComponents((td) => td.setContent(blocks.join("\n")));
     }

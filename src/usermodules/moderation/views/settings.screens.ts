@@ -24,11 +24,12 @@ const wrap = (container: ContainerBuilder, ...rest: ActionRowBuilder<ButtonBuild
     components: [container, ...rest],
     allowedMentions: NO_PINGS,
 });
+const UNSET = "Not set";
 const onOff = (value: boolean) => (value ? "On" : "Off");
 
 function main(s: SettingsState, kit: RenderKit): ViewRender {
     const cfg = s.settings;
-    const change = (key: string, label = "Change") => kit.button(key, (b) => b.setLabel(label));
+    const change = (key: string, label = "Edit") => kit.button(key, (b) => b.setLabel(label));
     const toggle = (key: string, on: boolean) =>
         kit.button(key, (b) => b.setLabel(on ? "Turn off" : "Turn on").setStyle(on ? ButtonStyle.Danger : ButtonStyle.Success));
     const count = s.ladder.length;
@@ -36,18 +37,18 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     const days = cfg.warn_expiry_days;
     const roleChannelAppeal: Item[] = [
         {
-            text: `**Moderator roles:** ${cfg.moderator_role_ids.map((id) => `<@&${id}>`).join(", ") || "none"}`,
+            text: `**Moderator roles:** ${cfg.moderator_role_ids.map((id) => `<@&${id}>`).join(", ") || UNSET}`,
             button: change("pickRole"),
             note: "-# Members with one of these roles can use every moderation command, and so can admins.",
         },
         {
-            text: `**Case Channel:** ${cfg.case_channel_id ? `<#${cfg.case_channel_id}>` : "none"}`,
+            text: `**Case Channel:** ${cfg.case_channel_id ? `<#${cfg.case_channel_id}>` : UNSET}`,
             button: change("pickChannel"),
             note: "-# Where every new or ended case is posted.",
         },
         {
             // The line itself is quoted in full under the explanation, so it is readable as members see it.
-            text: cfg.appeal_line ? "**Appeal line**" : "**Appeal line:** none",
+            text: cfg.appeal_line ? "**Appeal line**" : `**Appeal line:** ${UNSET}`,
             button: change("appeal"),
             note: `-# Shown in punishment DMs so members know where to appeal.${cfg.appeal_line ? `\n>>> ${cfg.appeal_line}` : ""}`,
         },
@@ -72,7 +73,7 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
         button: toggle("confirmBans", cfg.confirmation_before_bans),
         note: "-# Asks the moderator to confirm every ban. Actions on staff always ask.",
     };
-    const container = box().addTextDisplayComponents((td) => td.setContent("**Moderator settings**"));
+    const container = box().addTextDisplayComponents((td) => td.setContent("## Moderator settings"));
     addDivider(container);
     const compact = { dividers: false, notesBeside: true };
     addItems(container, roleChannelAppeal, compact);
@@ -82,15 +83,15 @@ function main(s: SettingsState, kit: RenderKit): ViewRender {
     addItems(container, [undo, confirmBans], compact);
     addDivider(container);
     const templates = s.templates.length;
-    addItems(container, [{ text: `**Warn templates:** ${templates}`, button: change("templates", "Edit") }], compact);
-    return wrap(container);
+    addItems(container, [{ text: `**Warn templates:** ${templates}`, button: change("templates") }], compact);
+    return wrap(container, kit.row(kit.button("close", (b) => b.setLabel("Close"))) as ActionRowBuilder<ButtonBuilder>);
 }
 
 function templates(s: SettingsState, kit: RenderKit): ViewRender {
     const from = s.page * TEMPLATES_PER_PAGE;
     const shown = s.templates.slice(from, from + TEMPLATES_PER_PAGE);
     const container = box().addTextDisplayComponents((td) =>
-        td.setContent(shown.length === 0 ? "**Warn templates**\nNo templates." : "**Warn templates**"),
+        td.setContent(shown.length === 0 ? "## Warn templates\nThere are no templates." : "## Warn templates"),
     );
     if (shown.length > 0) {
         addDivider(container);
@@ -120,19 +121,16 @@ function pick(s: SettingsState, kit: RenderKit): ViewRender {
     const isRole = s.screen === "role";
     const select = isRole
         ? kit.roleSelect("role", (r) => {
-              r.setMinValues(0).setMaxValues(settings.maxModeratorRoles).setPlaceholder("None");
+              r.setMinValues(0).setMaxValues(settings.maxModeratorRoles).setPlaceholder(UNSET);
               return cfg.moderator_role_ids.length > 0 ? r.setDefaultRoles(...cfg.moderator_role_ids) : r;
           })
         : kit.channelSelect("channel", (c) => {
-              c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement)
-                  .setMinValues(0)
-                  .setMaxValues(1)
-                  .setPlaceholder("None");
+              c.setChannelTypes(ChannelType.GuildText, ChannelType.GuildAnnouncement).setMinValues(0).setMaxValues(1).setPlaceholder(UNSET);
               return cfg.case_channel_id ? c.setDefaultChannels(cfg.case_channel_id) : c;
           });
     return wrap(
         box()
-            .addTextDisplayComponents((td) => td.setContent(isRole ? "**Moderator roles**" : "**Case Channel**"))
+            .addTextDisplayComponents((td) => td.setContent(isRole ? "## Moderator roles" : "## Case Channel"))
             .addActionRowComponents(kit.row(select))
             .addActionRowComponents(kit.row(kit.button("back", (b) => b.setLabel("Back")))),
     );
@@ -142,7 +140,7 @@ function ladder(s: SettingsState, kit: RenderKit): ViewRender {
     const from = s.page * THRESHOLDS_PER_PAGE;
     const shown = s.ladder.slice(from, from + THRESHOLDS_PER_PAGE);
     const container = box().addTextDisplayComponents((td) =>
-        td.setContent(shown.length === 0 ? "**Thresholds**\nNo Thresholds." : "**Thresholds**"),
+        td.setContent(shown.length === 0 ? "## Thresholds\nThere are no Thresholds." : "## Thresholds"),
     );
     if (shown.length > 0) {
         addDivider(container);

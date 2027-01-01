@@ -83,9 +83,13 @@ const entry = (panelId: number, typeId: number, over: Partial<PanelEntryRow> = {
 function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEntryRow[] } = {}) {
     const db = { panels: seed.panels ?? [], types: seed.types ?? [], entries: seed.entries ?? [] };
     const calls: string[] = [];
+    const actor = { ticketAdmin: true, administrator: true, canSee: (_id: string) => true, mentionEveryone: true };
     let nextId = 100;
+    const gone = new Set<string>();
     const deps: PanelManagerDeps = {
         guildId: "g1",
+        who: async () => actor,
+        exists: { channel: (id) => !gone.has(id), role: (id) => !gone.has(id) },
         listTypes: async () => db.types,
         store: {
             listPanels: async () => db.panels,
@@ -159,7 +163,7 @@ function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEn
     const modal = (values: Record<string, string>) => {
         fake.modalResult = async () => ({ values, ack: fake.modalSubmit(OWNER) });
     };
-    return { deps, db, calls, fake, modal };
+    return { deps, db, calls, fake, modal, actor, gone };
 }
 
 const start = async (t: ReturnType<typeof setup>) => {
@@ -179,7 +183,7 @@ test("an empty server shows No panels yet; New panel creates one and opens its e
     expect(has(t.fake.lastPayload(), "layout")).toBe(true);
 });
 
-test("the list paginates by settings.listPerPage and Close ends the view", async () => {
+test("the list paginates by settings.listPerPage and Back ends the view", async () => {
     const t = setup({ panels: Array.from({ length: 7 }, (_, i) => panel(i + 1)) });
     const { done } = await start(t);
     expect(text(t.fake.lastPayload())).toContain("Panel 5");
@@ -384,7 +388,7 @@ test("Duplicate opens the copy; Delete asks first and removes the panel", async 
     expect(text(t.fake.lastPayload())).toContain("Ticket panels");
 });
 
-test("opened as a child, the exit button says Back and hands the message back", async () => {
+test("opened as a child, Back hands the message back", async () => {
     const t = setup({ panels: [panel(1)] });
     const parent = (await import("@/define")).defineView<{ opened: boolean }, void, void>({
         name: "tickets.test-parent",
@@ -409,4 +413,52 @@ test("opened as a child, the exit button says Back and hands the message back", 
     expect(labels).toContain("Back");
     await t.fake.emit(t.fake.click("exit", OWNER));
     expect(t.fake.lastPayload()).toMatchObject({ content: "back at parent" });
+});
+
+test("losing Ticket Admin stops changes, the delete confirm included", async () => {
+    const t = setup({ panels: [panel(1)] });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    await t.fake.emit(t.fake.click("delete", OWNER));
+    t.actor.ticketAdmin = false;
+    await t.fake.emit(t.fake.click("yes", OWNER));
+    expect(t.calls).not.toContain("delete 1");
+
+    const other = setup({ panels: [panel(1)] });
+    await start(other);
+    other.actor.ticketAdmin = false;
+    other.modal({ name: "Late" });
+    await other.fake.emit(other.fake.click("newPanel", OWNER));
+    expect(other.db.panels).toHaveLength(1);
+    expect(last(other)).toBe("Only Ticket Admins can use this.");
+});
+
+test("a panel in a deleted channel reads as not posted", async () => {
+    const t = setup({ panels: [panel(1, { channel_id: "dead", message_id: "m1" })] });
+    t.gone.add("dead");
+    await start(t);
+    expect(text(t.fake.lastPayload())).toContain("Not posted");
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    expect(has(t.fake.lastPayload(), "publish")).toBe(true);
+});
+
+test("a refused link opens the form again with what was typed", async () => {
+    const t = setup({ panels: [panel(1)] });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    t.modal({ banner: "http://x.test/a.png", thumbnail: "" });
+    await t.fake.emit(t.fake.click("images", OWNER));
+    await t.fake.emit(t.fake.click("images", OWNER));
+    expect(t.fake.modals.at(-1)?.spec.fields.map((f) => f.value)).toEqual(["http://x.test/a.png", undefined]);
+});
+
+test("a panel isn't posted in a channel the admin can't see", async () => {
+    const t = setup({ panels: [panel(1)], types: [type(1)], entries: [entry(1, 1)] });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    await t.fake.emit(t.fake.click("publish", OWNER));
+    await t.fake.emit(t.fake.click("channel", OWNER, ["c1"]));
+    t.actor.canSee = () => false;
+    await t.fake.emit(t.fake.click("confirmChannel", OWNER));
+    expect(t.db.panels[0]?.channel_id).toBeNull();
 });

@@ -86,8 +86,8 @@ export function optionsForMode(def: CommandDefinition, options: RawOption[], mod
  * command is prefix-only and isn't registered at all.
  */
 /**
- * Throws on a `subcommandModes` key that matches no `sub`, `group` or `group:sub` in the builder - a
- * typo there would otherwise silently leave e.g. a sensitive slash-only subcommand usable on prefix.
+ * Throws on a `subcommandModes` or `subcommandCooldowns` key that matches no `sub`, `group` or `group:sub` in the builder - a
+ * typo there would otherwise silently leave e.g. a sensitive slash-only subcommand usable on prefix, or one without its limit.
  */
 export function assertSubcommandModeKeys(def: CommandDefinition): void {
     const known = new Set<string>();
@@ -98,9 +98,9 @@ export function assertSubcommandModeKeys(def: CommandDefinition): void {
             for (const s of opt.options ?? []) known.add(`${opt.name}:${s.name}`);
         }
     }
-    const unknown = Object.keys(def.subcommandModes ?? {}).filter((k) => !known.has(k));
-    if (unknown.length) {
-        throw new Error(`/${def.name}: subcommandModes key(s) match no subcommand: ${unknown.join(", ")}`);
+    for (const field of ["subcommandModes", "subcommandCooldowns"] as const) {
+        const unknown = Object.keys(def[field] ?? {}).filter((k) => !known.has(k));
+        if (unknown.length) throw new Error(`/${def.name}: ${field} key(s) match no subcommand: ${unknown.join(", ")}`);
     }
 }
 
@@ -112,7 +112,7 @@ export function buildSlashJson(
         const menu: RESTPostAPIContextMenuApplicationCommandsJSONBody = { type, name: def.name };
         if (def.guildOnly) menu.contexts = [InteractionContextType.Guild];
         // Hidden from non-admins in the Apps menu - the adminOnly guard still runs on use.
-        if (def.adminOnly) menu.default_member_permissions = String(PermissionFlagsBits.Administrator);
+        if (def.adminOnly || def.botOwnerOnly) menu.default_member_permissions = String(PermissionFlagsBits.Administrator);
         return menu;
     }
     assertSubcommandModeKeys(def);
@@ -128,6 +128,9 @@ export function buildSlashJson(
         }
     }
     if (def.guildOnly) json.contexts = [InteractionContextType.Guild];
+    // Hidden from members who aren't administrators. Here and not in the command's builder: the guards read
+    // that one, and would refuse a bot owner who is no administrator in the server.
+    if (def.botOwnerOnly) json.default_member_permissions = String(PermissionFlagsBits.Administrator);
     if (def.userInstall) {
         json.integration_types = [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall];
         json.contexts = [InteractionContextType.Guild, InteractionContextType.BotDM, InteractionContextType.PrivateChannel];

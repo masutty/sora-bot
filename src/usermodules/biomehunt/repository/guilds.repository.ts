@@ -1,5 +1,6 @@
 import { query } from "@/database/connection";
 import { TTLCache } from "@/utils/cache";
+import { settings } from "../settings";
 import type { ActivityStatus, GuildCategoryRow, GuildConfigRow, GuildRolesConfig } from "../types";
 
 const configCache = new TTLCache<string, GuildConfigRow>(60 * 1000);
@@ -21,7 +22,14 @@ export async function getOrCreateGuildConfig(guildId: string): Promise<GuildConf
          RETURNING *`,
         [guildId],
     );
-    const config = result.rows[0];
+    const row = result.rows[0];
+    const { minGapS, minIdleS, minInactiveS } = settings.activity;
+    const config = {
+        ...row,
+        session_gap_threshold_s: Math.max(row.session_gap_threshold_s, minGapS),
+        idle_threshold_s: Math.max(row.idle_threshold_s, minIdleS),
+        inactive_threshold_s: Math.max(row.inactive_threshold_s, minInactiveS),
+    };
     configCache.set(guildId, config);
     return config;
 }
@@ -38,10 +46,6 @@ export async function updateThresholds(guildId: string, sessionGapS: number, idl
         [guildId, sessionGapS, idleS, inactiveS],
     );
     invalidate(guildId);
-}
-
-export async function resetThresholds(guildId: string): Promise<void> {
-    await updateThresholds(guildId, 1200, 1800, 86400);
 }
 
 export async function updateQuotaEvalHour(guildId: string, hourUtc: number): Promise<void> {
@@ -205,7 +209,7 @@ export async function getGuildRoles(guildId: string): Promise<GuildRolesConfig> 
     return roles;
 }
 
-export async function clearGuildRoles(guildId: string): Promise<void> {
+async function clearGuildRoles(guildId: string): Promise<void> {
     await query(`UPDATE bh_guild_roles SET active_role_id = NULL, idle_role_id = NULL, inactive_role_id = NULL WHERE guild_id = $1`, [
         guildId,
     ]);
@@ -224,6 +228,23 @@ export async function setGuildRoleForStatus(guildId: string, status: ActivitySta
     const column = STATUS_ROLE_COLUMN[status];
     await query(`UPDATE bh_guild_roles SET ${column} = $2 WHERE guild_id = $1`, [guildId, roleId]);
     invalidate(guildId);
+}
+
+/** Sets a status's role only while it is still `expected` (null: none). False when another admin changed it meanwhile. */
+export async function fillGuildRoleForStatus(
+    guildId: string,
+    status: ActivityStatus,
+    expected: string | null,
+    roleId: string,
+): Promise<boolean> {
+    const column = STATUS_ROLE_COLUMN[status];
+    const result = await query(`UPDATE bh_guild_roles SET ${column} = $3 WHERE guild_id = $1 AND ${column} IS NOT DISTINCT FROM $2`, [
+        guildId,
+        expected,
+        roleId,
+    ]);
+    invalidate(guildId);
+    return (result.rowCount ?? 0) > 0;
 }
 
 export async function isGuildReady(guildId: string): Promise<{ ready: boolean; hasCategory: boolean }> {

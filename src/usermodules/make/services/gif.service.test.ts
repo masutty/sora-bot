@@ -75,4 +75,26 @@ describe("toGif", () => {
         settings.maxInputPixels = 50;
         await expect(toGif(png)).rejects.toBeInstanceOf(UserFacingError);
     });
+
+    test("every frame counts as pixels", async () => {
+        settings.maxInputPixels = 40 * 20 * 3;
+        expect((await toGif(await animatedWebp())).length).toBeGreaterThan(0);
+        settings.maxInputPixels--;
+        await expect(toGif(await animatedWebp())).rejects.toThrow("too big");
+    });
+
+    test("a conversion that takes too long stops, and says so", async () => {
+        const noise = randomBytes(1_600 * 1_600 * 3);
+        const frame = await sharp(noise, { raw: { width: 1_600, height: 1_600, channels: 3 } })
+            .png({ compressionLevel: 0 })
+            .toBuffer();
+        const webp = await sharp(Array(6).fill(frame), { join: { animated: true } })
+            .webp({ quality: 30, effort: 0 })
+            .toBuffer();
+        settings.gifSides = [1_600];
+        settings.encodeTimeoutMs = 1_000;
+        const started = Date.now();
+        await expect(toGif(webp)).rejects.toThrow("takes too long");
+        expect(Date.now() - started).toBeLessThan(6_000);
+    }, 20_000);
 });

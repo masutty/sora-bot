@@ -35,9 +35,6 @@ src/usermodules/<dir>/
         <shared-helper>.ts         # a non-screen helper shared by several views (no suffix
                                     # required - e.g. stats-builders.ts)
 
-    flows/
-        <name>.flow.ts             # flow(...) wizards built from views/ steps
-
     services/
         <name>.service.ts          # business logic: orchestrates repository/ + Discord side
                                      # effects (BotClient), independent of any View
@@ -57,7 +54,7 @@ src/usermodules/<dir>/
 
 Only `index.ts`, `types.ts`, `settings.ts` and `migrations.ts` are allowed loose at the module's
 root — everything else lives in a suffixed file under one of the folders above. Filenames are
-kebab-case; the suffix names the folder it belongs to (`*.command.ts`, `*.view.ts`, `*.flow.ts`,
+kebab-case; the suffix names the folder it belongs to (`*.command.ts`, `*.view.ts`,
 `*.service.ts`, `*.repository.ts`, `*.constants.ts`, `*.worker.ts`). A module can add its own
 domain-specific subfolder when it needs one (e.g. biomehunt's `macro-parsers/*.parser.ts`) — the
 suffix convention still applies inside it.
@@ -67,12 +64,11 @@ suffix convention still applies inside it.
 - Every module imports the command/view framework **only** through `@/define` — never
   `@/core/view/*` or `@/core/command/*`. (`@/core/bot-client`'s `BotClient` *type* is fine to
   import directly; it isn't the View/Command framework.)
-- `commands/` → `views/`, `flows/`, `services/`. This is the only layer that starts a session
+- `commands/` → `views/`, `services/`. This is the only layer that starts a session
   (`ctx.open(...)`) from a real invocation.
-- `views/`/`flows/` → `services/`, `constants/`, `repository/` (read-only display data — e.g.
+- `views/` → `services/`, `constants/`, `repository/` (read-only display data — e.g.
   `stats-builders.ts` reads straight from `repository/` to build a stats screen), and other
-  `views/`/`flows/` (a parent opening a child with `c.open`, or a flow reusing a step from
-  another module's `views/`). Never `commands/`.
+  `views/` (a parent opening a child with `c.open`). Never `commands/`.
 - `services/` → `repository/`, `constants/`, other `services/`, and a pure (non-interactive)
   message builder exported from `views/` — never a `defineView` screen itself — reused outside a
   View session, e.g. `services/activity.service.ts` → `views/session-end.view.ts`.
@@ -115,7 +111,7 @@ export default defineCommand({
 Write **one** `run(ctx)` — it serves both slash and prefix invocations through the same
 `CommandContext`. The framework handles, before `run` is called: `guildOnly`, guards
 (`botOwnerOnly`/`adminOnly` with an optional `staff`/`allowedUsers`/`permissions`), prefix usage for a missing/unknown
-subcommand, and `modes`/`subcommandModes`. After `run` returns or throws: a thrown
+subcommand, `modes`/`subcommandModes`, and the limits below. After `run` returns or throws: a thrown
 `UserFacingError` is shown verbatim; anything else is logged and answered with a generic quip.
 
 - **`ctx.args`** (`CommandArgs`) — one API for both modes. Primitive getters
@@ -147,6 +143,17 @@ subcommand, and `modes`/`subcommandModes`. After `run` returns or throws: a thro
 - **`onMissingSubcommand`** (default `"usage"`) — a prefix call with no/unknown subcommand
   replies with the usage and never calls `run`. `"run"` calls `run` anyway, with
   `ctx.args.getSubcommand() === null` (and `getSubcommandGroup()` set for a bare group).
+- **`cooldown`** / **`subcommandCooldowns`** — how often it can be used: `{ uses, windowMs, scope, key }`. `scope` is
+  `"user"` (default) or `"server"` (everyone in it shares the uses); `uses` defaults to 1. Keep the rule in `settings.ts`.
+  Subcommands are keyed like `subcommandModes`. Counted right before `run`, so a use the guards refuse is free, and bot
+  owners have no limit. An alias shares the uses of its subcommand. For work started elsewhere (a View's button, a form),
+  call `useCooldown({ key, ...rule }, { userId, guildId })`: it counts one use or throws a `UserFacingError`. With
+  `{ charge: false }` it only asks, for refusing before someone fills in a form. Uses are in memory; a restart forgets them.
+- **The general limits** (`config.ui.commandLimits`, `clickLimits`) — every user has 5 commands per 10 seconds and 30 per
+  minute, slash and prefix together, and 15 clicks per 10 seconds. Autocomplete and form submits don't count. Nothing
+  to declare.
+- **`botOwnerOnly`** — for anyone else the command doesn't exist: prefix stays silent, slash answers "Unknown command.",
+  help doesn't find it. Discord hides it from members without Administrator.
 - **`UserFacingError`** — throw it for an expected, user-caused failure (bad input, missing
   config, a target that doesn't exist); its `.message` is shown verbatim, so it must never leak
   internals. Modules subclass it for their own domain (e.g. `BiomeHuntError`).
@@ -249,8 +256,7 @@ export function counterView(): ViewDefinition<CounterState, void, void> {
 and resolves with its result once it's `done`. Only the top instance receives events; the child's
 own `timeoutMs`/`onExpire` are ignored — the whole session has one idle clock and one expiry
 screen, both the root's (see "Timeouts and expiry" below). This is how a picker is built once and
-reused wherever a "pick one of these" screen is needed — see `forwardRemoveView` in
-`src/usermodules/biomehunt/views/forward-remove.view.ts`:
+reused wherever a "pick one of these" screen is needed:
 
 ```ts
 // A reusable picker: resolves the picked item, or `undefined` on Back/Cancel.
@@ -300,7 +306,9 @@ any slow work (Discord allows ~3s to acknowledge a click; after that the engine 
 acknowledged it). Not from `start`, not from `onText`, not after a `notify`/`open`/another modal in
 the same handler, and never in answer to a modal submit (Discord can't show a modal from a modal).
 So "invalid value → ask again" is: `c.notify(...)` and let the user click the button again —
-misuse of `c.modal` throws a clear error. While a modal is open the View's idle timer is paused.
+misuse of `c.modal` throws a clear error. While a modal is open the View's idle timer is paused, for up
+to `config.ui.modalTimeoutMs` (15 minutes) or the spec's own `timeoutMs`. A submit that comes later, or
+after a restart, is answered by the router: a private note that the form expired, with the typed text.
 It resolves with `Record<string, string>` keyed by each field's `key`, or `null` if closed/expired.
 Discord never reports a dismissed (Esc) modal to the bot: the **next accepted click** on this
 view cancels the parked modal (it resolves `null`, that earlier handler run finishes) and then
@@ -334,6 +342,25 @@ deletes the typed message after it's consumed (needs Manage Messages; fails sile
 `access` (default `"invoker"`) controls who can interact: `"invoker"` (only whoever opened it —
 click from anyone else gets an ephemeral "not yours", doesn't reset the idle timer), `"anyone"`,
 or a predicate `(user: User) => boolean`.
+
+`allowed` is for a right that can be taken away while the View is open (a role, a setting):
+
+```ts
+allowed: async (userId) => (await isTicketAdmin(userId)) || "Only Ticket Admins can use this.",
+```
+
+Two are ready: `memberGuard(guild, permissionOrFunction, refusal?)`, which reads the member again, and `ownerGuard` for bot
+owners. Use the same rule as the command that opens the menu:
+
+```ts
+await ctx.open({ ...settingsView(deps), allowed: memberGuard(ctx.guild, PermissionFlagsBits.ManageGuild) }, undefined);
+```
+
+It returns `true`, or the text of the refusal, and runs before every handler (`onText` too) and again
+after every form submit, before the values are used. A refusal is a private notice and nothing else
+runs; after a submit, `c.modal` resolves `null`. A throw refuses too. A child opened with `c.open`
+inherits it unless it sets its own. `start` is not checked. Keep it to cached or quick reads: it spends
+the 3 seconds Discord gives a click, and a handler that shows a form needs what is left.
 
 ### Timeouts, expiry and `beforeExpire`
 
@@ -371,8 +398,6 @@ reserve an uncaught throw for genuine bugs.
 
 - **customId length** — `viewCustomId` throws (naming the view and key) if
   `<viewName>:<instanceId>:<key>` would exceed Discord's 100-char cap.
-- **Buttons per row** — `navRow` throws if it would exceed Discord's 5-buttons-per-row cap; pass
-  fewer `extra` buttons or `skipLabel: false`.
 - **`allowedMentions`** — every View payload gets `allowedMentions: NO_PINGS` by default unless
   the render passes `allowedMentions` explicitly — a screen that echoes a role/user mention (e.g.
   "Active role: <@&123>") never pings anyone just for being displayed.
@@ -408,43 +433,23 @@ a click sets `state.tab`, mutate-or-return like a normal handler.
 container. Resolves `true` once confirmed **and** `onConfirm` succeeded (its payload becomes the
 final screen); `false` on Cancel or if `onConfirm` throws (a `UserFacingError`'s message is shown,
 anything else is logged and answered with an Error ID); `undefined` on idle expiry. `onConfirm` may be
-slow — the click is acknowledged immediately, `onConfirm` runs after.
+slow — the click is acknowledged immediately, `onConfirm` runs after. Confirm is green and Cancel grey
+by default: pass `confirmStyle: ButtonStyle.Danger` when it removes or turns off something.
 
-### `flow`
+### Steps in order
 
-`flow({ name, context, steps, onFinish, onCancel?, onTimeout? })` — runs `steps` in order as
-children on one message: step 1 shows immediately, and each step is a View (opened with the
-flow's `context` as its input) that ends with a `StepResult` object — `c.done({ kind: "ok" })`:
-`{ kind: "ok" }`/`{ kind: "skip" }` advance, `{ kind: "back" }` goes to the previous step (stays
-on the first), `{ kind: "cancel" }` ends the whole flow with `onCancel`. After the last step, `onFinish(context)`'s payload is the final screen. The flow owns
-the session's one clock: `stepTimeoutMs` (default `config.ui.flowStepTimeoutMs`) idle in *any*
-step ends it with `onTimeout` (default `onCancel`). Build a step's own screen with `navRow` +
-`navHandlers()`:
+A setup with several steps is one View with a `screen` in its state, and Back and Skip buttons that
+change it: see `src/usermodules/tickets/views/setup.view.ts`. Give it
+`timeoutMs: config.ui.flowStepTimeoutMs`, since a step may need the user to go look something up.
 
-```ts
-render: (_s, kit) => ({ ...body, components: [navRow(kit, { canBack: true, skipLabel: "Next" })] }),
-on: { ...navHandlers() },
-```
+### `handOutProblem` - may this person hand out this role?
 
-**Two steps, one reused**: `src/usermodules/biomehunt/flows/ez-setup.flow.ts` is the canonical
-example — most of its own steps (`welcomeStep`, `categoriesStep`, ...) live right there, but its
-*last* step is `forwardListView(deps.forwards, "step")` from
-`src/usermodules/biomehunt/views/forward-list.view.ts`. The same View can also run **standalone**
-(`forwardListView(deps, "close")`, no flow involved). Its `exit: "close" | "step"` parameter
-picks the right exit row/result type for each:
-
-```ts
-// flows/ez-setup.flow.ts (excerpt)
-return flow<EzSetupContext>({
-    name: "biomehunt.ez-setup",
-    context,
-    steps: [welcomeStep(deps), categoriesStep(deps) /* , ...more */, forwardListView(deps.forwards, "step")],
-    onFinish: (ctx) => buildSummary(ctx, deps),
-});
-
-// the SAME view, opened directly, no flow involved
-await ctx.open(forwardListView(deps, "close"), { guildId });
-```
+A module whose roles make someone staff lists them in its cog: `staffRoles: (guildId) => ids` (async is fine, from its cache or
+the database). Any code that gives a role, or lets someone pick one to give, asks
+`await handOutProblem(guild, userId, roleId)`: the reason to refuse, or `null`. Only Discord's Administrator may hand out a staff
+role of any module; others also need the role to be below theirs, without permissions they lack. Ask when the role is
+picked and again when the bot gives it. `isStaffRole(guildId, roleId)` is the staff part alone, for a role members take
+themselves. A module that can't be read counts as yes.
 
 ### `runRoleBatch` - roles for many members
 
@@ -544,6 +549,12 @@ export function biomeVoteComponent(deps = defaultBiomeVoteComponentDeps()) {
   instead of silently never routing.
 - **`handle(interaction, parts, client)`** — `parts` is the customId's `:`-separated segments after
   the matched prefix.
+- **Forms** — a component that shows a modal gets its submit in one of two ways. `handleModal` receives
+  every submit whose customId starts with the prefix, also after a restart. Or call
+  `waitForModal(customId, userId, timeoutMs)` right after `showModal`, with a customId unique to that
+  click; it resolves `null` on timeout. Don't use discord.js's `awaitModalSubmit`: the router can't see
+  it, and answers the form as expired when the component takes over 1.5 seconds.
+- **`cooldown`** — like a command's (§2), counted before `handle`. Form submits are never counted.
 - **`legacyIds`** — fixed customIds still answered by EXACT-match equality (never as a prefix) — a
   bare pre-`defineComponent` button id with no dynamic `:`-segments, so a button already sitting on
   an old message doesn't dead-end forever after a refactor. Routed to the same `handle`, with an
@@ -567,7 +578,8 @@ Three different places tune behavior — pick the right one:
 
 - **`config.ui`** (`src/config/index.ts`) — framework-wide UI *defaults*, not env-driven: one
   place to tune how every command/View behaves unless a module overrides it (`viewTimeoutMs`,
-  `confirmTimeoutMs`, `modalTimeoutMs`, `flowStepTimeoutMs`, `prefixEphemeralTtlMs`). Change this
+  `confirmTimeoutMs`, `modalTimeoutMs`, `flowStepTimeoutMs`, `prefixEphemeralTtlMs`, `cooldown`,
+  `commandLimits`, `clickLimits`). Change this
   when the change should apply to every module.
 - **`settings.ts`** (module root, e.g. `src/usermodules/biomehunt/settings.ts`) — how *this module*
   behaves: timing, limits, thresholds specific to it (`rerollIdleMs`, `quotaReplyTimeoutMs`,
@@ -601,7 +613,7 @@ info  [core.commands] (ref=xv6qvdt2 …): ok in 96230ms
 - **Views**: a View re-enters its opener's trace for every interaction, as a numbered step
   (`ref.N:key`). Each click, select (with the chosen values), typed text (truncated to 80 chars)
   and modal submit/close is logged, flagged when the actor isn't the invoker.
-- **Internal errors** show the ref to the user (`-# ref: xv6qvdt2`) — search the logs for
+- **Internal errors** show the ref to the user (`-# Error ID: xv6qvdt2`) — search the logs for
   `ref=xv6qvdt2` to find everything that invocation did.
 - **Workers, cog events and persistent components are traced the same way**, each with its own
   `command` so a log line still says what kind of entry point it was:
@@ -611,6 +623,12 @@ info  [core.commands] (ref=xv6qvdt2 …): ok in 96230ms
   `component:<prefix>` (§6, one trace per click, with the clicking user/guild attached). All three
   are wrapped by the framework itself (the cog loader, and the component router) — a module never
   calls `runWithTrace` directly for these.
+
+- **Limits** — a message is cut at 2,000 characters, each value at 1,000 and all values of a line at 4,000. Line breaks inside them
+  are escaped, so text from a user can't look like another log line. A file holds 20 MB by default (`LOG_MAX_SIZE`) and
+  all log files together 500 MB; the oldest go first.
+- **Slow queries** — Postgres cancels a query after 10 seconds (`config.database.statementTimeoutMs`). Migrations are exempt;
+  another long job goes inside `withoutStatementTimeout(() => ...)` from `@/database/connection`.
 
 ## 9. Testing a View: the `fake-transport`
 

@@ -18,7 +18,7 @@
 
 - **Cogs**: each feature is a folder with a `defineCog(...)`. The loader discovers and loads it on its own.
 - **One `run(ctx)` per command**: it serves slash (`/ping`) and prefix (`!ping`) at the same time.
-- **Views**: stateful interactive messages (buttons, selects, modals, typed text), with ready-made helpers: `paginate`, `tabs`, `confirm`, `flow`.
+- **Views**: stateful interactive messages (buttons, selects, modals, typed text), with ready-made helpers: `paginate`, `tabs`, `confirm`.
 - **Workers** and **persistent components**: background loops, and buttons that survive a restart.
 - **Per-cog migrations**, idempotent and tracked by hash.
 - **Traceability**: every invocation gets a `ref` that shows up in all of its logs.

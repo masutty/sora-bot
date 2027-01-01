@@ -1,5 +1,4 @@
-import type { ActionRowBuilder, ButtonBuilder } from "discord.js";
-import { ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
+import { ActionRowBuilder, type ButtonBuilder, ButtonStyle, ContainerBuilder, MessageFlags, SeparatorSpacingSize } from "discord.js";
 import {
     defineView,
     type HandlerContext,
@@ -45,7 +44,7 @@ export const defaultReviewQueueDeps = (reviewDeps: VoteReviewDeps, makeReview: t
 const pageCount = (items: ReviewQueueRow[]) => Math.max(1, Math.ceil(items.length / REVIEW_QUEUE_PER_PAGE));
 
 /** Why the vote is in the queue: `Tie`, `No votes`, `Won by 1 vote (3–2)`, `Finder had a fake`. */
-export function reasonsOf(item: ReviewQueueRow): string[] {
+function reasonsOf(item: ReviewQueueRow): string[] {
     const reasons: string[] = [];
     if (item.status === VoteStatus.TIE) reasons.push("Tie");
     if (item.status === VoteStatus.NO_VOTES) reasons.push("No votes");
@@ -58,10 +57,10 @@ export function reasonsOf(item: ReviewQueueRow): string[] {
 function queueContainer(state: ReviewQueueState, kit: RenderKit): ContainerBuilder {
     const container = new ContainerBuilder().setAccentColor(ACCENT);
     if (state.items.length === 0) {
-        container.addTextDisplayComponents((td) => td.setContent("Nothing to review."));
+        container.addTextDisplayComponents((td) => td.setContent("## Review queue\nNothing to review."));
         return container;
     }
-    container.addTextDisplayComponents((td) => td.setContent("**Review queue**"));
+    container.addTextDisplayComponents((td) => td.setContent("## Review queue"));
     const from = state.page * REVIEW_QUEUE_PER_PAGE;
     state.items.slice(from, from + REVIEW_QUEUE_PER_PAGE).forEach((item, i) => {
         container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
@@ -70,7 +69,7 @@ function queueContainer(state: ReviewQueueState, kit: RenderKit): ContainerBuild
             section
                 .addTextDisplayComponents((td) =>
                     td.setContent(
-                        `**${formatBiomeName(item.biome)}** · ${finder} · <t:${unix(item.createdAt)}:R>\n${reasonsOf(item).join(" · ")}`,
+                        `**${formatBiomeName(item.biome)}** by ${finder} <t:${unix(item.createdAt)}:R>\n${reasonsOf(item).join(", ")}`,
                     ),
                 )
                 .setButtonAccessory(kit.button(`check:${i}`, (b) => b.setLabel("Check").setStyle(ButtonStyle.Secondary))),
@@ -101,9 +100,11 @@ export function reviewQueueView(deps: ReviewQueueDeps): ViewDefinition<ReviewQue
         render: (state, kit): ViewPayload => {
             const pages = pageCount(state.items);
             const rows: ActionRowBuilder<ButtonBuilder>[] = pages > 1 ? [paginationRow(kit, state.page, pages)] : [];
+            rows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(kit.button("close", (b) => b.setLabel("Close"))));
             return { flags: MessageFlags.IsComponentsV2, components: [queueContainer(state, kit), ...rows], allowedMentions: NO_PINGS };
         },
         on: {
+            close: (c) => c.done(),
             ...paginationHandlers<ReviewQueueState>({ pages: (s) => pageCount(s.items) }),
             ...Object.fromEntries(
                 Array.from({ length: REVIEW_QUEUE_PER_PAGE }, (_, i) => [

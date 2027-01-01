@@ -1,6 +1,6 @@
 import { ButtonStyle, type Guild, PermissionFlagsBits } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
+import { confirm, defineView, type HandlerContext, paginationHandlers, UserFacingError, type ViewDefinition } from "@/define";
 import { EmbedFormatter } from "@/utils/format";
 import { formatBiomeName, getBiomeFlavorText } from "../constants/biomes.constants";
 import { getDelayedForwardConfigs, removeDelayedForwardConfig } from "../repository/delayed-forwards.repository";
@@ -8,6 +8,7 @@ import { isFlagEnabled } from "../repository/flags.repository";
 import { getForwardConfig, getForwardConfigs, removeForwardConfig, setForwardConfig } from "../repository/forwards.repository";
 import { getNetworkGuild } from "../repository/network.repository";
 import { setDelayedForward } from "../services/forward.service";
+import { pingProblem, postProblem } from "../services/pick-check.service";
 import { type BiomeDelayedForwardRow, type BiomeForwardRow, NetworkStatus } from "../types";
 import { buildTestForwardPost } from "./forward-post.view";
 import {
@@ -42,6 +43,9 @@ export interface ForwardsDeps {
     removeDelayed(biome: string): Promise<void>;
     /** Whether the bot can see the channel and send in it. */
     canPost(channelId: string): Promise<boolean>;
+    /** Why this person can't pick the role to be pinged, or the channel to be posted in; null when they can. Read now. */
+    pingProblem(userId: string, roleId: string): Promise<string | null>;
+    postProblem(userId: string, channelId: string): Promise<string | null>;
     networkStatus(): Promise<NetworkStatus>;
     /** Posts the biome's test post (no pings) in that mode's channel; throws when it can't. */
     sendTest(biome: string, mode: ForwardMode, adminId: string): Promise<void>;
@@ -106,6 +110,8 @@ export function defaultForwardsDeps(_client: BotClient, guild: Guild): ForwardsD
             if (!channel || !me) return false;
             return channel.permissionsFor(me)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages]) ?? false;
         },
+        pingProblem: (userId, roleId) => pingProblem(guild, userId, roleId),
+        postProblem: (userId, channelId) => postProblem(guild, userId, channelId),
         networkStatus: async () => (await getNetworkGuild(guild.id))?.status ?? NetworkStatus.NONE,
         sendTest: async (biome, mode, adminId) => {
             const config =
@@ -156,6 +162,19 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         s.blocked = ids.filter((_, i) => !ok[i]);
     }
 
+    /** The first newly picked channel or role this person may not use. What was already stored is not asked about. */
+    async function pickProblem(userId: string, channelIds: string[], roleIds: string[]): Promise<string | null> {
+        for (const id of new Set(channelIds)) {
+            const problem = await deps.postProblem(userId, id);
+            if (problem) return problem;
+        }
+        for (const id of new Set(roleIds)) {
+            const problem = await deps.pingProblem(userId, id);
+            if (problem) return problem;
+        }
+        return null;
+    }
+
     // --- Editor: each select saves on change ---
 
     /** Saves one field of the open mode's forward; a cleared channel asks to stop it. */
@@ -167,6 +186,11 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         if (!channelId) {
             if (patch.roleId || patch.delayS !== undefined) await c.notify("Pick the channel first.");
             else if (current) await stop(c);
+            return;
+        }
+        const refusal = await pickProblem(c.user.id, patch.channelId ? [patch.channelId] : [], patch.roleId ? [patch.roleId] : []);
+        if (refusal) {
+            await c.notify(refusal);
             return;
         }
         const roleId = patch.roleId === undefined ? (current?.role_id ?? null) : patch.roleId;
@@ -230,6 +254,9 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         channelId: string;
         roleId: string | null;
         delayS: number;
+        /** What this changes: null where the stored value stays. */
+        newChannel: string | null;
+        newRole: string | null;
     }
 
     /**
@@ -249,7 +276,14 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
             if (s.mode === "instant") {
                 const cur = nowByBiome[biome];
                 if (!d.channelId || cur?.channel_id === d.channelId) continue;
-                writes.push({ biome, channelId: d.channelId, roleId: cur?.role_id ?? null, delayS: 0 });
+                writes.push({
+                    biome,
+                    channelId: d.channelId,
+                    roleId: cur?.role_id ?? null,
+                    delayS: 0,
+                    newChannel: d.channelId,
+                    newRole: null,
+                });
                 if (cur) lines.push(`${name} is posted in <#${cur.channel_id}> now.`);
                 continue;
             }
@@ -259,7 +293,14 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
             const roleId = d.samePings ? (nowByBiome[biome]?.role_id ?? null) : (cur?.role_id ?? null);
             const delayS = d.delayS ?? cur?.delay_s ?? DEFAULT_DELAY_S;
             if (cur && cur.channel_id === channelId && cur.role_id === roleId && cur.delay_s === delayS) continue;
-            writes.push({ biome, channelId, roleId, delayS });
+            writes.push({
+                biome,
+                channelId,
+                roleId,
+                delayS,
+                newChannel: channelId === cur?.channel_id ? null : channelId,
+                newRole: roleId === cur?.role_id ? null : roleId,
+            });
             if (!cur) continue;
             if (cur.channel_id !== channelId || cur.delay_s !== delayS)
                 lines.push(`${name} is posted in <#${cur.channel_id}> after ${cur.delay_s} seconds now.`);
@@ -268,7 +309,10 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
         return { writes, lines };
     }
 
-    async function applyWrites(s: ForwardsState, writes: AllWrite[]): Promise<void> {
+    async function applyWrites(s: ForwardsState, writes: AllWrite[], userId: string): Promise<void> {
+        const picked = (ids: Array<string | null>) => ids.filter((id) => id !== null);
+        const refusal = await pickProblem(userId, picked(writes.map((w) => w.newChannel)), picked(writes.map((w) => w.newRole)));
+        if (refusal) throw new UserFacingError(refusal);
         for (const w of writes) {
             if (s.mode === "instant") await deps.setForward(w.biome, w.channelId, w.roleId);
             else await deps.setDelayed(w.biome, w.channelId, w.roleId, w.delayS);
@@ -284,7 +328,13 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
             return;
         }
         if (lines.length === 0) {
-            await applyWrites(state, writes);
+            try {
+                await applyWrites(state, writes, c.user.id);
+            } catch (err) {
+                if (!(err instanceof UserFacingError)) throw err;
+                await c.notify(err.message);
+                return;
+            }
             state.screen = "list";
             return;
         }
@@ -299,7 +349,7 @@ export function forwardsView(deps: ForwardsDeps): ViewDefinition<ForwardsState, 
                 confirmStyle: ButtonStyle.Primary,
                 cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
-                    await applyWrites(state, writes);
+                    await applyWrites(state, writes, c.user.id);
                     return EmbedFormatter.success("Applied.");
                 },
             }),

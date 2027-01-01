@@ -1,5 +1,6 @@
 import { query } from "@/database/connection";
 import type { BallotWriteResult, BiomeVoteBallotRow, BiomeVoteRow, VoteChoice, VoteStatus } from "../types";
+import { type DueBatch, fairDueSql } from "./fair-due.repository";
 
 export interface InsertVoteParams {
     id: string;
@@ -51,9 +52,11 @@ export async function getVoteById(voteId: string): Promise<BiomeVoteRow | null> 
     return result.rows[0] ?? null;
 }
 
-/** Every still-`open` vote whose window has already elapsed by `now` - what `closeDueVotes` resolves each tick, including anything left open by a restart. */
-export async function getOpenVotesPastClose(now: Date): Promise<BiomeVoteRow[]> {
-    const result = await query<BiomeVoteRow>(`SELECT * FROM bh_biome_votes WHERE status = 'open' AND closes_at <= $1`, [now]);
+/** A fair batch of still-`open` votes whose window has elapsed - what `closeDueVotes` resolves each tick, including anything left open by a restart. */
+export async function getOpenVotesPastClose(batch: DueBatch): Promise<BiomeVoteRow[]> {
+    const result = await query<BiomeVoteRow>(
+        ...fairDueSql({ from: "bh_biome_votes", guild: "guild_id", due: "closes_at", key: "id", where: "t.status = 'open'" }, batch),
+    );
     return result.rows;
 }
 

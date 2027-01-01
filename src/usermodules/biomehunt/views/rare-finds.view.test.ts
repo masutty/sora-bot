@@ -36,8 +36,8 @@ test("groups finds by session newest first", () => {
     const finds = [find("2026-01-02T10:30:00Z"), find("2026-01-02T10:10:00Z"), find("2026-01-01T10:30:00Z"), find("2025-12-30T10:30:00Z")];
     const text = contentOf(buildRareFindsPage("masutty", "g1", finds, sessions, 0));
     expect(text).toContain("## `masutty`'s Rare Finds");
-    const i8 = text.indexOf("**Session** `#8` · <t:1767348000:D>");
-    const i7 = text.indexOf("**Session** `#7` · <t:1767261600:D>");
+    const i8 = text.indexOf("**Session** `#8` <t:1767348000:D>");
+    const i7 = text.indexOf("**Session** `#7` <t:1767261600:D>");
     expect(i8).toBeGreaterThan(-1);
     expect(i7).toBeGreaterThan(i8);
     expect(text.match(/\*\*Session\*\* `#8`/g)).toHaveLength(1);

@@ -11,7 +11,13 @@ import { confirm, defineView, type HandlerContext, type RenderKit, type ViewDefi
 import { parseDuration } from "@/utils/duration";
 import { EmbedFormatter, NO_PINGS, unix } from "@/utils/format";
 import { getOrCreateGuildConfig } from "../repository/guilds.repository";
-import { deleteWeeklyMinimum, getWeeklyMinimum, saveWeeklyMinimum } from "../repository/weekly-minimum.repository";
+import {
+    createWeeklyMinimum,
+    deleteWeeklyMinimum,
+    getWeeklyMinimum,
+    patchWeeklyMinimum,
+    type WeeklyMinimumPatch,
+} from "../repository/weekly-minimum.repository";
 import { formatHm, schedule } from "../services/weekly-minimum.service";
 import type { WeeklyMinimum } from "../types";
 import { loadQuotaStatsInput } from "./quota-report.open";
@@ -26,8 +32,10 @@ const INTRO = "Macro time every member needs each week. I show who is below it a
 
 export interface WeeklyMinimumDeps {
     load(): Promise<{ minimum: WeeklyMinimum | null; logChannelId: string | null }>;
-    /** Resolves with the stored row; the next close changes only with `reschedule`. */
-    save(minimum: WeeklyMinimum, reschedule: boolean): Promise<WeeklyMinimum>;
+    /** Null when another admin set one up meanwhile. */
+    create(minimum: WeeklyMinimum): Promise<WeeklyMinimum | null>;
+    /** Changes only these fields and resolves with the stored row; null when it was removed meanwhile. */
+    patch(patch: WeeklyMinimumPatch): Promise<WeeklyMinimum | null>;
     remove(): Promise<void>;
     loadStats(): Promise<QuotaStatsInput>;
     now(): Date;
@@ -44,7 +52,8 @@ export function defaultWeeklyMinimumDeps(guild: Guild): WeeklyMinimumDeps {
             const [minimum, config] = await Promise.all([getWeeklyMinimum(guild.id), getOrCreateGuildConfig(guild.id)]);
             return { minimum, logChannelId: config.log_channel_id };
         },
-        save: saveWeeklyMinimum,
+        create: createWeeklyMinimum,
+        patch: (patch) => patchWeeklyMinimum(guild.id, patch, (m) => schedule(m, new Date())),
         remove: () => deleteWeeklyMinimum(guild.id),
         loadStats: () => loadQuotaStatsInput(guild),
         now: () => new Date(),
@@ -148,13 +157,11 @@ type Ctx = HandlerContext<WeeklyMinimumState, void>;
 
 /** The Weekly minimum screen of `/admin quotas`. Every change saves at once. */
 export function weeklyMinimumView(guildId: string, deps: WeeklyMinimumDeps): ViewDefinition<WeeklyMinimumState, void, void> {
-    /** `reschedule` when the closing time changed, or the reminder has to be planned again. */
-    async function save(c: Ctx, minimum: Parameters<typeof schedule>[0] | WeeklyMinimum, reschedule: boolean): Promise<void> {
-        c.state.minimum = await deps.save(schedule(minimum, deps.now()), reschedule);
+    /** Another admin may have this menu open too, so only the field changed here is saved. */
+    async function save(c: Ctx, patch: WeeklyMinimumPatch): Promise<void> {
+        c.state.minimum = await deps.patch(patch);
+        if (!c.state.minimum) await c.notify("Someone removed the weekly minimum, so nothing was saved.");
     }
-    const exempt = (patch: (values: string[]) => Partial<WeeklyMinimum>) => async (c: Ctx) => {
-        if (c.state.minimum) await save(c, { ...c.state.minimum, ...patch([...c.values]) }, false);
-    };
 
     return defineView<WeeklyMinimumState, void, void>({
         name: "biomehunt.weekly-minimum",
@@ -194,27 +201,39 @@ export function weeklyMinimumView(guildId: string, deps: WeeklyMinimumDeps): Vie
                     await c.notify("The hour must be a number from 0 to 23.");
                     return;
                 }
-                const base = c.state.minimum ?? {
+                const hour = Number(raw);
+                if (m) {
+                    await save(c, {
+                        ...(target !== m.target_seconds && { target_seconds: target }),
+                        ...(hour !== m.close_hour_utc && { close_hour_utc: hour }),
+                    });
+                    return;
+                }
+                const first = {
                     guild_id: guildId,
+                    target_seconds: target,
                     close_day_utc: 0,
+                    close_hour_utc: hour,
                     exempt_role_ids: [],
                     exempt_user_ids: [],
                     remind: true,
                 };
-                const next = { ...base, target_seconds: target, close_hour_utc: Number(raw) };
-                await save(c, next, m?.close_hour_utc !== next.close_hour_utc);
+                c.state.minimum = await deps.create(schedule(first, deps.now()));
+                if (c.state.minimum) return;
+                c.state.minimum = (await deps.load()).minimum;
+                await c.notify("Another admin just set up the weekly minimum, so yours wasn't saved. This is theirs.");
             },
             day: async (c) => {
                 const m = c.state.minimum;
                 const day = Number(c.values[0]);
-                if (m && day !== m.close_day_utc) await save(c, { ...m, close_day_utc: day }, true);
+                if (m && day !== m.close_day_utc) await save(c, { close_day_utc: day });
             },
-            exemptRoles: exempt((ids) => ({ exempt_role_ids: ids })),
-            exemptUsers: exempt((ids) => ({ exempt_user_ids: ids })),
+            exemptRoles: (c) => save(c, { exempt_role_ids: [...c.values] }),
+            exemptUsers: (c) => save(c, { exempt_user_ids: [...c.values] }),
             // Turned on in the last 24h, it starts next week instead of pinging everyone on the spot.
             remind: async (c) => {
                 const m = c.state.minimum;
-                if (m) await save(c, { ...m, remind: !m.remind }, !m.remind);
+                if (m) await save(c, { remind: !m.remind });
             },
             report: async (c) => {
                 await c.open(quotaStatsView, { ...(await deps.loadStats()), child: true, tab: "week" });

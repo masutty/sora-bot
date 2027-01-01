@@ -1,5 +1,6 @@
 import type { Guild } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { handOutProblem } from "@/define";
 import { countPending, countPendingForItem, listPurchases } from "../repository/purchases.repository";
 import {
     ensureShop,
@@ -13,8 +14,8 @@ import {
 } from "../repository/shop.repository";
 import { roleDangerIn } from "../views/role-check";
 import type { ShopAdminDeps } from "../views/shop-admin.view";
+import { recordRolePick } from "./role-approval.service";
 import { defaultShopDeps } from "./shop-deps.service";
-import { handOutProblem } from "./staff.service";
 
 /**
  * The real wiring of `/admin shop`. Lives apart from the view so a test that imports the view
@@ -40,5 +41,6 @@ export function defaultShopAdminDeps(client: BotClient, guild: Guild): ShopAdmin
         checkRole: (guildId, roleId) => shop.checkRole(guildId, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
         handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
+        recordRolePick: (userId, roleId, picked) => recordRolePick(guild, userId, roleId, "shop", picked),
     };
 }

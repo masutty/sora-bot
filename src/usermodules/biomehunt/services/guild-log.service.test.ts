@@ -7,14 +7,16 @@ type Sent = { channelId: string; payload: { components: unknown[]; allowedMentio
 
 function fakeDeps(opts: { channelId?: string | null; failSend?: boolean } = {}) {
     const sent: Sent[] = [];
+    const held: Parameters<GuildLogDeps["hold"]>[1][] = [];
     const deps: GuildLogDeps = {
         getLogChannelId: async () => (opts.channelId === undefined ? "c1" : opts.channelId),
         send: async (channelId, payload) => {
             if (opts.failSend) throw new Error("Missing Access");
             sent.push({ channelId, payload: payload as Sent["payload"] });
         },
+        hold: async (_guildId, entry) => void held.push(entry),
     };
-    return { deps, sent };
+    return { deps, sent, held };
 }
 
 const json = (s: Sent) => JSON.stringify((s.payload.components[0] as { toJSON(): unknown }).toJSON());
@@ -52,15 +54,25 @@ test("dedups the same key until it is cleared", async () => {
     expect(sent).toHaveLength(2);
 });
 
-test("does nothing without a log channel", async () => {
-    const { deps, sent } = fakeDeps({ channelId: null });
-    await guildLog({} as never, GUILD, { kind: "error", title: "T", body: "B", dedupKey: "k" }, deps);
+test("keeps a problem without a log channel", async () => {
+    const { deps, sent, held } = fakeDeps({ channelId: null });
+    await guildLog({} as never, GUILD, { kind: "error", title: "T", body: "B".repeat(900), dedupKey: "k" }, deps);
     expect(sent).toHaveLength(0);
+    expect(held).toMatchObject([{ title: "T", footer: null, dedupKey: "k" }]);
+    expect(held[0].body).toHaveLength(500);
 });
 
-test("never throws when the post fails", async () => {
-    const { deps } = fakeDeps({ failSend: true });
+test("does not keep fake finds and reports", async () => {
+    const { deps, held } = fakeDeps({ channelId: null });
+    await guildLog({} as never, GUILD, { kind: "fake", title: "T", body: "B" }, deps);
+    await guildLog({} as never, GUILD, { kind: "report", title: "T", body: "B" }, deps);
+    expect(held).toEqual([]);
+});
+
+test("keeps it and never throws when the post fails", async () => {
+    const { deps, held } = fakeDeps({ failSend: true });
     await expect(guildLog({} as never, GUILD, { kind: "error", title: "T", body: "B" }, deps)).resolves.toBeUndefined();
+    expect(held).toHaveLength(1);
 });
 
 test("a failed post does not mark the key as posted", async () => {

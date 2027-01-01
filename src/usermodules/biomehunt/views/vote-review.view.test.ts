@@ -192,10 +192,10 @@ test("local tab: open vote shows the split, both sides' voters and no tabs witho
     });
     const t = text(fake.lastPayload());
     expect(t).toContain("## Glitched\nFound by <@finder-1>");
-    expect(t).toMatch(/⏳ Voting · closes <t:\d+:R> `✅ 1` `❌ 1`/);
+    expect(t).toMatch(/⏳ Voting, closes <t:\d+:R> `✅ 1` `❌ 1`/);
     expect(t).toContain("**✅ Real**\n<@r1>");
     expect(t).toContain("**❌ Fake**\n<@f1>");
-    expect(labels(fake.lastPayload())).toEqual(["Mark real", "Mark fake", "Finder's quality", "Jump to post"]);
+    expect(labels(fake.lastPayload())).toEqual(["Mark real", "Mark fake", "Finder's quality", "Jump to post", "Close"]);
 });
 
 test("local tab: no ballots says so", async () => {
@@ -264,7 +264,7 @@ test("Network tab: the bot owner can mark it, from a server that only has its Mi
     const { fake, calls } = await open({ local: null, network: network(post) }, OWNER_ID, POST_ID);
     const t = text(fake.lastPayload());
     expect(t).toContain("From **Sol Hunters**, found by <@finder-1>");
-    expect(t).toMatch(/⏳ Voting · closes <t:\d+:R> `✅ 0` `❌ 0`\nNo votes yet\.$/);
+    expect(t).toMatch(/⏳ Voting, closes <t:\d+:R> `✅ 0` `❌ 0`\nNo votes yet\.$/);
     await fake.emit(fake.click("markFake", OWNER_ID));
     await fake.emit(fake.click("confirm", OWNER_ID));
     expect(calls).toEqual([["network", POST_ID, OWNER_ID, VoteChoice.FAKE]]);
@@ -292,7 +292,7 @@ test("local tab: the History block lists 2+ changes oldest first, and is hidden 
     const history = [entry("local", "open", "community_real", null, 1), entry("local", "community_real", "admin_denied", "admin-2", 2)];
     const { fake } = await open({ local: local(vote, [], history), network: null });
     const t = text(fake.lastPayload());
-    expect(t).toContain("**History**\n<t:1700000001:R> · Open → Real · the vote\n<t:1700000002:R> · Real → Fake · <@admin-2>");
+    expect(t).toContain("**History**\n<t:1700000001:R> Open → Real, the vote\n<t:1700000002:R> Real → Fake, <@admin-2>");
 
     const single = await open({ local: local(vote, [], history.slice(0, 1)), network: null });
     expect(text(single.fake.lastPayload())).not.toContain("History");
@@ -302,7 +302,7 @@ test("Network tab: the History block says the Network, and a long history keeps 
     const history = Array.from({ length: 12 }, (_, i) => entry("network", "open", "inconclusive", i === 0 ? null : OWNER_ID, i + 1));
     const { fake } = await open({ local: null, network: network(makePost(), [], history) }, ADMIN, POST_ID);
     const t = text(fake.lastPayload());
-    expect(t).toContain("**History**\n+2 earlier\n<t:1700000003:R> · Open → Inconclusive · <@owner-1>");
+    expect(t).toContain("**History**\n+2 earlier\n<t:1700000003:R> Open → Inconclusive, <@owner-1>");
     expect(t).not.toContain("<t:1700000002:R>");
 });
 
@@ -331,5 +331,5 @@ test("History: a Looks fine row reads as such", async () => {
     const vote = makeVote({ status: VoteStatus.TIE });
     const history = [entry("local", "open", "tie", null, 1), entry("local", "tie", "tie", "admin-2", 2)];
     const { fake } = await open({ local: local(vote, [], history), network: null });
-    expect(text(fake.lastPayload())).toContain("<t:1700000002:R> · Looks fine · <@admin-2>");
+    expect(text(fake.lastPayload())).toContain("<t:1700000002:R> Looks fine, <@admin-2>");
 });

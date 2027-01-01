@@ -77,7 +77,7 @@ function rarityBlock(state: HerbariumState, rarity: FlowerRarity): string {
         const label = k === state.flower ? `**${FLOWER_META[k].label}**` : FLOWER_META[k].label;
         return times > 1 ? `${label} ×${times}` : label;
     });
-    return `**${capitalize(rarity)}** \`${owned}/${keys.length}\`\n${flowers.join(" · ")}`;
+    return `**${capitalize(rarity)}** \`${owned}/${keys.length}\`\n${flowers.join(", ")}`;
 }
 
 function placeholder(groups: number, index: number): string {
@@ -92,7 +92,7 @@ function render(state: HerbariumState, kit: RenderKit): ViewPayload {
     const divider = () => container.addSeparatorComponents((sep) => sep.setDivider(true).setSpacing(SeparatorSpacingSize.Small));
 
     const collected = [...state.times.keys()].filter((k) => FLOWER_META[k]).length;
-    const head = `## Herbarium\n<@${state.discordUserId}> · \`${collected}/${TOTAL_FLOWERS}\` collected`;
+    const head = `## Herbarium\n<@${state.discordUserId}>, \`${collected}/${TOTAL_FLOWERS}\` collected`;
     if (thumbnailAttachment) {
         container.addSectionComponents((section) =>
             section

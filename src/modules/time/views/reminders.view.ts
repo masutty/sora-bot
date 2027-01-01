@@ -29,7 +29,7 @@ export const remindersView = ({ list, cancel }: RemindersDeps = { list: listRemi
         render: ({ reminders, page }, kit) => {
             const container = new ContainerBuilder()
                 .setAccentColor(settings.colors.accent)
-                .addTextDisplayComponents((td) => td.setContent("### Your reminders"));
+                .addTextDisplayComponents((td) => td.setContent("## Your reminders"));
             addDivider(container);
             if (reminders.length === 0) container.addTextDisplayComponents((td) => td.setContent("You have no reminders."));
             addItems(
@@ -41,12 +41,17 @@ export const remindersView = ({ list, cancel }: RemindersDeps = { list: listRemi
             );
             const pages = pagesOf(reminders);
             return {
-                components: pages > 1 ? [container, paginationRow(kit, page, pages)] : [container],
+                components: [
+                    container,
+                    ...(pages > 1 ? [paginationRow(kit, page, pages)] : []),
+                    kit.row(kit.button("close", (b) => b.setLabel("Close"))),
+                ],
                 flags: MessageFlags.IsComponentsV2,
                 allowedMentions: NO_PINGS,
             };
         },
         on: {
+            close: (c) => c.done(),
             ...paginationHandlers<State>({ pages: (s) => pagesOf(s.reminders) }),
             ...Object.fromEntries(
                 Array.from({ length: PER_PAGE }, (_, i) => [

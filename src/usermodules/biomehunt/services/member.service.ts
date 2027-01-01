@@ -1,47 +1,44 @@
-import { type Guild, type GuildMember, RESTJSONErrorCodes } from "discord.js";
+import type { Guild, GuildMember } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { transaction } from "@/database/connection";
-import { getBadgeMeta } from "../constants/badges.constants";
 import { formatBiomeName, getBiomeMeta } from "../constants/biomes.constants";
 import {
-    clearBiomeEvents,
-    decrementBiomeEvents,
+    deleteEvents,
     deleteSessionsByIds,
     getBiomeCountForUser,
     insertManualBiomeEvents,
+    lockNewestFinds,
 } from "../repository/activity.repository";
 import { getGuildBadgeRoles } from "../repository/badges.repository";
+import { lockRewards } from "../repository/rewards.repository";
 import { enqueueRoleJob } from "../repository/role-jobs.repository";
 import {
     deleteMacroChannelOnly,
     deleteUserCascade,
+    getMacroChannelByUserId,
     getUserByDiscordId,
     getUserById,
     wipeUserProgress,
 } from "../repository/users.repository";
-import { type Badge, BiomeHuntError } from "../types";
-import { revertBiomeRewards, revokeOrphanedBadges } from "./biome-reward.service";
-import { provisionMacroChannel } from "./macro-channel.service";
+import { BiomeHuntError } from "../types";
+import { revertBiomeRewards } from "./biome-reward.service";
+import { deleteDiscordChannel, describeDeleteFailure, provisionMacroChannel } from "./macro-channel.service";
 
 /** Upper bound for `incrementMemberBiome` - guards against a typo'd amount flooding the events table. */
-export const MAX_MANUAL_FINDS = 1000;
+const MAX_MANUAL_FINDS = 1000;
 
-function formatRewardRevertSuffix(reverted: { seedsReverted: number; xpReverted: number }, revokedBadges: Badge[]): string {
-    const parts: string[] = [];
-    if (reverted.seedsReverted > 0) parts.push(`-${reverted.seedsReverted} 🌱`);
-    if (reverted.xpReverted > 0) parts.push(`-${reverted.xpReverted} XP`);
-    if (revokedBadges.length > 0) parts.push(`${revokedBadges.map((b) => getBadgeMeta(b).display).join(", ")} badge revoked`);
-    return parts.length > 0 ? ` (${parts.join(", ")})` : "";
-}
-
-/** `false` when the channel is still there. */
-async function deleteDiscordChannel(client: BotClient, channelId: string): Promise<boolean> {
+/** Before the data, so that when Discord refuses the link is still there to try again. */
+async function deleteChannelFirst(client: BotClient, userId: number): Promise<boolean> {
+    const link = await getMacroChannelByUserId(userId);
+    if (!link) return false;
     try {
-        await (await client.channels.fetch(channelId))?.delete();
-        return true;
+        await deleteDiscordChannel(client, link.channel_id);
     } catch (err) {
-        return (err as { code?: unknown } | null)?.code === RESTJSONErrorCodes.UnknownChannel;
+        throw new BiomeHuntError(
+            `I couldn't delete <#${link.channel_id}>: ${describeDeleteFailure(err)}. Nothing was changed. Delete the channel yourself or fix my permissions, then try again.`,
+        );
     }
+    return true;
 }
 
 /**
@@ -52,7 +49,12 @@ async function deleteDiscordChannel(client: BotClient, channelId: string): Promi
 export async function forceSetupMember(client: BotClient, guild: Guild, member: GuildMember, dmUser: boolean): Promise<string> {
     const result = await provisionMacroChannel(guild, member, { dmUser, byStaff: true });
     const old = result.replacedChannelId;
-    const kept = old && !(await deleteDiscordChannel(client, old)) ? `\n⚠️ I couldn't delete <#${old}>.` : "";
+    const kept = old
+        ? await deleteDiscordChannel(client, old).then(
+              () => "",
+              () => `\n⚠️ I couldn't delete <#${old}>.`,
+          )
+        : "";
     const done = `Setup complete for <@${member.id}>. Channel: <#${result.channelId}>`;
     if (dmUser && !result.dmFailed) return `${done}\nTheir webhook URL was sent to their DMs.${kept}`;
     const why = result.dmFailed ? "I couldn't DM them. " : "";
@@ -64,8 +66,8 @@ export async function deleteMemberEverything(client: BotClient, guildId: string,
     const user = await getUserByDiscordId(guildId, discordUserId);
     if (!user) throw new BiomeHuntError("That user has no data to delete.");
 
-    const deleted = await deleteUserCascade(user.id);
-    if (deleted) await deleteDiscordChannel(client, deleted.channelId);
+    await deleteChannelFirst(client, user.id);
+    await deleteUserCascade(user.id);
     return `<@${discordUserId}>'s data has been fully wiped. They can run \`/bh setup\` again.`;
 }
 
@@ -80,9 +82,8 @@ export async function unlinkMember(client: BotClient, guildId: string, discordUs
     const user = await getUserByDiscordId(guildId, discordUserId);
     if (!user) throw new BiomeHuntError("That user has no data.");
 
-    const deleted = await deleteMacroChannelOnly(user.id);
-    if (!deleted) throw new BiomeHuntError("That user doesn't have a macro channel.");
-    await deleteDiscordChannel(client, deleted.channelId);
+    if (!(await deleteChannelFirst(client, user.id))) throw new BiomeHuntError("That user doesn't have a macro channel.");
+    await deleteMacroChannelOnly(user.id);
 }
 
 export interface ResetTotals {
@@ -131,25 +132,21 @@ export async function setBiomeCount(userId: number, biome: string, count: number
     if (!user) throw new BiomeHuntError("That user has no profile yet.");
     const current = await getBiomeCountForUser(userId, biome);
     if (count > current) await incrementMemberBiome(user.guild_id, user.discord_user_id, biome, count - current);
-    else if (count < current) await decrementMemberBiome(user.guild_id, user.discord_user_id, biome, current - count);
+    else if (count < current) await removeNewestFinds(userId, biome, current - count);
 }
 
-export async function decrementMemberBiome(guildId: string, discordUserId: string, biome: string, amount: number): Promise<string> {
-    if (amount <= 0) throw new BiomeHuntError("Amount must be greater than zero.");
-    const user = await getUserByDiscordId(guildId, discordUserId);
-    if (!user) throw new BiomeHuntError("That user has no profile yet.");
-
-    const removedIds = await decrementBiomeEvents(user.id, biome, amount);
-    if (removedIds.length === 0) throw new BiomeHuntError(`<@${discordUserId}> has no recorded finds for ${formatBiomeName(biome)}.`);
-
-    const { badgeCandidates, ...reverted } = await revertBiomeRewards(user.id, removedIds);
-    const revokedBadges = await revokeOrphanedBadges(guildId, user.id, badgeCandidates);
-
-    return `Removed ${removedIds.length} recorded find(s) of ${formatBiomeName(biome)} for <@${discordUserId}>.${formatRewardRevertSuffix(reverted, revokedBadges)}`;
+/** Removes a member's newest finds of a biome with the Seeds and XP they gave. Badges stay: an admin takes those on the Badges tab. */
+async function removeNewestFinds(userId: number, biome: string, amount: number, run: typeof transaction = transaction): Promise<void> {
+    await run(async (db) => {
+        await lockRewards(db, userId);
+        const ids = await lockNewestFinds(db, userId, biome, amount);
+        await revertBiomeRewards(userId, ids, db);
+        await deleteEvents(db, ids);
+    });
 }
 
 /** Records `amount` finds of a biome on a user's profile. A plain record only - no Seeds/XP/badge is granted. */
-export async function incrementMemberBiome(guildId: string, discordUserId: string, biome: string, amount: number): Promise<string> {
+async function incrementMemberBiome(guildId: string, discordUserId: string, biome: string, amount: number): Promise<string> {
     if (amount <= 0) throw new BiomeHuntError("Amount must be greater than zero.");
     if (amount > MAX_MANUAL_FINDS) throw new BiomeHuntError(`Amount can't be more than ${MAX_MANUAL_FINDS}.`);
     if (!getBiomeMeta(biome)) throw new BiomeHuntError(`Unknown biome: ${biome}`);
@@ -158,17 +155,4 @@ export async function incrementMemberBiome(guildId: string, discordUserId: strin
 
     const addedIds = await insertManualBiomeEvents(user.id, biome, amount);
     return `Added ${addedIds.length} recorded find(s) of ${formatBiomeName(biome)} for <@${discordUserId}>.`;
-}
-
-export async function clearMemberBiomes(guildId: string, discordUserId: string, biome: string): Promise<string> {
-    const user = await getUserByDiscordId(guildId, discordUserId);
-    if (!user) throw new BiomeHuntError("That user has no profile yet.");
-
-    const removedIds = await clearBiomeEvents(user.id, biome);
-    if (removedIds.length === 0) throw new BiomeHuntError(`<@${discordUserId}> has no recorded events for ${formatBiomeName(biome)}.`);
-
-    const { badgeCandidates, ...reverted } = await revertBiomeRewards(user.id, removedIds);
-    const revokedBadges = await revokeOrphanedBadges(guildId, user.id, badgeCandidates);
-
-    return `Cleared all ${formatBiomeName(biome)} records for <@${discordUserId}> (${removedIds.length} event(s) removed).${formatRewardRevertSuffix(reverted, revokedBadges)}`;
 }

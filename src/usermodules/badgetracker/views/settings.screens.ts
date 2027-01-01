@@ -42,7 +42,7 @@ const intervalLine = (minutes: number) => `Every ${minutes} minute${minutes === 
 const postingText = (o: TrackerOverview) =>
     `**Posting**\n${!o.posting ? "Off, nothing is sent" : o.channelId ? "On" : "On, but pick a channel first"}`;
 
-const INTRO = "**Badge Tracker**\nPosts in the channel below when a tracked badge gets new awards.";
+const INTRO = "Posts in the channel below when a tracked badge gets new awards.";
 
 export const FIRST_RUN = "No badges yet. Add one with its ID or its Roblox link.";
 
@@ -51,7 +51,7 @@ const cantPostLine = (channelId: string) => `⚠️ I can't post in <#${channelI
 /** One badge on the overview: its name, then its ID and what it pings. A deleted badge says so instead. */
 export function badgeText(b: GuildBadgeRow): string {
     const detail = b.deleted ? "⚠️ deleted on Roblox" : b.ping_role_id ? `pings <@&${b.ping_role_id}>` : "no ping";
-    return `**${b.name}**\n-# ${b.badge_id} · ${detail}`;
+    return `**${b.name}**\n-# ${b.badge_id}, ${detail}`;
 }
 
 const badgesHeading = (o: TrackerOverview) =>
@@ -60,7 +60,7 @@ const badgesHeading = (o: TrackerOverview) =>
 function overviewScreen(s: TrackerViewState, kit: RenderKit): Parts {
     const o = s.overview;
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent(INTRO));
+    container.addTextDisplayComponents((td) => td.setContent(`## Badge Tracker\n${INTRO}`));
     divider();
     container.addTextDisplayComponents((td) => td.setContent("**Channel**"));
     container.addActionRowComponents(
@@ -92,7 +92,7 @@ function overviewScreen(s: TrackerViewState, kit: RenderKit): Parts {
         container.addSectionComponents((section) =>
             section
                 .addTextDisplayComponents((td) => td.setContent(interval))
-                .setButtonAccessory(kit.button("interval", (b) => b.setLabel("Change").setStyle(ButtonStyle.Secondary))),
+                .setButtonAccessory(kit.button("interval", (b) => b.setLabel("Edit").setStyle(ButtonStyle.Secondary))),
         );
     } else {
         container.addTextDisplayComponents((td) => td.setContent(interval));
@@ -106,7 +106,13 @@ function overviewScreen(s: TrackerViewState, kit: RenderKit): Parts {
                 .setButtonAccessory(kit.button(`edit:${slot}`, (b) => b.setLabel("Edit").setStyle(ButtonStyle.Secondary))),
         );
     });
-    const parts: Parts = [container, row(kit.button("add", (b) => b.setLabel("Add badge").setStyle(ButtonStyle.Success)))];
+    const parts: Parts = [
+        container,
+        row(
+            kit.button("add", (b) => b.setLabel("Add badge").setStyle(ButtonStyle.Success)),
+            kit.button("close", (b) => b.setLabel("Close")),
+        ),
+    ];
     const pages = badgePages(o);
     if (pages > 1) parts.push(paginationRow(kit, s.page, pages));
     return parts;
@@ -119,7 +125,7 @@ function previewScreen(s: TrackerViewState, kit: RenderKit): Parts {
     const { container, divider } = newContainer();
     const lines = [`## ${badge.name}`];
     if (badge.description.trim()) lines.push(`-# ${cut(badge.description, settings.limits.descriptionMax)}`);
-    lines.push(awarded(badge.awardedCount) ?? "", `-# ID ${badge.id} · ${robloxLink(badge.id)}`);
+    lines.push(awarded(badge.awardedCount) ?? "", `-# ID ${badge.id}, ${robloxLink(badge.id)}`);
     const content = lines.filter(Boolean).join("\n");
     const iconUrl = p.iconUrl;
     if (iconUrl) {
@@ -153,7 +159,7 @@ function editorScreen(s: TrackerViewState, kit: RenderKit): Parts {
     if (!badge) return overviewScreen(s, kit);
     // The editor wears the badge's card color, so a new color shows right away.
     const { container, divider } = newContainer(badge.deleted ? undefined : (badge.accent_color ?? defaultCardColor(badge.badge_id)));
-    const idLine = badge.deleted ? `-# ID ${badge.badge_id}` : `-# ID ${badge.badge_id} · ${robloxLink(badge.badge_id)}`;
+    const idLine = badge.deleted ? `-# ID ${badge.badge_id}` : `-# ID ${badge.badge_id}, ${robloxLink(badge.badge_id)}`;
     const content = [`## ${badge.name}`, awarded(badge.awarded_count), idLine].filter(Boolean).join("\n");
     const iconUrl = badge.icon_url;
     if (iconUrl) {
@@ -211,7 +217,7 @@ export function renderTrackerSettings(s: TrackerViewState, kit: RenderKit): View
 /** `/badgetracker list`: the overview as plain text, with no controls. */
 export function renderOverviewReadOnly(o: TrackerOverview, status: PostStatus): FormattedReply {
     const { container, divider } = newContainer();
-    container.addTextDisplayComponents((td) => td.setContent(INTRO));
+    container.addTextDisplayComponents((td) => td.setContent(`## Badge Tracker\n${INTRO}`));
     divider();
     const channel = o.channelId ? `<#${o.channelId}>` : "Not set";
     container.addTextDisplayComponents((td) => td.setContent(`**Channel**\n${channel}`));

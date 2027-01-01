@@ -13,17 +13,11 @@ export interface OverwriteSpec {
 type GuildRoles = Pick<GuildRow, "guild_id" | "admin_role_ids" | "staff_role_ids">;
 
 const STAFF_ALLOW = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.AttachFiles, P.EmbedLinks, P.AddReactions];
-/** ManageRoles lets the bot edit the channel overwrites later (add, remove, transfer); it is dropped when the bot can't grant it. */
-const BOT_ALLOW = [
-    P.ViewChannel,
-    P.SendMessages,
-    P.ReadMessageHistory,
-    P.EmbedLinks,
-    P.AttachFiles,
-    P.ManageChannels,
-    P.ManageMessages,
-    P.ManageRoles,
-];
+/**
+ * No ManageRoles: Discord lets only administrators set it in a channel and refuses the whole channel otherwise. The bot
+ * edits the overwrites later (add, remove, transfer) with its server-wide Manage Roles, which nothing here denies.
+ */
+const BOT_ALLOW = [P.ViewChannel, P.SendMessages, P.ReadMessageHistory, P.EmbedLinks, P.AttachFiles, P.ManageChannels, P.ManageMessages];
 
 /** Overwrite of the author: the base bits and every flag, allowed when on and denied when off. */
 export function authorOverwrite(userId: string, authorPerms: AuthorPerms): OverwriteSpec {
@@ -72,6 +66,13 @@ export function ticketOverwrites(input: TicketOverwriteInput): OverwriteSpec[] {
         { id: botId, type: "member", allow: [...BOT_ALLOW], deny: [] },
     ];
 }
+
+/**
+ * What the bot can allow or deny in a new channel: what it has in the server, as Discord asks, and in the category. A
+ * category can give the bot more than the server does, and setting that would refuse the whole channel.
+ */
+export const settableBits = (inGuild: bigint, inCategory: bigint): bigint =>
+    inGuild & P.Administrator ? inCategory | P.Administrator : inGuild & inCategory;
 
 /** Bits of the overwrites the bot can't set: it can only allow or deny what it holds itself. */
 export function ungrantableBits(overwrites: readonly OverwriteSpec[], have: bigint): bigint[] {

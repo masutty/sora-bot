@@ -10,9 +10,11 @@ import { Logger } from "@/utils/logging";
 import { newTraceRef, runWithTrace } from "@/utils/trace";
 import type { BotClient } from "../bot-client";
 import { describeFailure } from "../command/failure";
+import { type CooldownRule, cooldownText, slowDownText, takeClickSlot, takeCooldown } from "../limits/cooldown";
 import { botBanReply } from "../moderation/bot-ban";
 import { isModuleRunning } from "../modules/module-state";
-import { answerOrphanClick, hasLiveView } from "../view/orphan-click";
+import { deliverModal } from "../view/modal-waits";
+import { answerOrphanClick, answerOrphanModal, hasLiveView } from "../view/orphan-click";
 
 const logger = new Logger("core.component");
 
@@ -40,12 +42,16 @@ export interface ComponentDefinition {
     legacyIds?: string[];
     /** Still answers in a server that switched its cog off - for finishing what already exists, e.g. closing an open ticket. */
     worksWhenOff?: boolean;
+    /**
+     * How often it can be clicked, all its buttons and selects together. Form submits never count. When the
+     * handler itself refuses people, or opens a form first, call `useCooldown` there instead, so those cost nothing.
+     */
+    cooldown?: CooldownRule;
     /** `parts`: the customId's `:`-separated segments after the matched prefix. */
     handle: (interaction: MessageComponentInteraction, parts: string[], client: BotClient) => void | Promise<void>;
     /**
-     * Submits of a modal whose customId starts with this prefix. Unlike `awaitModalSubmit`, it keeps no
-     * listener per open modal and still gets a form that was open during a restart. Leave it out when
-     * the component waits for its own submits. The id comes from the client: check again who may submit.
+     * Submits of a modal whose customId starts with this prefix. Unlike `waitForModal`, it still gets a
+     * form that was open during a restart. Leave it out when the component waits for its own submits. The id comes from the client: check again who may submit.
      */
     handleModal?: (interaction: ModalSubmitInteraction, parts: string[], client: BotClient) => void | Promise<void>;
 }
@@ -103,6 +109,11 @@ export async function dispatchModal(client: BotClient, interaction: ModalSubmitI
     return dispatchTo(client, interaction, ({ handleModal }) => handleModal && ((parts) => handleModal(interaction, parts, client)));
 }
 
+async function tellPrivately(interaction: MessageComponentInteraction | ModalSubmitInteraction, text: string): Promise<void> {
+    const payload = EmbedFormatter.error(text);
+    await interaction.reply({ ...payload, flags: payload.flags | MessageFlags.Ephemeral }).catch(() => {});
+}
+
 async function dispatchTo(
     client: BotClient,
     interaction: MessageComponentInteraction | ModalSubmitInteraction,
@@ -124,9 +135,17 @@ async function dispatchTo(
         }
 
         if (!component.worksWhenOff && !isModuleRunning(interaction.guildId, cog.name)) {
-            const off = EmbedFormatter.error(MODULE_OFF);
-            await interaction.reply({ ...off, flags: off.flags | MessageFlags.Ephemeral }).catch(() => {});
+            await tellPrivately(interaction, MODULE_OFF);
             return true;
+        }
+
+        if (component.cooldown && interaction.isMessageComponent()) {
+            const rule = { ...component.cooldown, key: component.cooldown.key ?? `component:${component.prefix}` };
+            const verdict = takeCooldown(rule, { userId: interaction.user.id, guildId: interaction.guildId });
+            if (!verdict.ok) {
+                await tellPrivately(interaction, cooldownText(rule, verdict.waitMs));
+                return true;
+            }
         }
 
         const ref = newTraceRef();
@@ -175,7 +194,42 @@ export async function routeComponent(
     interaction: MessageComponentInteraction,
     deps: RouteComponentDeps = { hasLiveView, answerOrphanClick },
 ): Promise<void> {
+    const slot = takeClickSlot(interaction);
+    if (!slot.ok) {
+        // Told once per window; the clicks after that only stop the button from spinning.
+        if (slot.first) await tellPrivately(interaction, slowDownText(slot.waitMs));
+        else await interaction.deferUpdate().catch(() => {});
+        return;
+    }
     if (await dispatchComponent(client, interaction)) return;
     if (deps.hasLiveView(interaction.message.id)) return;
     await deps.answerOrphanClick(interaction);
+}
+
+/** How long a component that waits for its own form has to answer the submit, well inside Discord's 3 seconds. */
+const OWN_SUBMIT_MS = 1_500;
+
+export interface RouteModalDeps {
+    answerOrphanModal: (interaction: ModalSubmitInteraction) => Promise<void>;
+    wait: (ms: number) => Promise<void>;
+}
+
+/**
+ * Every form submit goes through here: to whoever waits for it (`waitForModal`: Views, and components that
+ * ask), else to the component with a `handleModal`. One nobody waits for anymore gets its text back.
+ */
+export async function routeModal(
+    client: BotClient,
+    interaction: ModalSubmitInteraction,
+    deps: RouteModalDeps = { answerOrphanModal, wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
+): Promise<void> {
+    if (deliverModal(interaction)) return;
+    if (await dispatchModal(client, interaction)) return;
+    // A component can also listen with discord.js's own awaitModalSubmit, which can't be seen from here.
+    const owned = [...client.cogs.values()].some((cog) => matchComponent(cog.components ?? [], interaction.customId));
+    if (owned) {
+        await deps.wait(OWN_SUBMIT_MS);
+        if (interaction.replied || interaction.deferred) return;
+    }
+    await deps.answerOrphanModal(interaction);
 }

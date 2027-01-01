@@ -105,7 +105,7 @@ async function personalMembers(guild: Guild, channels: TextChannel[]): Promise<M
     return new Map([...named].map(([channelId, members]) => [channelId, members.filter((id) => people.has(id))]));
 }
 
-export async function scanChannels(guild: Guild, channels: TextChannel[]): Promise<ScannedChannel[]> {
+async function scanChannels(guild: Guild, channels: TextChannel[]): Promise<ScannedChannel[]> {
     if (!guild.members.me) await guild.members.fetchMe();
     const missing = new Map(channels.map((c) => [c.id, missingPermissions(guild, c)]));
     const usable = channels.filter((c) => missing.get(c.id)?.length === 0);

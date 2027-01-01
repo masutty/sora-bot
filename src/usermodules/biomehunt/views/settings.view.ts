@@ -1,7 +1,7 @@
 import type { Guild } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { slashSync } from "@/core/command/slash-sync";
-import { defineView, type HandlerContext, type ViewDefinition } from "@/define";
+import { defineView, type HandlerContext, handOutProblem, type ViewDefinition } from "@/define";
 import { parseDuration } from "@/utils/duration";
 
 import { FLAG_DEFINITIONS, MENU_FLAGS } from "../constants/flags.constants";
@@ -10,6 +10,7 @@ import {
     clearCounterChannel,
     clearLogChannel,
     deleteCategory,
+    fillGuildRoleForStatus,
     getEnabledCategories,
     getGuildRoles,
     getOrCreateGuildConfig,
@@ -22,15 +23,18 @@ import {
     updateCounterChannel,
     updateThresholds,
 } from "../repository/guilds.repository";
+import { getNetworkGuild } from "../repository/network.repository";
 import { getQuotaRolesForGuild } from "../repository/quota-roles.repository";
 import { getGuildUserCounts } from "../repository/users.repository";
 import { getWeeklyMinimum } from "../repository/weekly-minimum.repository";
 import { forceCounterUpdate } from "../services/guild-config.service";
 import { sendLogTest } from "../services/guild-log.service";
+import { recordRolePick } from "../services/role-approval.service";
 import type { FindGroupKey } from "../services/setup-finds.service";
-import { getStaffRoles, handOutProblem, isAdministrator, setStaffRoles } from "../services/staff.service";
+import { fillStaffLevel, forgetStaffRoles, getStaffRoles, isAdministrator, setStaffRoles } from "../services/staff.service";
 import { syncStaffAccess } from "../services/staff-access.service";
-import type { ActivityStatus, FlagName, GuildRolesConfig, StaffLevel, StaffRoles } from "../types";
+import { settings } from "../settings";
+import { type ActivityStatus, type FlagName, type GuildRolesConfig, NetworkStatus, type StaffLevel, type StaffRoles } from "../types";
 import { defaultForwardsDeps } from "./forwards.view";
 import { canBotAssignRole, roleDangerIn } from "./role-check";
 import { emptyStaffLevels, emptyStatuses, formatHours, renderSettings, STATUSES } from "./settings.screens";
@@ -66,11 +70,18 @@ export interface SettingsDeps extends SettingsLinks {
     roleDanger?(roleId: string): string | null;
     /** Why this person can't have the bot hand out this role, or null. */
     handOutProblem?(userId: string, roleId: string): Promise<string | null>;
+    /** Keeps whether a staff role was picked by an Administrator (see `recordRolePick`). */
+    recordRolePick?(userId: string, roleId: string): Promise<void>;
     /**
      * Saves a level's staff roles, refreshes the server's `/` list when that changes who sees it, and lets them see
      * the private channels the bot made. Resolves with the channels where that failed.
      */
     saveStaffRoles(level: StaffLevel, roleIds: string[]): Promise<string[]>;
+    /** Like `saveStaffRoles` for a level with no role. Null when another admin picked one meanwhile. */
+    fillStaffRole(level: StaffLevel, roleId: string): Promise<string[] | null>;
+    /** Sets a status's role when it has none. False when another admin picked one meanwhile. */
+    fillStatusRole(status: ActivityStatus, roleId: string): Promise<boolean>;
+    deleteRole(roleId: string): Promise<void>;
     /** Makes one of the bot's own roles and resolves with its id; throws when the bot may not. */
     createRole(kind: MacroRole): Promise<string>;
     /** Discord's own Administrator, read now. */
@@ -81,7 +92,7 @@ export interface SettingsDeps extends SettingsLinks {
 }
 
 /** The menus Settings opens besides its own screens. */
-export const SETTINGS_MENUS = ["forwarding", "quotas", "shop", "flags", "linkCategory"] as const;
+export const SETTINGS_MENUS = ["forwarding", "quotas", "shop", "flags", "linkCategory", "network"] as const;
 export type SettingsMenu = (typeof SETTINGS_MENUS)[number];
 
 /** Opens another menu on the same message; resolves when the admin comes back. */
@@ -98,6 +109,7 @@ export interface SettingsSummary {
     weeklyMinimumS: number | null;
     shop: { open: boolean; items: number };
     flagsOn: number;
+    network: NetworkStatus;
 }
 
 export type MacroRole = StaffLevel | ActivityStatus;
@@ -193,6 +205,7 @@ async function loadSummary(guild: Guild, flags: Record<FlagName, boolean>): Prom
         weeklyMinimumS: minimum?.target_seconds ?? null,
         shop: { open: shop?.open ?? false, items: items.length },
         flagsOn: MENU_FLAGS.filter((flag) => flags[flag]).length,
+        network: (await getNetworkGuild(guild.id))?.status ?? NetworkStatus.NONE,
     };
 }
 
@@ -246,6 +259,7 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild, links: Sett
         canAssignRole: (roleId) => canBotAssignRole(guild, roleId),
         roleDanger: (roleId) => roleDangerIn(guild, roleId),
         handOutProblem: (userId, roleId) => handOutProblem(guild, userId, roleId),
+        recordRolePick: (userId, roleId) => recordRolePick(guild, userId, roleId, "status"),
         saveStaffRoles: async (level, roleIds) => {
             const before = getStaffRoles(guild.id)[level];
             if (await setStaffRoles(guild.id, level, roleIds)) slashSync(client).requestSync(guild.id);
@@ -255,6 +269,20 @@ export function defaultSettingsDeps(client: BotClient, guild: Guild, links: Sett
             );
             return failed;
         },
+        fillStaffRole: async (level, roleId) => {
+            // One deleted in Discord shows as empty here, so it must not hold the level.
+            if (await forgetStaffRoles(guild.id, (id) => !guild.roles.cache.has(id))) slashSync(client).requestSync(guild.id);
+            const { filled, changed } = await fillStaffLevel(guild.id, level, roleId);
+            if (!filled) return null;
+            if (changed) slashSync(client).requestSync(guild.id);
+            return (await syncStaffAccess(guild)).failed;
+        },
+        fillStatusRole: async (status, roleId) => {
+            const current = (await getGuildRoles(guild.id))[status];
+            if (current && guild.roles.cache.has(current)) return false;
+            return fillGuildRoleForStatus(guild.id, status, current, roleId);
+        },
+        deleteRole: async (roleId) => void (await guild.roles.delete(roleId)),
         createRole: async (kind) => (await guild.roles.create(macroRoleOptions(client.user?.displayName ?? "Bot", kind))).id,
         isAdministrator: (userId) => isAdministrator(guild, userId),
         reload: () => loadGuildSettings(guild),
@@ -339,7 +367,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                         "- **Idle after**: minutes without macroing, counted from the end of a session, before they show as idle.",
                         "- **Inactive after**: hours without macroing since their last session ended, before they show as inactive.",
                         "",
-                        "Leave a field empty to use the default.",
+                        "Leave a field empty to use the default. The minimum is 5 minutes for the first two, and 1 hour for inactive.",
                     ].join("\n"),
                     fields: [
                         {
@@ -377,6 +405,17 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     await c.notify(`${field} isn't a valid time. Try \`45\` or \`1h 30m\`.`);
                     return;
                 }
+                const { minGapS, minIdleS, minInactiveS } = settings.activity;
+                if (gap < minGapS || idle < minIdleS || inactive < minInactiveS) {
+                    const [field, min] =
+                        gap < minGapS
+                            ? ["Session gap", "5 minutes"]
+                            : idle < minIdleS
+                              ? ["Idle after", "5 minutes"]
+                              : ["Inactive after", "1 hour"];
+                    await c.notify(`${field} must be at least ${min}.`);
+                    return;
+                }
                 await deps.updateThresholds(c.state.guildId, gap, idle, inactive);
                 Object.assign(c.state, { gapS: gap, idleS: idle, inactiveS: inactive });
             },
@@ -395,6 +434,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                             await c.notify(refusal);
                             return;
                         }
+                        if (roleId) await deps.recordRolePick?.(c.user.id, roleId);
                         await deps.setGuildRoleForStatus(c.state.guildId, status, roleId);
                         c.state.roles = { ...c.state.roles, [status]: roleId };
                         const danger = roleId ? deps.roleDanger?.(roleId) : null;
@@ -438,29 +478,47 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     return;
                 }
                 const made: string[] = [];
-                const make = async (kind: MacroRole) => {
-                    const id = await deps.createRole(kind).catch(() => null);
-                    if (id) made.push(`<@&${id}>`);
-                    return id;
-                };
                 let failed = false;
+                let taken = false;
+                const unused: string[] = [];
                 const hidden = new Set<string>();
+                /** Makes a role and saves it. False ends the loop: Discord refused. */
+                const fill = async (kind: MacroRole, save: (id: string) => Promise<boolean>): Promise<boolean> => {
+                    const id = await deps.createRole(kind).catch(() => null);
+                    failed = !id;
+                    if (!id) return false;
+                    if (await save(id)) made.push(`<@&${id}>`);
+                    else {
+                        // Another admin picked one while this menu was open: theirs stays.
+                        taken = true;
+                        await deps.deleteRole(id).catch(() => unused.push(`<@&${id}>`));
+                    }
+                    return true;
+                };
                 if (staff) {
                     for (const level of emptyStaffLevels(s)) {
-                        const id = await make(level);
-                        failed = !id;
-                        if (!id) break;
-                        for (const channelId of await deps.saveStaffRoles(level, [id])) hidden.add(channelId);
-                        s.staffRoles = { ...s.staffRoles, [level]: [id] };
+                        const go = await fill(level, async (id) => {
+                            const blocked = await deps.fillStaffRole(level, id);
+                            if (!blocked) return false;
+                            for (const channelId of blocked) hidden.add(channelId);
+                            s.staffRoles = { ...s.staffRoles, [level]: [id] };
+                            return true;
+                        });
+                        if (!go) break;
                     }
                 } else {
                     for (const status of emptyStatuses(s)) {
-                        const id = await make(status);
-                        failed = !id;
-                        if (!id) break;
-                        await deps.setGuildRoleForStatus(s.guildId, status, id);
-                        s.roles = { ...s.roles, [status]: id };
+                        const go = await fill(status, async (id) => {
+                            if (!(await deps.fillStatusRole(status, id))) return false;
+                            s.roles = { ...s.roles, [status]: id };
+                            return true;
+                        });
+                        if (!go) break;
                     }
+                }
+                if (taken) {
+                    const { roles, staffRoles } = await deps.reload();
+                    Object.assign(s, { roles, staffRoles });
                 }
                 const lines = [
                     made.length > 0
@@ -469,6 +527,8 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     failed
                         ? `I couldn't create ${made.length > 0 ? "the rest" : "them"}. Give me the Manage Roles permission, or pick the roles.`
                         : null,
+                    taken ? "Another admin already picked a role here, so I kept theirs." : null,
+                    unused.length > 0 ? `I couldn't delete ${unused.join(" ")}, which nothing uses. You can delete it.` : null,
                     accessProblem([...hidden]),
                 ].filter(Boolean);
                 if (lines.length > 0) await c.notify(lines.join("\n"));

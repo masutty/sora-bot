@@ -28,7 +28,7 @@ export interface NetworkVoteComponentDeps {
     ownerIds: () => readonly string[];
 }
 
-export function defaultNetworkVoteComponentDeps(): NetworkVoteComponentDeps {
+function defaultNetworkVoteComponentDeps(): NetworkVoteComponentDeps {
     return {
         cast: async (client, postId, userId, guildId, choice, canVoteOnOwnFind) => {
             const deps = defaultNetworkVoteDeps(client);

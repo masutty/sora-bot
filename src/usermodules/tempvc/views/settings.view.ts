@@ -1,4 +1,6 @@
+import { PermissionFlagsBits } from "discord.js";
 import { defineView, type GuildCommandContext, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
+import { permissionName } from "@/utils/permission-names";
 import { listBlocks } from "../repository/blocks.repository";
 import { addGenerator, removeGenerator } from "../repository/generators.repository";
 import { type ConfigPatch, getConfig, updateConfig } from "../repository/guilds.repository";
@@ -26,6 +28,8 @@ export interface SettingsDeps {
     missingPerms(generatorId: string, config: GuildConfig): string[];
     /** Owner permissions the bot can't give, by name. */
     lacks(perms: OwnerPerm[]): string[];
+    /** Of these permissions, the ones the person using the menu doesn't have, by name. */
+    setterLacks(perms: OwnerPerm[]): Promise<string[]>;
     listNames(): Promise<NameRow[]>;
     clearName(userId: string): Promise<void>;
     listBlocks(): Promise<BlockRow[]>;
@@ -66,6 +70,13 @@ export function buildSettingsDeps(ctx: GuildCommandContext): SettingsDeps {
         isTempChannel: (channelId) => rooms.channel(channelId) !== undefined,
         missingPerms: (generatorId, config) => gateway.missingPerms(guildId, generatorId, config),
         lacks: (perms) => gateway.lacks(guildId, perms),
+        async setterLacks(perms) {
+            const member = await ctx.guild.members.fetch(ctx.user.id).catch(() => null);
+            return perms
+                .map((perm) => PermissionFlagsBits[perm])
+                .filter((bit) => !member?.permissions.has(bit))
+                .map(permissionName);
+        },
         listNames: () => listNames(guildId),
         clearName: (userId) => clearName(guildId, userId),
         listBlocks: () => listBlocks(guildId),
@@ -138,6 +149,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
         render: renderSettings,
         on: {
             ...paginationHandlers<SettingsState>({ pages: pageCount }),
+            close: (c) => c.done(),
             back: (c) => {
                 Object.assign(c.state, { screen: "main", page: 0 });
             },
@@ -147,7 +159,10 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
             "open:blocks": go("blocks"),
             "open:flags": async (c) => {
                 // The child saves each change itself, so read the result even if it ended some other way.
-                await c.open(flagsView({ save: deps.updateConfig, lacks: deps.lacks }, { back: true }), c.state.config);
+                await c.open(
+                    flagsView({ save: deps.updateConfig, lacks: deps.lacks, setterLacks: deps.setterLacks }, { back: true }),
+                    c.state.config,
+                );
                 c.state.config = await deps.getConfig();
                 c.state.generators = readGenerators(c.state.config);
             },

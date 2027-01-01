@@ -14,7 +14,7 @@ import {
     UserSelectMenuBuilder,
 } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { defineComponent } from "@/define";
+import { defineComponent, waitForModal } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { ACT_PREFIX } from "../constants/ids.constants";
@@ -24,6 +24,7 @@ import { type ActionService, defaultService } from "../services/ticket-actions.s
 import { getGuild, getTicket, getType, listTypes } from "../services/ticket-queries";
 import { settings } from "../settings";
 import type { GuildRow, Priority, TicketRow, TypeRow } from "../types";
+import { closedText, closeWarning } from "../views/close.render";
 import { noticeEdit, privateNotice } from "./notice";
 
 const logger = new Logger("tickets");
@@ -45,6 +46,7 @@ export interface TicketActionsDeps {
     load(ticketId: number): Promise<TicketContext | null>;
     listTypes(guildId: string): Promise<TypeRow[]>;
     service(client: BotClient): ActionService;
+    waitForModal: typeof waitForModal;
 }
 
 async function loadContext(ticketId: number): Promise<TicketContext | null> {
@@ -54,10 +56,10 @@ async function loadContext(ticketId: number): Promise<TicketContext | null> {
     return { ticket, guild, type };
 }
 
-const defaultDeps: TicketActionsDeps = { now: Date.now, load: loadContext, listTypes, service: defaultService };
+const defaultDeps: TicketActionsDeps = { now: Date.now, load: loadContext, listTypes, service: defaultService, waitForModal };
 
 /** The clicker as the access rules see them. */
-export function accessMember(interaction: MessageComponentInteraction): AccessMember {
+export function accessMember(interaction: MessageComponentInteraction | ModalSubmitInteraction): AccessMember {
     const roles = interaction.member?.roles;
     return {
         id: interaction.user.id,
@@ -128,8 +130,10 @@ async function manageMenu(deps: TicketActionsDeps, ctx: TicketContext, note?: st
 }
 
 async function runModal(
+    deps: TicketActionsDeps,
     interaction: MessageComponentInteraction,
     title: string,
+    text: string,
     modalId: string,
     label: string,
 ): Promise<{ reason: string; submit: ModalSubmitInteraction } | null> {
@@ -138,6 +142,7 @@ async function runModal(
         custom_id: modalId,
         title: title.slice(0, settings.limits.modalTitle),
         components: [
+            { type: ComponentType.TextDisplay, content: text },
             {
                 type: ComponentType.Label,
                 label,
@@ -145,9 +150,7 @@ async function runModal(
             },
         ],
     });
-    const submit = await interaction
-        .awaitModalSubmit({ filter: (s) => s.customId === modalId && s.user.id === interaction.user.id, time: settings.modalWaitMs })
-        .catch(() => null);
+    const submit = await deps.waitForModal(modalId, interaction.user.id, settings.modalWaitMs);
     if (!submit) return null;
     await submit.deferReply({ flags: MessageFlags.Ephemeral });
     return { reason: submit.fields.getTextInputValue("reason").trim(), submit };
@@ -208,7 +211,7 @@ export function ticketActionsComponent(deps: TicketActionsDeps = defaultDeps) {
                     if (!access.ok) return void (await refuse(access.reason));
                     const yes = button(idOf(ticketId, "close-yes"), "Close", ButtonStyle.Danger);
                     return void (await interaction.reply(
-                        confirmCard(`**Close ticket #${ctx.ticket.number}?**`, yes, idOf(ticketId, "cancel")),
+                        confirmCard(`**Close ticket #${ctx.ticket.number}?**\n${closeWarning(ctx.guild)}`, yes, idOf(ticketId, "cancel")),
                     ));
                 }
                 case "close-yes": {
@@ -217,7 +220,7 @@ export function ticketActionsComponent(deps: TicketActionsDeps = defaultDeps) {
                     const result = await service.close(input);
                     // The channel is deleted on success, so the edit may fail.
                     return void (await interaction
-                        .editReply(noticeEdit(result.ok ? `Ticket #${ctx.ticket.number} closed.` : result.reason))
+                        .editReply(noticeEdit(result.ok ? closedText(ctx.ticket.number, result.dmFailed) : result.reason))
                         .catch(() => {}));
                 }
 
@@ -225,11 +228,19 @@ export function ticketActionsComponent(deps: TicketActionsDeps = defaultDeps) {
                     const access = canClose(actor, ctx.guild, typeAccess(ctx), ctx.ticket);
                     if (!access.ok) return void (await refuse(access.reason));
                     const modalId = idOf(ticketId, "reason-modal", interaction.id);
-                    const asked = await runModal(interaction, `Close ticket #${ctx.ticket.number}`, modalId, "Reason");
+                    const asked = await runModal(
+                        deps,
+                        interaction,
+                        `Close ticket #${ctx.ticket.number}`,
+                        closeWarning(ctx.guild),
+                        modalId,
+                        "Reason",
+                    );
                     if (!asked) return;
-                    const result = await service.close({ ...input, reason: asked.reason });
+                    // Roles can change while someone types: the service checks the ones they have now.
+                    const result = await service.close({ ticketId, actor: accessMember(asked.submit), reason: asked.reason });
                     return void (await asked.submit
-                        .editReply(noticeEdit(result.ok ? `Ticket #${ctx.ticket.number} closed.` : result.reason))
+                        .editReply(noticeEdit(result.ok ? closedText(ctx.ticket.number, result.dmFailed) : result.reason))
                         .catch(() => {}));
                 }
 

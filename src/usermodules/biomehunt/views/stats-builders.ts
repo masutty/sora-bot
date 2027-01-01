@@ -11,7 +11,6 @@ import {
 } from "../constants/biomes.constants";
 import { FLOWER_META } from "../constants/flowers.constants";
 import { getLevelForXp } from "../constants/levels.constants";
-import { getLeaderboard } from "../repository/activity.repository";
 import type { getUserBadges } from "../repository/badges.repository";
 import { getGuildUserCounts, getUsersByGuildStatus } from "../repository/users.repository";
 import { badgeEmojis, findsInSession } from "../services/rare-finds.service";
@@ -142,7 +141,7 @@ export function buildProfileTabContainer(member: GuildMember, data: ProfileData)
 
     addDivider(container);
     const footerParts = [...(data.economyEnabled ? [`🌱 Seeds: ${user.seeds}`] : []), `member since <t:${unix(user.created_at)}:D>`];
-    container.addTextDisplayComponents((td) => td.setContent(`-# ${footerParts.join(" · ")}`));
+    container.addTextDisplayComponents((td) => td.setContent(`-# ${footerParts.join(", ")}`));
 
     return container;
 }
@@ -257,7 +256,7 @@ export function buildBadgesTabContainer(member: GuildMember, data: ProfileData):
 }
 
 /** The sessions the Sessions tab lists: the newest one is left out while it is still running. */
-export function completedSessions(data: ProfileData): ActivitySessionRow[] {
+function completedSessions(data: ProfileData): ActivitySessionRow[] {
     return data.user.current_status === "active" ? data.sessions.slice(1) : data.sessions;
 }
 
@@ -271,7 +270,7 @@ export function sessionsOnPage(data: ProfileData, page: number): ActivitySession
 export function sessionOptionLabel(s: ActivitySessionRow, finds: RareFind[]): string {
     const emojis = badgeEmojis(findsInSession(finds, s), true);
     let label = "";
-    for (const ch of `#${s.id} · ${formatTime(s.duration_seconds)}${emojis ? ` · ${emojis}` : ""}`) {
+    for (const ch of `#${s.id}, ${formatTime(s.duration_seconds)}${emojis ? `, ${emojis}` : ""}`) {
         if (label.length + ch.length > 100) break;
         label += ch;
     }
@@ -327,7 +326,7 @@ export function buildSessionsTabContainer(
         for (const session of slice) {
             const emojis = badgeEmojis(findsInSession(data.rareFinds, session));
             lines.push(
-                `⏱️ \`#${session.id}\` · \`${formatTime(session.duration_seconds)}\` · ended <t:${unix(session.ended_at)}:R>${emojis ? ` · ${emojis}` : ""}`,
+                `⏱️ \`#${session.id}\`, \`${formatTime(session.duration_seconds)}\`, ended <t:${unix(session.ended_at)}:R>${emojis ? `, ${emojis}` : ""}`,
             );
         }
     }
@@ -340,20 +339,6 @@ export function buildSessionsTabContainer(
         ),
     );
 
-    return container;
-}
-
-export async function buildLeaderboardContainer(guildId: string): Promise<ContainerBuilder> {
-    const rows = await getLeaderboard(guildId, RECENT_ACTIVITY_WINDOW_HOURS, 10);
-    const container = baseContainer(0x5865f2);
-
-    if (rows.length === 0) {
-        container.addTextDisplayComponents((td) => td.setContent("-# ℹ️ No activity recorded yet."));
-        return container;
-    }
-
-    const lines = rows.map((r, i) => `**${i + 1}.** <@${r.discordUserId}> - ${formatTime(r.activeSeconds)} (${r.sessionCount} sessions)`);
-    container.addTextDisplayComponents((td) => td.setContent(`**Leaderboard**\n${lines.join("\n")}`));
     return container;
 }
 
@@ -378,7 +363,7 @@ export function buildUserListContainer(users: UserRow[], page: number, status: A
     const container = baseContainer(0x5865f2);
     container.addTextDisplayComponents((td) => td.setContent(`**${title}**\n${body}`));
     addDivider(container);
-    container.addTextDisplayComponents((td) => td.setContent(`-# Page ${page + 1} of ${pages} · ${users.length} user(s) total`));
+    container.addTextDisplayComponents((td) => td.setContent(`-# Page ${page + 1} of ${pages}, ${users.length} user(s) total`));
     return container;
 }
 
@@ -389,7 +374,7 @@ export async function buildGuildStatsContainer(guildId: string): Promise<Contain
     container.addTextDisplayComponents((td) =>
         td.setContent(
             [
-                "**Guild Stats**",
+                "**Server stats**",
                 `- 🟢 Active: \`${counts.active}\``,
                 `- 🟡 Idle: \`${counts.idle}\``,
                 `- 🔴 Inactive: \`${counts.inactive}\``,

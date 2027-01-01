@@ -67,6 +67,7 @@ const deps = (over: Partial<StaffAccessDeps> = {}) => {
     const all: StaffAccessDeps = {
         categoryIds: async () => ["cat"],
         logChannelId: async () => "log",
+        alerts: async () => ({ channelId: null, roleId: null }),
         isMacroChannel: (id) => id.startsWith("macro"),
         mark: async (_id, done) => void synced.push(done),
         ...over,

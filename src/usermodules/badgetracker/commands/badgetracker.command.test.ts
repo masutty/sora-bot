@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { ChannelType } from "discord.js";
+import { cooldownStore } from "@/core/limits/cooldown-store";
 import type { GuildCommandContext } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import type { SendResult } from "../services/poller.service";
@@ -132,7 +133,16 @@ function setup(opts: {
 
 const text = (p: unknown) => JSON.stringify(p);
 
+beforeEach(() => cooldownStore.clear());
+
 describe("runBadgeTracker", () => {
+    test("add stops asking Roblox after 5 previews in a minute", async () => {
+        const t = setup({ sub: "add", args: { id: "1" } });
+        for (let i = 0; i < 5; i++) await runBadgeTracker(t.ctx, t.deps);
+        await expect(runBadgeTracker(t.ctx, t.deps)).rejects.toThrow("This was just used in this server.");
+        expect(t.calls.filter(([name]) => name === "previewBadge")).toHaveLength(5);
+    });
+
     test("settings defers publicly and opens the View", async () => {
         const t = setup({ sub: "settings" });
         await runBadgeTracker(t.ctx, t.deps);
@@ -140,6 +150,8 @@ describe("runBadgeTracker", () => {
         expect(t.ensured).toEqual([["g1"]]);
         expect(t.opened).toHaveLength(1);
         expect(t.opened[0]?.[1]).toBeUndefined();
+        // The click asks for the permission again.
+        expect(t.opened[0]?.[0]).toHaveProperty("allowed", expect.any(Function));
         expect(t.replies).toHaveLength(0);
     });
 

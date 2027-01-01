@@ -97,6 +97,17 @@ describe("channel name tick", () => {
         expect(renames).toHaveLength(5);
     });
 
+    test("servers take turns: a big one never uses up the tick", async () => {
+        const big = Array.from({ length: 50 }, (_, i) => candidate(i + 1));
+        const others = ["a", "b", "c", "d", "e", "f"].map((g, i) => candidate(100 + i, { guildId: g }));
+        const { tick, renames } = setup([...big, ...others]);
+        await tick();
+        expect(renames).toHaveLength(5);
+        expect(renames.filter((r) => Number(r.channelId.slice(1)) < 100)).toHaveLength(1);
+        await tick();
+        for (const other of others) expect(renames.map((r) => r.channelId)).toContain(other.channelId);
+    });
+
     test("stores the badges after a rename", async () => {
         const { tick, renames, stored } = setup([candidate(1)]);
         await tick();

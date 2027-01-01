@@ -1,9 +1,8 @@
-import { ButtonStyle, ContainerBuilder, type MessageComponentInteraction, MessageFlags } from "discord.js";
+import { ButtonStyle, ContainerBuilder, MessageFlags } from "discord.js";
 import { confirm, defineView, UserFacingError, type ViewDefinition, type ViewRender } from "@/define";
 import { NO_PINGS } from "@/utils/format";
 import { formatPurchaseCode, formatSeeds, STATUS_COLORS } from "../constants/shop.constants";
 import { deliverFlow, refundFlow, type ShopDeps } from "../services/shop.service";
-import { clickerLevel } from "../services/staff.service";
 import type { PurchaseRow } from "../types";
 
 export const SHOP_MANAGE_PREFIX = "biomehunt:shop-manage";
@@ -38,8 +37,8 @@ export function statusColor(p: PurchaseRow): number {
     return STATUS_COLORS[statusKey(p)];
 }
 
-/** `<emoji> **<name>** · <price>` - the item as it was when bought. */
-const itemLine = (p: PurchaseRow) => `${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}** · ${formatSeeds(p.price)}`;
+/** `<emoji> **<name>** <price>` - the item as it was when bought. */
+const itemLine = (p: PurchaseRow) => `${p.item_emoji ? `${p.item_emoji} ` : ""}**${p.item_name}** ${formatSeeds(p.price)}`;
 
 /** The role and, for a timed one, when it ends. */
 function roleText(p: PurchaseRow): string {
@@ -53,14 +52,14 @@ function statusLine(p: PurchaseRow): string {
     const at = p.decided_at ? ` <t:${unix(p.decided_at)}:R>` : "";
     switch (statusKey(p)) {
         case "pending":
-            return `${buyer} · <t:${unix(p.created_at)}:R>`;
+            return `${buyer} <t:${unix(p.created_at)}:R>`;
         case "delivered":
-            if (isRoleKind(p) && p.role_id) return `${buyer} · ${roleText(p)}`;
-            return p.decided_by ? `${buyer} · delivered by <@${p.decided_by}>${at}` : `${buyer} · delivered${at}`;
+            if (isRoleKind(p) && p.role_id) return `${buyer}, ${roleText(p)}`;
+            return p.decided_by ? `${buyer}, delivered by <@${p.decided_by}>${at}` : `${buyer}, delivered${at}`;
         case "refunded":
-            return p.decided_by ? `${buyer} · refunded by <@${p.decided_by}>${at}` : `${buyer} · refunded${at}`;
+            return p.decided_by ? `${buyer}, refunded by <@${p.decided_by}>${at}` : `${buyer}, refunded${at}`;
         case "failed":
-            return `${buyer} · the bot couldn't give ${p.role_id ? `<@&${p.role_id}>` : "the role"}`;
+            return `${buyer}, the bot couldn't give ${p.role_id ? `<@&${p.role_id}>` : "the role"}`;
     }
 }
 
@@ -120,10 +119,6 @@ export interface PurchaseCardInput {
 }
 
 const GONE = "This purchase no longer exists.";
-const NOT_ADMIN = "Only admins can manage purchases.";
-
-/** The Manage button already checks this; the card checks it again on every decision. */
-const isAdmin = (raw: unknown) => clickerLevel(raw as MessageComponentInteraction) === "admin";
 
 /**
  * A6: one purchase for an admin to decide - `biomehunt.shop-purchase`. Opened from the Purchases tab
@@ -144,7 +139,7 @@ export function purchaseCardView(deps: ShopDeps): ViewDefinition<PurchaseCardSta
             return { purchase, guildId, fromMenu };
         },
         render: ({ purchase: p, fromMenu }, kit): ViewRender => {
-            const lines = [`Bought by <@${p.buyer_discord_id}> · <t:${unix(p.created_at)}:f>`];
+            const lines = [`Bought by <@${p.buyer_discord_id}> <t:${unix(p.created_at)}:f>`];
             if (p.kind === "timed_role" && p.role_id && p.role_ends_at && p.status !== "refunded") lines.push(roleText(p));
             const container = new ContainerBuilder()
                 .setAccentColor(statusColor(p))
@@ -166,7 +161,6 @@ export function purchaseCardView(deps: ShopDeps): ViewDefinition<PurchaseCardSta
         on: {
             back: (c) => c.done(),
             deliver: async (c) => {
-                if (!isAdmin(c.raw)) return c.notify(NOT_ADMIN);
                 const res = await deliverFlow(deps, c.state.guildId, c.state.purchase.code, c.user.id);
                 if (res.kind === "ok") c.state.purchase = res.purchase;
                 else if (res.kind === "not_pending") {
@@ -175,7 +169,6 @@ export function purchaseCardView(deps: ShopDeps): ViewDefinition<PurchaseCardSta
                 } else await c.notify(GONE);
             },
             refund: async (c) => {
-                if (!isAdmin(c.raw)) return c.notify(NOT_ADMIN);
                 const current = await reload(c);
                 if (!current) return c.notify(GONE);
                 if (current.status === "refunded") return c.notify("This purchase is already refunded.");

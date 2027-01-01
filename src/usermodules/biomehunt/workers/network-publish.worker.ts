@@ -1,7 +1,10 @@
 import type { BotClient } from "@/core/bot-client";
 import { defineWorker } from "@/define";
+import { createFairRunner } from "@/utils/fair-runner";
 import { defaultNetworkPublishDeps, publishDuePosts } from "../services/network-publish.service";
 import { settings } from "../settings";
+
+const runner = createFairRunner(settings.queues.networkPosts);
 
 /**
  * Every 2s, sends every Network Post whose time has come (the origin's local post plus the home
@@ -11,5 +14,5 @@ import { settings } from "../settings";
 export const networkPublishWorker = defineWorker({
     name: "network-publish",
     intervalMs: settings.workers.networkPublishTickMs,
-    run: (client: BotClient) => publishDuePosts(defaultNetworkPublishDeps(client)),
+    run: (client: BotClient) => publishDuePosts(defaultNetworkPublishDeps(client), runner),
 });

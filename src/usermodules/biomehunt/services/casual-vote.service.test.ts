@@ -99,7 +99,7 @@ test("the finder can't vote on their own find; an unknown vote is not found", as
 
 test("the card is rebuilt from the stored inputs: ping and time on the title block, counts as bullets, no vote id behind '?'", () => {
     const text = JSON.stringify(casualVoteCard(VOTE, { real: 0, fake: 0 }, new Date(1_700_000_000_000)).toJSON());
-    expect(text).toContain("<@&role-1> · <t:1700000000:R>");
+    expect(text).toContain("<@&role-1> <t:1700000000:R>");
     expect(text).toContain("Found by <@finder-1>");
     expect(text).toContain("**3rd** personal find, **41st** in this server");
     expect(text).not.toContain("biomehunt:forward-info");

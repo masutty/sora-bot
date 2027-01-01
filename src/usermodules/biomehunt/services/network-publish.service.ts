@@ -2,6 +2,7 @@ import type { Client, MessageCreateOptions } from "discord.js";
 import { MessageFlags } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
 import { requireSnowflake } from "@/define";
+import { createFairRunner, type FairRunner, waitAtMost } from "@/utils/fair-runner";
 import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import { newTraceRef } from "@/utils/trace";
@@ -34,6 +35,7 @@ import { getVoteWindowMs } from "./biome-vote.service";
 import { clearLogDedup, describeDiscordError, guildLog } from "./guild-log.service";
 import { type EligibilityReport, getNetworkBiomes, loadEligibility } from "./network-eligibility.service";
 import { notifyOwners } from "./owner-dm.service";
+import { createTurns } from "./turns.service";
 
 const logger = new Logger("biomehunt.services.network-publish");
 
@@ -223,22 +225,9 @@ export type ScheduleResult =
 
 /**
  * Per-biome mutex for the dedup's read-then-insert: one macro firing two webhooks lands both events
- * at the same moment, and without it both would read "nothing recent" and both publish. In-process
- * is enough - the bot runs as a single process.
+ * at the same moment, and without it both would read "nothing recent" and both publish.
  */
-const dedupLocks = new Map<string, Promise<unknown>>();
-
-async function withDedupLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const previous = dedupLocks.get(key) ?? Promise.resolve();
-    const run = previous.then(fn, fn);
-    const tail = run.catch(() => undefined);
-    dedupLocks.set(key, tail);
-    try {
-        return await run;
-    } finally {
-        if (dedupLocks.get(key) === tail) dedupLocks.delete(key);
-    }
-}
+const withDedupLock = createTurns();
 
 /**
  * A rare find in a Member Server becomes a pending Network Post, published by the Worker once the
@@ -322,16 +311,19 @@ async function reportMultiMacro(input: ScheduleInput, first: NetworkPostRow, dep
  * Network channel, in shuffled order. A post too late to matter is discarded. The vote opens once
  * the last Mirror is out.
  */
-export async function publishDuePosts(deps: NetworkPublishDeps): Promise<void> {
-    await finalizeStalePublishing(deps);
-    const due = await deps.getDuePendingPosts(deps.now());
-    for (const post of due) {
-        try {
-            await publishOne(post, deps);
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { postId: post.id });
-        }
-    }
+export async function publishDuePosts(
+    deps: NetworkPublishDeps,
+    runner: FairRunner = createFairRunner(settings.queues.networkPosts),
+): Promise<void> {
+    const { perGuild, total } = settings.queues.networkPosts;
+    const skip = runner.skip();
+    await finalizeStalePublishing(skip.guilds, deps);
+    const due = await deps.getDuePendingPosts({ now: deps.now(), perGuild, total, skip });
+    await runner.run(
+        due,
+        (post) => ({ guildId: post.origin_guild_id, key: post.id }),
+        (post) => publishOne(post, deps),
+    );
 }
 
 async function publishOne(post: NetworkPostRow, deps: NetworkPublishDeps): Promise<void> {
@@ -365,7 +357,9 @@ async function publishOne(post: NetworkPostRow, deps: NetworkPublishDeps): Promi
     // Bounded concurrency: fast enough for the p95 target, without one post flooding the rate limiter.
     for (let i = 0; i < order.length; i += settings.network.publishConcurrency) {
         await Promise.all(
-            order.slice(i, i + settings.network.publishConcurrency).map((guild) => sendOneMirror(post, guild, pingRoles, deps)),
+            order
+                .slice(i, i + settings.network.publishConcurrency)
+                .map((guild) => waitAtMost(settings.network.mirrorWaitMs, sendOneMirror(post, guild, pingRoles, deps))),
         );
     }
 
@@ -414,9 +408,10 @@ async function sendOneMirror(
  * published so its vote opens and closes normally - the Mirrors that were recorded get the close
  * edit; any sent but unrecorded one is lost (it then answers "no longer available").
  */
-async function finalizeStalePublishing(deps: NetworkPublishDeps): Promise<void> {
+async function finalizeStalePublishing(busyGuilds: string[], deps: NetworkPublishDeps): Promise<void> {
     const now = deps.now();
-    for (const post of await deps.getStalePublishingPosts(new Date(now.getTime() - settings.network.publishStaleMs))) {
+    const before = new Date(now.getTime() - settings.network.publishStaleMs);
+    for (const post of await deps.getStalePublishingPosts(before, busyGuilds, settings.queues.networkPosts.total)) {
         await deps.markNetworkPostPublished(post.id, now, new Date(now.getTime() + (await deps.voteWindowMs())));
         logger.warn(`Network Post ${post.id} was stuck publishing - finalized`);
     }
@@ -436,7 +431,7 @@ export function parseRelayGuildIds(raw: string): string[] {
         .split(/[\s,]+/)
         .filter(Boolean)
         .map((id) => requireSnowflake(id));
-    if (ids.length === 0) throw new BiomeHuntError("Give at least one guild id in `network_relays`.");
+    if (ids.length === 0) throw new BiomeHuntError("Give at least one server id in `network_relays`.");
     return [...new Set(ids)];
 }
 

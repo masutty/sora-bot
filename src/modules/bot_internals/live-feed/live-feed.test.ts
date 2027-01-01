@@ -74,7 +74,7 @@ describe("LiveFeedController", () => {
         expect(ctl.activeId()).toBe(id);
         await h.advance(INITIAL_MS);
         expect(ctl.activeId()).toBeNull();
-        expect(json(edits[edits.length - 1])).toContain("Live feed closed · timed out");
+        expect(json(edits[edits.length - 1])).toContain("Live feed closed: timed out");
     });
 
     test("extend adds 30s and caps at 14 min", async () => {
@@ -101,7 +101,7 @@ describe("LiveFeedController", () => {
         const b = surface();
         await ctl.start(opts(a.s));
         const idB = await ctl.start(opts(b.s));
-        expect(json(a.edits[a.edits.length - 1])).toContain("closed · replaced");
+        expect(json(a.edits[a.edits.length - 1])).toContain("closed: replaced");
         expect(json(b.sent[0])).not.toContain("closed");
         expect(ctl.activeId()).toBe(idB);
     });
@@ -115,7 +115,7 @@ describe("LiveFeedController", () => {
         expect(ctl.activeId()).toBeNull();
         // The failed live edit, then one best-effort closed edit - and no retry loop after that.
         expect(edits).toHaveLength(3);
-        expect(json(edits[2])).toContain("Live feed closed · edit failed");
+        expect(json(edits[2])).toContain("Live feed closed: edit failed");
         await h.advance(60_000);
         expect(edits).toHaveLength(3);
     });
@@ -226,7 +226,7 @@ describe("LiveFeedController", () => {
         const idA = await startA;
         expect(ctl.activeId()).toBe(idA);
         expect(idA).not.toBe(idB);
-        expect(json(b.edits[b.edits.length - 1])).toContain("closed · replaced");
+        expect(json(b.edits[b.edits.length - 1])).toContain("closed: replaced");
         expect(a.edits).toHaveLength(0);
     });
 
@@ -251,7 +251,7 @@ describe("LiveFeedController", () => {
         expect(live).toHaveLength(1);
         expect(ctl.activeId()).not.toBeNull();
         expect(ids).toContain(ctl.activeId() as string);
-        expect(surfaces.filter((x) => x.edits.some((e) => json(e).includes("closed · replaced")))).toHaveLength(2);
+        expect(surfaces.filter((x) => x.edits.some((e) => json(e).includes("closed: replaced")))).toHaveLength(2);
     });
 
     test("a slow live edit never lands after the closed one", async () => {
@@ -277,7 +277,7 @@ describe("LiveFeedController", () => {
         await Promise.resolve();
         release();
         await stopping;
-        expect(json(applied[applied.length - 1])).toContain("closed · stopped");
+        expect(json(applied[applied.length - 1])).toContain("closed: stopped");
         expect(applied.filter((p) => json(p).includes("closed"))).toHaveLength(1);
     });
 

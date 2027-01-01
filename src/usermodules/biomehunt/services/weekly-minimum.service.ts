@@ -1,5 +1,6 @@
 import type { GuildMember } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
+import { createFairRunner, type FairRunner } from "@/utils/fair-runner";
 import { NO_PINGS, unix } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import {
@@ -9,6 +10,7 @@ import {
     getWeekActivity,
     type WeekActivityRow,
 } from "../repository/weekly-minimum.repository";
+import { settings } from "../settings";
 import type { WeeklyMinimum } from "../types";
 import { type GuildLogEntry, guildLog } from "./guild-log.service";
 
@@ -132,7 +134,7 @@ export function buildCloseEntry(report: WeekReport): GuildLogEntry | null {
     };
 }
 
-export function buildReminder(member: WeekMember, report: WeekReport): string {
+function buildReminder(member: WeekMember, report: WeekReport): string {
     const left = formatLeft(report.targetS, member.activeSeconds);
     return `⏰ <@${member.discordUserId}> you need \`${left}\` more macro time by <t:${unix(report.end)}:F> to reach this week's \`${formatHm(report.targetS)}\`.`;
 }
@@ -169,26 +171,32 @@ export function defaultWeeklySweepDeps(client: BotClient): WeeklySweepDeps {
  * close. The report is loaded before claiming, so a failed load is tried again; claiming before
  * sending means a crash can lose a post but never repeat one.
  */
-export async function runWeeklyMinimums(deps: WeeklySweepDeps, now = new Date()): Promise<void> {
-    for (const m of await deps.due(now, new Date(now.getTime() + DAY_MS))) {
-        try {
+export async function runWeeklyMinimums(
+    deps: WeeklySweepDeps,
+    now = new Date(),
+    runner: FairRunner = createFairRunner(settings.queues.weeklyMinimum),
+): Promise<void> {
+    const skip = runner.skip();
+    const due = await deps.due(now, new Date(now.getTime() + DAY_MS), [...skip.keys, ...skip.guilds], settings.queues.weeklyMinimum.total);
+    await runner.run(
+        due,
+        (m) => ({ guildId: m.guild_id, key: m.guild_id }),
+        async (m) => {
             const closed = m.next_close_at <= now;
             const report = await deps.report(m, closed ? 1 : 0, now);
-            if (!report) continue;
+            if (!report) return "later";
             if (closed) {
-                if (!(await deps.claimClose(m.guild_id, now, weekWindow(m.close_day_utc, m.close_hour_utc, now).end))) continue;
+                if (!(await deps.claimClose(m.guild_id, now, weekWindow(m.close_day_utc, m.close_hour_utc, now).end))) return;
                 const entry = buildCloseEntry(report);
                 if (entry) await deps.postReport(m.guild_id, entry);
-                continue;
+                return;
             }
-            if (!(await deps.claimReminder(m.guild_id))) continue;
+            if (!(await deps.claimReminder(m.guild_id))) return;
             for (const member of report.members.filter((x) => x.group === "below")) {
                 await deps
                     .remind(member.channelId, member.discordUserId, buildReminder(member, report))
                     .catch((err) => logger.warn("Could not send a weekly reminder", { guildId: m.guild_id, error: String(err) }));
             }
-        } catch (err) {
-            logger.error(err instanceof Error ? err : new Error(String(err)), { guildId: m.guild_id });
-        }
-    }
+        },
+    );
 }

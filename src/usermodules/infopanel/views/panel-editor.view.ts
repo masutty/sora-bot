@@ -269,7 +269,6 @@ export function panelEditorView(deps: EditorDeps): ViewDefinition<EditorState, v
                 confirmLabel: "Delete",
                 confirmStyle: ButtonStyle.Danger,
                 cancelLabel: "Cancel",
-                cancelStyle: ButtonStyle.Secondary,
                 onConfirm: async () => {
                     await action();
                     return EmbedFormatter.info("Deleted.");

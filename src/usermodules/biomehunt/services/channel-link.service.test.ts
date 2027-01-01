@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import type { MessageCreateOptions } from "discord.js";
-import { type LinkDeps, type LinkRequest, linkChannel, replaceWebhook } from "./channel-link.service";
+import { type Guild, type MessageCreateOptions, PermissionFlagsBits, PermissionsBitField } from "discord.js";
+import { adminChannelProblem, type LinkDeps, type LinkRequest, linkChannel, replaceWebhook } from "./channel-link.service";
 
 const discordError = (code: number | string) => Object.assign(new Error("failed"), { code });
 
@@ -13,6 +13,7 @@ function setup(over: Partial<LinkDeps> = {}, hasOld = false) {
     const deps: LinkDeps = {
         server: { id: "g", name: "Sol_Hunters" },
         channelProblem: () => null,
+        adminProblem: async () => null,
         ensureUser: async () => ({ id: 1, discord_user_id: "m" }) as never,
         currentLink: async () => (hasOld ? { channelId: "old", webhookId: "ow", encryptedUrl: "enc:ow-url" } : null),
         createWebhook: async (channelId) => {
@@ -125,6 +126,26 @@ test("a channel that can't be linked is refused before anything happens", async 
     const { link, calls } = setup({ channelProblem: () => "Nope." });
     await expect(link({ webhook: { use: "new", dm: true } })).rejects.toThrow("Nope.");
     expect(calls).toEqual([]);
+});
+
+test("a channel its admin may not manage is refused before anything happens", async () => {
+    const { link, calls } = setup({ adminProblem: async () => "Not yours." });
+    await expect(link({ webhook: { use: "new", dm: true } })).rejects.toThrow("Not yours.");
+    expect(calls).toEqual([]);
+});
+
+test("linking needs View Channel and Manage Channels in that channel", async () => {
+    const { ViewChannel, ManageChannels, Administrator } = PermissionFlagsBits;
+    const check = (bits: bigint[], inServer = true) => {
+        const channel = { permissionsFor: () => new PermissionsBitField(bits) };
+        const members = { fetch: async () => (inServer ? {} : Promise.reject(new Error("Unknown Member"))) };
+        return adminChannelProblem({ channels: { cache: new Map([["c", channel]]) }, members } as unknown as Guild, "a", "c");
+    };
+    expect(await check([ViewChannel, ManageChannels])).toBeNull();
+    expect(await check([Administrator])).toBeNull();
+    expect(await check([ViewChannel])).toContain("**Manage Channels**");
+    expect(await check([ManageChannels])).toContain("**View Channel**");
+    expect(await check([Administrator], false)).not.toBeNull();
 });
 
 test("another bot's webhook is replaced in the same channel, and left where it is", async () => {

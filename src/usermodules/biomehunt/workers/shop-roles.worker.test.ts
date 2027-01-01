@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { GuildMember } from "discord.js";
+import { registerStaffRoles } from "@/core/roles/staff-roles";
+import * as approvals from "../repository/role-approvals.repository";
+import * as guildLog from "../services/guild-log.service";
+import { settings } from "../settings";
 import { createShopRolesTick, regrantOnJoin, type ShopRolesDeps } from "./shop-roles.worker";
 
 const NOW = new Date("2026-10-23T12:00:00Z");
@@ -52,22 +56,23 @@ describe("createShopRolesTick", () => {
         expect(deleted).toEqual([]);
     });
 
-    test("reads past the first 50 due grants and handles at most 50", async () => {
-        let limit = 0;
-        const removed: string[] = [];
+    test("asks for a share per server, without the grants that just failed", async () => {
+        const reads: unknown[] = [];
         const { deps } = makeDeps({
-            getDueGrants: async (_now, l) => {
-                limit = l;
-                return Array.from({ length: 80 }, (_, i) => due(i + 1));
+            getDueGrants: async (batch) => {
+                reads.push(batch);
+                return [due(1)];
             },
-            removeRole: async (_g, _u, roleId) => {
-                removed.push(roleId);
-                return "ok";
-            },
+            removeRole: async () => "failed",
         });
-        await createShopRolesTick(deps)();
-        expect(limit).toBe(200);
-        expect(removed).toHaveLength(50);
+        const tick = createShopRolesTick(deps);
+        await tick();
+        await tick();
+        const { perGuild, total } = settings.queues.shopRoles;
+        expect(reads).toEqual([
+            { now: NOW, perGuild, total, skip: { keys: [], guilds: [] } },
+            { now: NOW, perGuild, total, skip: { keys: ["g1:d1:r1"], guilds: [] } },
+        ]);
     });
 
     test("a grant whose removal failed is skipped for 10 minutes while others go ahead", async () => {
@@ -151,7 +156,7 @@ describe("createShopRolesTick", () => {
         await createShopRolesTick(deps)();
     });
 
-    test("a throwing removal on one grant does not stop the others", async () => {
+    test("a throwing removal on one grant does not stop the others, and waits like any failure", async () => {
         const { deps, deleted } = makeDeps({
             getDueGrants: async () => [due(1), due(2)],
             removeRole: async (_g, _u, roleId) => {
@@ -159,7 +164,8 @@ describe("createShopRolesTick", () => {
                 return "ok";
             },
         });
-        await createShopRolesTick(deps)();
+        const tick = createShopRolesTick(deps);
+        await tick();
         expect(deleted).toEqual([["d2", "r2"]]);
     });
 });
@@ -193,6 +199,22 @@ describe("regrantOnJoin", () => {
                 added.push(roleId);
             },
         });
+        expect(added).toEqual(["r2"]);
+    });
+
+    test("a staff role no Administrator picked isn't given back", async () => {
+        registerStaffRoles("test-tickets", () => ["r1"]);
+        const approved = spyOn(approvals, "isRoleApproved").mockImplementation(async () => false);
+        const log = spyOn(guildLog, "guildLog").mockImplementation(async () => {});
+        const added: string[] = [];
+        const back = { ...member, client: {}, roles: { add: async (roleId: string) => void added.push(roleId) } } as unknown as GuildMember;
+        try {
+            await regrantOnJoin(back, { now: () => NOW, getMemberActiveGrants: async () => grants });
+        } finally {
+            registerStaffRoles("test-tickets", undefined);
+            approved.mockRestore();
+            log.mockRestore();
+        }
         expect(added).toEqual(["r2"]);
     });
 });

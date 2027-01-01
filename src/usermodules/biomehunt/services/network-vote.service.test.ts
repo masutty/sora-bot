@@ -126,7 +126,7 @@ function createFakeDeps(initial: NetworkPostRow = post(), opts: { bannedUsers?: 
             return "changed";
         },
         getNetworkBallots: async () => ballots,
-        getDueOpenNetworkVotes: async (now) =>
+        getDueOpenNetworkVotes: async ({ now }) =>
             current.vote_status === "open" && current.vote_closes_at && current.vote_closes_at <= now ? [current] : [],
         closeNetworkVoteRow: async (_id, status, closedBy, decidedBy = null, from = "open") => {
             if (current.vote_status !== from) return null;

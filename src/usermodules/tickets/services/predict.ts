@@ -1,7 +1,7 @@
 import type { AuthorPerms, TypeRow } from "../types";
 import { mentionRoleIds } from "../views/ticket.render";
 import { mentionWarning, ticketProblems } from "./bot-perms";
-import { ticketOverwrites } from "./overwrites";
+import { settableBits, ticketOverwrites } from "./overwrites";
 
 /** Bot permissions in one place, or null when the place can't be found. */
 export interface PermProbe {
@@ -49,7 +49,8 @@ export async function ticketWarnings(probe: PermProber, target: TicketTarget): P
         place = await probe.channelPerms(target.categoryId);
         if (!place) out.push(`I can't see <#${target.categoryId}>.`);
     }
-    place ??= await probe.guildPerms();
+    const server = await probe.guildPerms();
+    place ??= server;
 
     const overwrites = ticketOverwrites({
         guild: { guild_id: target.guildId, admin_role_ids: [...target.adminRoleIds], staff_role_ids: [...target.staffRoleIds] },
@@ -58,7 +59,7 @@ export async function ticketWarnings(probe: PermProber, target: TicketTarget): P
         botId: probe.botId,
         authorPerms: target.authorPerms,
     });
-    out.push(...ticketProblems(place.have, overwrites, place.name));
+    out.push(...ticketProblems(place.have, overwrites, place.name, settableBits(server.have, place.have)));
 
     const ids = pinged(target);
     const ping = ids.length > 0 ? mentionWarning(probe.roles(ids), place.have) : null;

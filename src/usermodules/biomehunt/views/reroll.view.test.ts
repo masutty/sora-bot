@@ -153,7 +153,7 @@ test("reroll: search, search again, keep - spends per draw and applies once", as
     await fake.emit(fake.click("confirm", OWNER));
     let t = text(fake.lastPayload());
     expect(t).toContain("## Poppy");
-    expect(t).toContain("Common · 1 in 2");
+    expect(t).toContain("Common, 1 in 2");
     expect(t).toContain(`⏳ Kept ${DEADLINE}\nYou have \`150 🌱\` left.`);
     expect(t).not.toContain("Roll #");
     expect(comp(fake.lastPayload(), "again").style).toBe(1);
@@ -162,7 +162,7 @@ test("reroll: search, search again, keep - spends per draw and applies once", as
     await fake.emit(fake.click("again", OWNER));
     t = text(fake.lastPayload());
     expect(t).toContain("## Rose Bush");
-    expect(t).toContain("Uncommon · 1 in 4");
+    expect(t).toContain("Uncommon, 1 in 4");
     expect(t).toContain("You have `100 🌱` left.");
 
     await fake.emit(fake.click("apply", OWNER));
@@ -233,7 +233,7 @@ test("reroll: very rare find shows banner and flavor; kept card keeps the banner
     const t = text(payload);
     expect(t).toContain("\u001b[1;33m ★ LEGENDARY FIND ★ \u001b[0m");
     expect(t).toContain("\u001b[33mThis one doesn't grow in just any garden.");
-    expect(t).toContain("Legendary · 1 in 33");
+    expect(t).toContain("Legendary, 1 in 33");
     expect(comp(payload, "again").style).toBe(1);
 
     await fake.emit(fake.click("apply", OWNER));
@@ -247,13 +247,13 @@ test("reroll: mythical and RNGesus banners use their own tag and flavor color", 
     await m.fake.emit(m.fake.click("confirm", OWNER));
     expect(text(m.fake.lastPayload())).toContain("\u001b[1;31;40m ◆ MYTHICAL FIND ◆ \u001b[0m");
     expect(text(m.fake.lastPayload())).toContain("\u001b[31mGardeners talk about this one in whispers.");
-    expect(text(m.fake.lastPayload())).toContain("Mythical · 1 in 1,000");
+    expect(text(m.fake.lastPayload())).toContain("Mythical, 1 in 1,000");
 
     const r = await open(200, "DANDELION", ["GOLDEN_DANDELION"]);
     await r.fake.emit(r.fake.click("confirm", OWNER));
     expect(text(r.fake.lastPayload())).toContain("\u001b[1;37;45m ✦ RNGESUS FIND ✦ \u001b[0m");
     expect(text(r.fake.lastPayload())).toContain("\u001b[35mRNGesus has blessed your garden.");
-    expect(text(r.fake.lastPayload())).toContain("Rngesus · 1 in 100,000");
+    expect(text(r.fake.lastPayload())).toContain("Rngesus, 1 in 100,000");
 });
 
 test("reroll: Search again on a very rare find spends and draws right away", async () => {
@@ -279,9 +279,9 @@ test("reroll: every draw is recorded, kept or not", async () => {
 test("reroll: the found card says New only on the first time the member got that Flower", async () => {
     const { fake } = await open(200, "DANDELION", ["POPPY", "POPPY"]);
     await fake.emit(fake.click("confirm", OWNER));
-    expect(text(fake.lastPayload())).toContain("Common · 1 in 2 · New");
+    expect(text(fake.lastPayload())).toContain("Common, 1 in 2, new");
     await fake.emit(fake.click("again", OWNER));
-    expect(text(fake.lastPayload())).toContain("Common · 1 in 2");
+    expect(text(fake.lastPayload())).toContain("Common, 1 in 2");
     expect(text(fake.lastPayload())).not.toContain("New");
 });
 

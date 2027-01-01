@@ -207,7 +207,7 @@ test("link-category: keeping the webhooks, says what each channel needs, with th
     await click("keep");
     expect(now()).toBe(
         [
-            "### Link channels\n5 channels in <#cat>",
+            "## Link channels\n5 channels in <#cat>",
             "**Current webhooks**\nNobody changes anything in their macro. Keep the other bot in the server. If it leaves, Discord deletes the webhooks it made and these macros stop.",
             "<#x>\n⚠️ No member found",
             "<#nina>\n❌ <@nina>'s channel has no webhook",

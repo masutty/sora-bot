@@ -34,6 +34,10 @@ export interface TranscriptInput {
     serverName: string;
     authorName: string;
     messages: readonly TranscriptMessage[];
+    /** Older messages exist that are not in `messages`. */
+    cut?: boolean;
+    /** The messages' share of the page: past it, the oldest are left out. */
+    maxBytes?: number;
     saved: readonly SavedAttachment[];
     /** The page is read without the log message (a DM): attachments link their original URL and are not marked "not saved". */
     linkOriginals?: boolean;
@@ -121,8 +125,22 @@ export function buildTranscriptHtml(input: TranscriptInput): string {
         ["Opened", time(ticket.opened_at)],
         ...(ticket.closed_at ? [["Closed", time(ticket.closed_at)]] : []),
     ];
-    const header = meta.map(([label, value]) => `<div class="meta">${label}: ${value}</div>`).join("");
-    const body = input.messages.map((m) => renderMessage(m, saved, input.linkOriginals ?? false)).join("\n");
+    // From the newest back, so what doesn't fit is the oldest.
+    const rows: string[] = [];
+    let bytes = 0;
+    for (const message of [...input.messages].reverse()) {
+        const row = renderMessage(message, saved, input.linkOriginals ?? false);
+        bytes += Buffer.byteLength(row) + 1;
+        if (bytes > (input.maxBytes ?? Number.POSITIVE_INFINITY)) break;
+        rows.push(row);
+    }
+    const kept = rows.length;
+    const body = rows.reverse().join("\n");
+    const cutLine =
+        input.cut || kept < input.messages.length
+            ? `<div class="meta">This ticket was too long to save whole. Only its newest messages are here: ${kept.toLocaleString("en-US")}.</div>`
+            : "";
+    const header = meta.map(([label, value]) => `<div class="meta">${label}: ${value}</div>`).join("") + cutLine;
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Ticket #${ticket.number}</title><style>${STYLE}</style></head>
 <body><header><h1>Ticket #${ticket.number}</h1>${header}</header>

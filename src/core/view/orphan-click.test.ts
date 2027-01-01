@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { ButtonStyle, ComponentType, MessageFlags } from "discord.js";
 import { Logger } from "@/utils/logging";
-import { answerOrphanClick, hasLiveView, markViewClosed, markViewListening, type OrphanClick } from "./orphan-click";
+import {
+    answerOrphanClick,
+    answerOrphanModal,
+    hasLiveView,
+    markViewClosed,
+    markViewListening,
+    type OrphanClick,
+    type OrphanModal,
+} from "./orphan-click";
 
 let logInfo: ReturnType<typeof spyOn>;
 let logWarn: ReturnType<typeof spyOn>;
@@ -61,4 +69,38 @@ test("a message stays live until every View listening on it closed", () => {
     expect(hasLiveView("m-live")).toBe(true);
     markViewClosed("m-live");
     expect(hasLiveView("m-live")).toBe(false);
+});
+
+function form(...values: unknown[]) {
+    const replies: { content: string; files?: { attachment: Buffer }[]; flags: number; allowedMentions: unknown }[] = [];
+    const i = {
+        customId: "v:1:modal:1",
+        fields: { fields: new Map(values.map((value, n) => [`f${n}`, { value }])) },
+        reply: async (body: never) => void replies.push(body),
+    };
+    return { i: i as unknown as OrphanModal, replies };
+}
+
+test("a dead form gives the typed text back in private, without pings", async () => {
+    const { i, replies } = form("hello @everyone", "", undefined, "second");
+    await answerOrphanModal(i);
+    expect(replies[0]).toMatchObject({ flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    expect(replies[0].content).toBe(
+        "This form expired, so nothing was saved. This is what you typed:\n```\nhello @everyone\n```\n```\nsecond\n```",
+    );
+});
+
+test("a text too long for a message, or with a code block of its own, comes back whole in a file", async () => {
+    for (const text of ["x".repeat(4000), "a ```b``` c"]) {
+        const { i, replies } = form(text);
+        await answerOrphanModal(i);
+        expect(replies[0].content).toBe("This form expired, so nothing was saved. What you typed is in the file.");
+        expect(replies[0].files?.[0].attachment.toString()).toBe(text);
+    }
+});
+
+test("a dead form with nothing typed only says it expired", async () => {
+    const { i, replies } = form("");
+    await answerOrphanModal(i);
+    expect(replies[0].content).toBe("This form expired, so nothing was saved.");
 });

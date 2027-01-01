@@ -6,6 +6,7 @@ import { getOrCreateGuildConfig } from "../repository/guilds.repository";
 import {
     addNetworkBan,
     addNetworkExclusion,
+    claimOwnerNotice,
     ensureNetworkGuild,
     getNetworkGuild,
     isNetworkBanned,
@@ -14,10 +15,11 @@ import {
     transitionNetworkStatus,
     updateNetworkConfig,
 } from "../repository/network.repository";
+import { settings } from "../settings";
 import { BiomeHuntError, type NetworkBanKind, type NetworkGuildRow, NetworkStatus } from "../types";
 import { buildJoinRequestContainer } from "../views/network.view";
 import { defaultAnnounceDeps, sendWelcomeAnnouncement } from "./network-announce.service";
-import { type EligibilityGap, type EligibilityReport, isConfigGap, loadEligibility } from "./network-eligibility.service";
+import { type EligibilityGap, type EligibilityReport, loadEligibility } from "./network-eligibility.service";
 import { notifyOwners } from "./owner-dm.service";
 
 const logger = new Logger("biomehunt.services.network-membership");
@@ -28,6 +30,7 @@ export interface MembershipDeps {
     ensureNetworkGuild: typeof ensureNetworkGuild;
     getNetworkGuild: typeof getNetworkGuild;
     transitionNetworkStatus: typeof transitionNetworkStatus;
+    claimOwnerNotice: typeof claimOwnerNotice;
     updateNetworkConfig: typeof updateNetworkConfig;
     isNetworkBanned: typeof isNetworkBanned;
     addNetworkBan: typeof addNetworkBan;
@@ -51,6 +54,7 @@ export function defaultMembershipDeps(client: Client): MembershipDeps {
         ensureNetworkGuild,
         getNetworkGuild,
         transitionNetworkStatus,
+        claimOwnerNotice,
         updateNetworkConfig,
         isNetworkBanned,
         addNetworkBan,
@@ -106,24 +110,9 @@ export async function ensureNetworkRow(guildId: string, deps: MembershipDeps): P
     return deps.ensureNetworkGuild(guildId);
 }
 
-/**
- * `/network join`, before the config flow: refuses a banned guild or one already in (or
- * waiting), then returns the gaps the config flow can't fix (forwards, activity). Empty = open the flow.
- */
-export async function precheckJoin(guildId: string, deps: MembershipDeps): Promise<EligibilityGap[]> {
-    await requireNotBanned(guildId, deps);
-    const row = await ensureNetworkRow(guildId, deps);
-    if (row.status === NetworkStatus.MEMBER) {
-        throw new BiomeHuntError("This server is already in the Network. Use `/network config` to change its settings.");
-    }
-    if (row.status === NetworkStatus.PENDING) throw new BiomeHuntError("This server's join request is already waiting for approval.");
-    const report = await deps.loadEligibility(guildId);
-    return report.gaps.filter((g) => !isConfigGap(g));
-}
-
 export type SubmitJoinResult = { kind: "submitted" } | { kind: "ineligible"; gaps: EligibilityGap[] } | { kind: "not_available" };
 
-/** After the config flow: re-checks everything, moves `none` → `pending` and DMs the owners the request. */
+/** "Ask to join": re-checks everything, moves `none` → `pending` and DMs the owners the request, once a day per server. */
 export async function submitJoinRequest(guildId: string, deps: MembershipDeps): Promise<SubmitJoinResult> {
     await requireNotBanned(guildId, deps);
     const report = await deps.loadEligibility(guildId);
@@ -132,6 +121,8 @@ export async function submitJoinRequest(guildId: string, deps: MembershipDeps): 
     const row = await deps.transitionNetworkStatus(guildId, [NetworkStatus.NONE], NetworkStatus.PENDING);
     if (!row) return { kind: "not_available" };
 
+    // Asking and cancelling in a loop must not reach the owners each time. The request is in `/network-admin` either way.
+    if (!(await deps.claimOwnerNotice(guildId, settings.network.ownerNoticeEveryMs))) return { kind: "submitted" };
     await deps.notifyOwners({
         components: [
             buildJoinRequestContainer({ guildId, guildName: deps.guildName(guildId), inviteUrl: row.invite_url, card: report.card }),
@@ -166,11 +157,16 @@ export async function decideJoinRequest(guildId: string, ownerId: string, approv
     return banned ? "banned" : "ok";
 }
 
-/** `/network leave` - immediate. `false` if it wasn't in (or waiting). */
-export async function leaveNetwork(guildId: string, deps: MembershipDeps): Promise<boolean> {
-    const row = await deps.transitionNetworkStatus(guildId, [NetworkStatus.PENDING, NetworkStatus.MEMBER], NetworkStatus.NONE, {
-        forced: false,
-    });
+/**
+ * Leaving, immediate. `from` is what the admin was looking at: cancelling a request must not take out a
+ * server that was approved in the meantime. `false` if it was no longer there.
+ */
+export async function leaveNetwork(
+    guildId: string,
+    deps: MembershipDeps,
+    from: NetworkStatus[] = [NetworkStatus.PENDING, NetworkStatus.MEMBER],
+): Promise<boolean> {
+    const row = await deps.transitionNetworkStatus(guildId, from, NetworkStatus.NONE, { forced: false });
     return row !== null;
 }
 
@@ -187,7 +183,7 @@ export async function removeFromNetwork(guildId: string, ownerId: string, deps: 
 
 /** Forced entry: skips the checklist, sets the Network channel, and makes the guild a forced member. */
 export async function forceIntoNetwork(guildId: string, channelId: string, ownerId: string, deps: MembershipDeps): Promise<void> {
-    if (!deps.hasGuild(guildId)) throw new BiomeHuntError(`I'm not in guild \`${guildId}\`.`);
+    if (!deps.hasGuild(guildId)) throw new BiomeHuntError(`I'm not in server \`${guildId}\`.`);
     await requireNotBanned(guildId, deps);
     await ensureNetworkRow(guildId, deps);
     await deps.updateNetworkConfig(guildId, { networkChannelId: channelId });

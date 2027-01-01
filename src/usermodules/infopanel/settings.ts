@@ -17,6 +17,7 @@ export const settings = {
     /** All title and text of one page; the editor message shares Discord's 4000 with its own labels. */
     maxPageChars: 3000,
     maxUrl: 512,
+    downloadTimeoutMs: 15_000,
     defaultPlaceholder: "Pick an option",
     accentColor: 0x5865f2,
 } as const;

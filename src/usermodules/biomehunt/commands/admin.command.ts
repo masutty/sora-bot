@@ -1,7 +1,7 @@
 import type { Guild } from "discord.js";
 import { ChannelType, type ContainerBuilder, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import type { BotClient } from "@/core/bot-client";
-import { type CommandArgs, defineCommand } from "@/define";
+import { type CommandArgs, defineCommand, handOutProblem } from "@/define";
 import { CommandCategory } from "@/types";
 import { parseDuration } from "@/utils/duration";
 import { EmbedFormatter, type FormattedReply, NO_PINGS } from "@/utils/format";
@@ -10,13 +10,15 @@ import { MAX_DISCORD_CHOICES } from "../constants/biomes.constants";
 import { getGuildFlags } from "../repository/flags.repository";
 import { listBadges, setBadges } from "../services/badge.service";
 import { defaultPauseDeps, forcePause, unpauseByAdmin } from "../services/pause.service";
-import { handOutProblem, STAFF_ACCESS, staffAccess, staffLevel } from "../services/staff.service";
+import { recordRolePick } from "../services/role-approval.service";
+import { forStaff, STAFF_ACCESS, staffAccess, staffLevel } from "../services/staff.service";
 import { type Badge, BiomeHuntError } from "../types";
 import { defaultFlagsDeps, flagsView } from "../views/flags.view";
 import { defaultForwardsDeps, forwardsView } from "../views/forwards.view";
+import { heldLogsView } from "../views/held-logs.view";
 import { defaultLinkCategoryDeps, linkCategoryView } from "../views/link-category.view";
 import { defaultLinkChannelDeps, linkChannelView } from "../views/link-channel.view";
-import { openMemberAdmin, resolveTargetMember } from "../views/member-admin.open";
+import { openMemberAdmin, resolveTarget } from "../views/member-admin.open";
 import { guideFor, settingsFor, setupFor } from "../views/onboarding.open";
 import { defaultQuotasDeps, loadQuotasInput, quotasView } from "../views/quotas.view";
 import { loadSettingsInput } from "../views/settings.view";
@@ -123,6 +125,7 @@ export default defineCommand({
         .addSubcommand((s) => s.setName("shop").setDescription("Sell roles and items for Seeds."))
         .addSubcommand((s) => s.setName("forwarding").setDescription("Where finds get posted, instantly and after a delay."))
         .addSubcommand((s) => s.setName("settings").setDescription("See and change how the bot is set up on this server."))
+        .addSubcommand((s) => s.setName("logs").setDescription("Problems the bot couldn't post in the log channel."))
         .addSubcommandGroup((g) =>
             g
                 .setName("badges")
@@ -210,13 +213,13 @@ export default defineCommand({
         const routeKey = group ? `${group}-${sub}` : sub;
 
         if (routeKey === "member") {
-            await openMemberAdmin(ctx, ctx.guild, await resolveTargetMember(ctx.args));
+            await openMemberAdmin(ctx, ctx.guild, await resolveTarget(ctx.args, ctx.guild));
             return;
         }
 
         if (routeKey === "link-category") {
             await ctx.defer();
-            await ctx.open(linkCategoryView(defaultLinkCategoryDeps(ctx.client, ctx.guild, ctx.user.id)), {});
+            await ctx.open(forStaff(ctx.guild, "admin", linkCategoryView(defaultLinkCategoryDeps(ctx.client, ctx.guild, ctx.user.id))), {});
             return;
         }
 
@@ -227,7 +230,7 @@ export default defineCommand({
             if (!member) throw new BiomeHuntError("Missing required argument: member");
             if (member.user.bot) throw new BiomeHuntError("A bot can't have a macro channel.");
             await ctx.defer();
-            await ctx.open(linkChannelView(defaultLinkChannelDeps(ctx.client, ctx.guild, ctx.user.id)), {
+            await ctx.open(forStaff(ctx.guild, "admin", linkChannelView(defaultLinkChannelDeps(ctx.client, ctx.guild, ctx.user.id))), {
                 channelId: channel.id,
                 memberId: member.id,
                 sameWebhook,
@@ -237,13 +240,19 @@ export default defineCommand({
 
         if (routeKey === "flags") {
             await ctx.defer();
-            await ctx.open(flagsView(defaultFlagsDeps), { guildId: ctx.guild.id, flags: await getGuildFlags(ctx.guild.id) });
+            await ctx.open(forStaff(ctx.guild, "admin", flagsView(defaultFlagsDeps)), {
+                guildId: ctx.guild.id,
+                flags: await getGuildFlags(ctx.guild.id),
+            });
             return;
         }
 
         if (routeKey === "quotas") {
             await ctx.defer();
-            await ctx.open(quotasView(defaultQuotasDeps(ctx.client, ctx.guild)), await loadQuotasInput(ctx.guild.id));
+            await ctx.open(
+                forStaff(ctx.guild, "admin", quotasView(defaultQuotasDeps(ctx.client, ctx.guild))),
+                await loadQuotasInput(ctx.guild.id),
+            );
             return;
         }
 
@@ -253,9 +262,15 @@ export default defineCommand({
             return;
         }
 
+        if (routeKey === "logs") {
+            await ctx.defer();
+            await ctx.open(forStaff(ctx.guild, "admin", heldLogsView()), { guildId: ctx.guild.id });
+            return;
+        }
+
         if (routeKey === "forwarding") {
             await ctx.defer();
-            await ctx.open(forwardsView(defaultForwardsDeps(ctx.client, ctx.guild)), {});
+            await ctx.open(forStaff(ctx.guild, "admin", forwardsView(defaultForwardsDeps(ctx.client, ctx.guild))), {});
             return;
         }
 
@@ -263,7 +278,7 @@ export default defineCommand({
             await ctx.defer();
             // Lazy: the real repositories load only when the shop menu opens.
             const { defaultShopAdminDeps } = await import("../services/shop-admin-deps.service");
-            await ctx.open(shopAdminView(defaultShopAdminDeps(ctx.client, ctx.guild)), undefined);
+            await ctx.open(forStaff(ctx.guild, "admin", shopAdminView(defaultShopAdminDeps(ctx.client, ctx.guild))), undefined);
             return;
         }
 
@@ -304,6 +319,7 @@ async function runSubcommand(
             const roleId = await idOf(args.getRole("role"));
             const refusal = roleId ? await handOutProblem(guild, invokerId, roleId) : null;
             if (refusal) throw new BiomeHuntError(refusal);
+            if (roleId) await recordRolePick(guild, invokerId, roleId, "badge");
             return setBadges(guildId, badge, roleId);
         }
         case "badges-list":

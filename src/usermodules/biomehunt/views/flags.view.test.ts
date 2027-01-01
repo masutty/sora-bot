@@ -76,9 +76,9 @@ test("flags: renders the header, key + default and the right button per state", 
     const { fake } = await open({ REPORT_SESSION_ON_END: true });
     const payload = fake.lastPayload();
 
-    expect(text(payload)).toContain("**Flags**\nTurn optional features on or off for this server.");
-    expect(text(payload)).toContain("`✅` **REPORT_SESSION_ON_END** (default: ON)");
-    expect(text(payload)).toContain("`❌` **PING_ON_QUOTA_MET** (default: OFF)");
+    expect(text(payload)).toContain("## Flags\nTurn optional features on or off for this server.");
+    expect(text(payload)).toContain("`✅` **Session summary** (default: ON)");
+    expect(text(payload)).toContain("`❌` **Quota notices** (default: OFF)");
     expect(comp(payload, "toggle:REPORT_SESSION_ON_END")).toMatchObject({ label: "Turn off", style: ButtonStyle.Danger });
     expect(comp(payload, "toggle:PING_ON_QUOTA_MET")).toMatchObject({ label: "Turn on", style: ButtonStyle.Success });
     expect(text(payload)).toContain(`-# ${FLAG_DEFINITIONS.PING_ON_QUOTA_MET.description}`);
@@ -119,7 +119,7 @@ test("flags: Turn on opens a green confirm with only the On line; Confirm saves 
     const asking = fake.lastPayload();
     const def = FLAG_DEFINITIONS.EXPERIMENT_WEBHOOK_FLOWERS;
     expect(text(asking)).toContain("**Turn on this flag?**");
-    expect(text(asking)).toContain("**EXPERIMENT_WEBHOOK_FLOWERS** (default: OFF)");
+    expect(text(asking)).toContain("**Flowers** (default: OFF)");
     // Only the line that will apply, as a plain sentence - no "On:" label on the confirm.
     expect(text(asking)).toContain("Macro webhooks get a random Flower name and avatar on setup");
     expect(text(asking)).not.toContain("**On:**");

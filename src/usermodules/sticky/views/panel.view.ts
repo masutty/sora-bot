@@ -2,7 +2,7 @@ import { ButtonStyle } from "discord.js";
 import { confirm, defineView, type HandlerContext, paginationHandlers, type ViewDefinition } from "@/define";
 import { EmbedFormatter } from "@/utils/format";
 import { validateCapture } from "../services/capture";
-import { accessMessage, type ChannelAccess } from "../services/channel-access";
+import { accessMessage, type ChannelAccess, isRefusedToMember } from "../services/channel-access";
 import { type SaveOutcome, type StickyService, savedLine } from "../services/sticky.service";
 import { StickyError, type StickyMode } from "../types";
 import { pageCount, renderPanel, STICKIES_PER_PAGE } from "./panel.screens";
@@ -50,8 +50,14 @@ const RED = 0xda373c;
 export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, void, void> {
     const { service, guildId } = deps;
 
+    /** Without the channels this person can't see. The count stays the server's: it is what the limit is about. */
+    async function visibleOverview(): Promise<Overview> {
+        const overview = await service.overview(guildId);
+        return { ...overview, stickies: overview.stickies.filter((x) => deps.access(x.channel_id) !== "user_cannot_see") };
+    }
+
     async function reload(s: PanelState): Promise<void> {
-        s.overview = await service.overview(guildId);
+        s.overview = await visibleOverview();
         s.page = Math.min(s.page, pageCount(s.overview.stickies.length) - 1);
         if (
             (s.screen === "detail" || s.screen === "mode" || s.screen === "delay") &&
@@ -81,6 +87,14 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
         return false;
     }
 
+    /** The same for changing or deleting what is there: only the person's own permissions count. */
+    async function mayManage(c: Ctx, channelId: string): Promise<boolean> {
+        const access = deps.access(channelId);
+        if (!isRefusedToMember(access)) return true;
+        await c.notify(accessMessage[access](channelId));
+        return false;
+    }
+
     function eligibleChannels(): PanelChannel[] | null {
         if (!deps.channels) return null;
         const list = deps
@@ -99,17 +113,14 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
     const open = (i: number) => async (c: Ctx) => {
         const channelId = c.state.overview.stickies[c.state.page * STICKIES_PER_PAGE + i]?.channel_id;
         if (!channelId) return;
-        if (deps.access(channelId) === "user_cannot_manage") {
-            await c.notify(accessMessage.user_cannot_manage(channelId));
-            return;
-        }
+        if (!(await mayManage(c, channelId))) return;
         Object.assign(c.state, { screen: "detail", channelId });
     };
 
     const change = (apply: (channelId: string, value: string) => Promise<unknown>) => async (c: Ctx) => {
         const { channelId } = c.state;
         const value = c.values[0];
-        if (!channelId || !value) return;
+        if (!channelId || !value || !(await mayManage(c, channelId))) return;
         await attempt(c, () => apply(channelId, value));
         await reload(c.state);
         if (c.state.screen === "mode" || c.state.screen === "delay") c.state.screen = "detail";
@@ -121,7 +132,7 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
             const state: PanelState = {
                 screen: "list",
                 page: 0,
-                overview: await service.overview(guildId),
+                overview: await visibleOverview(),
                 channelId: null,
                 capturing: "create",
                 eligible: null,
@@ -145,6 +156,7 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
                 c.state.screen = "detail";
             },
             back: toList,
+            close: (c) => c.done(),
             create: (c) => {
                 Object.assign(c.state, { screen: "pickChannel", channelId: null, capturing: "create", eligible: eligibleChannels() });
             },
@@ -171,7 +183,7 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
             },
             delete: async (c) => {
                 const { channelId } = c.state;
-                if (!channelId) return;
+                if (!channelId || !(await mayManage(c, channelId))) return;
                 const removed = await c.open(
                     confirm({
                         name: "sticky.delete",
@@ -180,7 +192,6 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
                         color: RED,
                         confirmLabel: "Delete",
                         confirmStyle: ButtonStyle.Danger,
-                        cancelStyle: ButtonStyle.Secondary,
                         onConfirm: async () => {
                             await service.remove(channelId);
                             return EmbedFormatter.success("Sticky deleted.");
@@ -199,6 +210,7 @@ export function stickyPanelView(deps: PanelDeps): ViewDefinition<PanelState, voi
                 await c.notify(checked.reason);
                 return;
             }
+            if (!(await allowed(c, channelId))) return;
             let outcome: SaveOutcome | undefined;
             const saved = await attempt(c, async () => {
                 outcome =

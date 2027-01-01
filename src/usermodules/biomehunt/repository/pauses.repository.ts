@@ -1,5 +1,6 @@
 import type { PoolClient } from "pg";
 import { query, transaction } from "@/database/connection";
+import { type DueBatch, fairDueSql } from "./fair-due.repository";
 
 export type PauseKind = "forced" | "self";
 export type PauseNotify = "now" | "session_end";
@@ -135,10 +136,18 @@ export async function claimPauseReminder(pauseId: number): Promise<boolean> {
     return (result.rowCount ?? 0) > 0;
 }
 
-export async function getDueTimedPauses(now: Date): Promise<PauseRow[]> {
-    const result = await query<PauseDbRow>(
-        `SELECT * FROM bh_pauses WHERE ended_at IS NULL AND until_kind = 'time' AND until_at <= $1 ORDER BY until_at`,
-        [now],
+export async function getDueTimedPauses(batch: DueBatch): Promise<Array<PauseRow & { guildId: string }>> {
+    const { rows } = await query<PauseDbRow & { guild_id: string }>(
+        ...fairDueSql(
+            {
+                from: "(SELECT p.*, u.guild_id FROM bh_pauses p JOIN bh_users u ON u.id = p.user_id)",
+                guild: "guild_id",
+                due: "until_at",
+                key: "id",
+                where: "t.ended_at IS NULL AND t.until_kind = 'time'",
+            },
+            batch,
+        ),
     );
-    return result.rows.map(toPauseRow);
+    return rows.map(({ guild_id, ...row }) => ({ ...toPauseRow(row), guildId: guild_id }));
 }

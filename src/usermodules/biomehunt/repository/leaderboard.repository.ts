@@ -6,7 +6,7 @@ export type LeaderboardMetric = "hours" | "rares" | "session" | "biomes" | "merc
 export type FilteredMetric = "biomes" | "merchants";
 
 /** Days each period reaches back - `null` for all time. */
-export const LEADERBOARD_PERIOD_DAYS = { week: 7, month: 30, all: null } as const;
+const LEADERBOARD_PERIOD_DAYS = { week: 7, month: 30, all: null } as const;
 export type LeaderboardPeriod = keyof typeof LEADERBOARD_PERIOD_DAYS;
 
 export interface LeaderboardRow {
