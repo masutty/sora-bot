@@ -46,11 +46,23 @@ export interface PanelManagerDeps {
     guildId: string;
     who: Who;
     exists: Exists;
-    store: Pick<typeof panelRepo, "listPanels" | "updatePanel" | "listEntries" | "addEntry" | "updateEntry" | "removeEntry" | "moveEntry">;
+    store: Pick<
+        typeof panelRepo,
+        "listPanels" | "updatePanel" | "listGuildEntries" | "addEntry" | "updateEntry" | "removeEntry" | "moveEntry"
+    >;
     listTypes: typeof typeRepo.listTypes;
     service: Pick<
         PanelService,
-        "createPanel" | "duplicatePanel" | "deletePanel" | "updatePanel" | "publishPanel" | "movePanel" | "setLayout" | "onePanelPerType"
+        | "createPanel"
+        | "duplicatePanel"
+        | "deletePanel"
+        | "updatePanel"
+        | "publishPanel"
+        | "movePanel"
+        | "setLayout"
+        | "onePanelPerType"
+        | "messageGone"
+        | "channelProblem"
     >;
 }
 
@@ -59,7 +71,7 @@ export function buildPanelManagerDeps(ctx: GuildCommandContext): PanelManagerDep
         guildId: ctx.guild.id,
         who: actorOf(ctx.guild, ctx.user.id, guildRepo.getGuild),
         exists: existsIn(ctx.guild),
-        store: { listPanels: panelRepo.listPanels, listEntries: panelRepo.listEntries, ...panelWrites },
+        store: { listPanels: panelRepo.listPanels, listGuildEntries: panelRepo.listGuildEntries, ...panelWrites },
         listTypes: typeRepo.listTypes,
         service: panelService(defaultPanelDeps(ctx.client)),
     };
@@ -80,16 +92,21 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
 
     /** Re-reads everything the screens show; falls back a screen when what was open is gone. */
     async function reload(s: ManagerState): Promise<void> {
-        const [panels, types] = await Promise.all([store.listPanels(guildId), deps.listTypes(guildId)]);
+        const [panels, types, entries] = await Promise.all([
+            store.listPanels(guildId),
+            deps.listTypes(guildId),
+            store.listGuildEntries(guildId),
+        ]);
         s.panels = panels.map((p) => livePanel(p, deps.exists));
         s.types = types.map((t) => liveType(t, deps.exists));
+        s.allEntries = entries;
         const panel = currentPanel(s);
         if (!panel) {
             const lost = s.panelId !== null;
             Object.assign(s, { panelId: null, entries: [], typeId: null, groupKey: null, gone: false });
             if (lost) s.screen = "list";
         } else {
-            s.entries = await store.listEntries(panel.id);
+            s.entries = entries.filter((e) => e.panel_id === panel.id);
             s.fit = capacity(panel, visibleOf(s));
             if (s.typeId !== null && !currentEntry(s)) {
                 s.typeId = null;
@@ -112,12 +129,12 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         s.page = 0;
     };
 
-    const slotHandlers = (prefix: string, open: (s: ManagerState, index: number) => void) =>
+    const slotHandlers = (prefix: string, open: (s: ManagerState, index: number) => void | Promise<void>) =>
         Object.fromEntries(
             Array.from({ length: settings.listPerPage }, (_, slot) => [
                 `${prefix}:${slot}`,
                 async (c: Ctx) => {
-                    open(c.state, c.state.page * settings.listPerPage + slot);
+                    await open(c.state, c.state.page * settings.listPerPage + slot);
                     await reload(c.state);
                 },
             ]),
@@ -239,7 +256,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
     }
 
     function openChannel(c: Ctx, action: ChannelAction): void {
-        Object.assign(c.state, { screen: "channel", channelAction: action, channelId: null, page: 0 });
+        Object.assign(c.state, { screen: "channel", channelAction: action, channelId: null, channelProblem: null, page: 0 });
     }
 
     async function confirmChannel(c: Ctx): Promise<void> {
@@ -395,13 +412,14 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
     const back = (s: ManagerState): void => {
         const target: Partial<Record<ManagerState["screen"], ManagerState["screen"]>> = {
             editor: "list",
+            more: "editor",
             preview: "editor",
             entries: "editor",
             groups: "editor",
             entry: "entries",
             group: "groups",
             report: "list",
-            channel: s.channelAction === "onePerType" ? "list" : "editor",
+            channel: ({ onePerType: "list", move: "more", publish: "editor" } as const)[s.channelAction],
         };
         const next = target[s.screen];
         if (!next) return;
@@ -419,6 +437,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 page: 0,
                 panels: [],
                 panelId: null,
+                allEntries: [],
                 entries: [],
                 types: [],
                 fit: { ok: true },
@@ -427,6 +446,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 groupKey: null,
                 channelAction: "publish",
                 channelId: null,
+                channelProblem: null,
                 report: null,
                 drafts: {},
             };
@@ -436,9 +456,12 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
         render: renderManager,
         on: adminOnly<ManagerState, void>(deps.who, {
             ...paginationHandlers<ManagerState>({ pages: (s) => pageCount(listLength(s)) }),
-            ...slotHandlers("open", (s, i) => {
+            ...slotHandlers("open", async (s, i) => {
                 const panel = s.panels[i];
-                if (panel) Object.assign(s, { panelId: panel.id, screen: "editor", page: 0, gone: false });
+                if (!panel) return;
+                // Asked here: with nothing to update, no click would find out that someone deleted the message.
+                const gone = panel.channel_id !== null && (await service.messageGone(panel.id));
+                Object.assign(s, { panelId: panel.id, screen: "editor", page: 0, gone });
             }),
             ...slotHandlers("entry", (s, i) => {
                 const entry = s.entries[i];
@@ -468,8 +491,10 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
                 ),
             onePerType: (c) => openChannel(c, "onePerType"),
             channel: async (c) => {
-                await assertSees(deps.who, c.values[0]);
-                c.state.channelId = c.values[0] ?? null;
+                const channelId = c.values[0] ?? null;
+                await assertSees(deps.who, channelId);
+                c.state.channelId = channelId;
+                c.state.channelProblem = channelId && (await service.channelProblem(channelId));
             },
             confirmChannel: confirmChannel,
 
@@ -484,6 +509,7 @@ export function panelManagerView(deps: PanelManagerDeps): ViewDefinition<Manager
             entries: (c) => go(c.state, "entries"),
             groups: (c) => go(c.state, "groups"),
             preview: (c) => go(c.state, "preview"),
+            more: (c) => go(c.state, "more"),
 
             publish: (c) => openChannel(c, "publish"),
             update: runUpdate,

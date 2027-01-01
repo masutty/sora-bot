@@ -1,10 +1,10 @@
 import { settings } from "../settings";
-import type { PanelEntryRow, PanelGroup, PanelRow, TypeRow } from "../types";
+import type { Layout, PanelEntryRow, PanelGroup, PanelRow, TypeRow } from "../types";
 import { TicketsError } from "../types";
 import type { Drafts } from "./guard";
-import { type CapacityResult, type VisibleEntry, visibleEntries } from "./panel.render";
+import { type CapacityResult, type PanelStatus, panelStatus, type VisibleEntry, visibleEntries } from "./panel.render";
 
-export type ManagerScreen = "list" | "editor" | "channel" | "preview" | "report" | "entries" | "entry" | "groups" | "group";
+export type ManagerScreen = "list" | "editor" | "more" | "channel" | "preview" | "report" | "entries" | "entry" | "groups" | "group";
 export type ChannelAction = "publish" | "move" | "onePerType";
 
 /** What the "One panel per type" shortcut did. */
@@ -20,6 +20,9 @@ export interface ManagerState {
     page: number;
     panels: PanelRow[];
     panelId: number | null;
+    /** The entries of every panel, for the list. */
+    allEntries: PanelEntryRow[];
+    /** Those of the open panel. */
     entries: PanelEntryRow[];
     types: TypeRow[];
     fit: CapacityResult;
@@ -29,9 +32,21 @@ export interface ManagerState {
     groupKey: string | null;
     channelAction: ChannelAction;
     channelId: string | null;
+    /** Why the bot can't post in the picked channel. */
+    channelProblem: string | null;
     report: OnePerTypeReport | null;
     drafts: Drafts;
 }
+
+/** What each layout looks like, for the selects. */
+export const LAYOUTS: Record<Layout, string> = {
+    classic: "A text list with buttons below",
+    inline: "A button beside each type",
+    select: "One dropdown menu",
+    single: "One type with one button",
+    grouped: "Types under group headings",
+    compact: "Title and buttons only",
+};
 
 export const MAX_GROUPS = 10;
 export const MAX_GROUP_TITLE = 80;
@@ -42,6 +57,20 @@ export const currentGroup = (s: ManagerState): PanelGroup | null =>
     s.groupKey === null ? null : (currentPanel(s)?.groups.find((g) => g.key === s.groupKey) ?? null);
 export const typeOf = (s: ManagerState, typeId: number) => s.types.find((t) => t.id === typeId) ?? null;
 export const visibleOf = (s: ManagerState): VisibleEntry[] => visibleEntries(s.entries, s.types);
+
+const STATUS_TEXT = {
+    unposted: "`⚪ Not posted`",
+    changed: "`🟡 Changes not posted`",
+    posted: "`✅ Posted`",
+    gone: "`❌ Message deleted`",
+};
+
+/** A panel's status as the screens show it. Only the open panel is known to be `gone`. */
+export function statusOf(s: ManagerState, panel: PanelRow): { status: PanelStatus | "gone"; text: string } {
+    const entries = s.allEntries.filter((e) => e.panel_id === panel.id);
+    const status = s.gone && panel.id === s.panelId ? "gone" : panelStatus(panel, visibleEntries(entries, s.types));
+    return { status, text: STATUS_TEXT[status] };
+}
 
 export const pageCount = (count: number) => Math.max(1, Math.ceil(count / settings.listPerPage));
 
@@ -55,12 +84,17 @@ export function listLength(s: ManagerState): number {
 /** The name shown for an entry: its own label, else the type's name. */
 export const entryLabel = (s: ManagerState, entry: PanelEntryRow) => entry.label || typeOf(s, entry.type_id)?.name || "Unknown type";
 
+export const capitalize = (value: string) => `${value[0]?.toUpperCase()}${value.slice(1)}`;
+
 export const hex = (color: number) => `#${color.toString(16).padStart(6, "0")}`;
 
 /** A refusal from the panel service, with the layout it suggests. The reason is shown as is. */
 export function refusalText(r: { reason: string; suggest?: string }): string {
     if (!r.suggest) return r.reason;
-    const tip = r.suggest === "split" ? "Split the types across more panels or use One panel per type." : `Try the ${r.suggest} layout.`;
+    const tip =
+        r.suggest === "split"
+            ? "Split the types across more panels or use One panel per type."
+            : `Try the **${capitalize(r.suggest)}** layout.`;
     return `${r.reason} ${tip}`;
 }
 

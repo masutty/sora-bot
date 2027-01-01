@@ -104,3 +104,8 @@ CREATE INDEX IF NOT EXISTS tk_ticket_events_ticket_idx ON tk_ticket_events (tick
 export const TICKETS_CLOSING = `
 ALTER TABLE tk_tickets ADD COLUMN IF NOT EXISTS closing_at TIMESTAMPTZ;
 `;
+
+/** The components of the panel's message as JSON, as they were last posted. TEXT, so it compares as it was written. */
+export const PANELS_POSTED = `
+ALTER TABLE tk_panels ADD COLUMN IF NOT EXISTS posted_message TEXT;
+`;
