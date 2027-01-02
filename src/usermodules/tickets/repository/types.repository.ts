@@ -15,6 +15,7 @@ const PATCH_COLUMNS = [
     "category_id",
     "author_perms",
     "questions",
+    "confirm_open",
     "welcome_message",
     "mention_mode",
     "mention_role_ids",
@@ -35,9 +36,9 @@ export async function getType(id: number): Promise<TypeRow | null> {
 export async function insertType(guildId: string, data: NewType): Promise<TypeRow> {
     const result = await query<TypeRow>(
         `INSERT INTO tk_types (guild_id, position, name, emoji, description, color, enabled, staff_role_ids, category_id,
-                               author_perms, questions, welcome_message, mention_mode, mention_role_ids)
+                               author_perms, questions, welcome_message, mention_mode, mention_role_ids, confirm_open)
          VALUES ($1::text, COALESCE((SELECT MAX(position) + 1 FROM tk_types WHERE guild_id = $1::text), 0),
-                 $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                 $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          RETURNING *`,
         [
             guildId,
@@ -53,6 +54,7 @@ export async function insertType(guildId: string, data: NewType): Promise<TypeRo
             data.welcome_message ?? null,
             data.mention_mode ?? "staff",
             data.mention_role_ids ?? [],
+            data.confirm_open ?? true,
         ],
     );
     return result.rows[0] as TypeRow;

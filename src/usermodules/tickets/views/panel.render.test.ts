@@ -36,6 +36,7 @@ const type = (id: number, over: Partial<TypeRow> = {}): TypeRow => ({
     category_id: null,
     author_perms: null,
     questions: [],
+    confirm_open: true,
     welcome_message: null,
     mention_mode: "staff",
     mention_role_ids: [],

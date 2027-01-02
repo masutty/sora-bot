@@ -13,6 +13,7 @@ import {
     COMPACT,
     headline,
     note,
+    onOff,
     permItems,
     roles,
     status,
@@ -81,6 +82,11 @@ function typeEditor(s: SettingsState, kit: RenderKit, t: LiveType): ViewRender {
             text: `**Questions:** ${t.questions.length} of ${settings.maxQuestions}`,
             button: button(kit, "questions", "Edit"),
             note: note("The form members fill in before the ticket opens."),
+        },
+        {
+            text: `**Ask for confirmation:** ${onOff(t.confirm_open)}`,
+            button: toggle(kit, "confirmOpen", t.confirm_open),
+            note: note("Members confirm first, so nobody opens a ticket by mistake."),
         },
         {
             text: `**Welcome message:** ${t.welcome_message ? "Custom" : "Default"}`,
@@ -237,7 +243,7 @@ function questions(kit: RenderKit, t: TypeRow): ViewRender {
     const container = box(t.color);
     headline(container, `## ${typeTitle(t)}: questions (${t.questions.length}/${settings.maxQuestions})`);
     if (t.questions.length === 0)
-        container.addTextDisplayComponents((td) => td.setContent("No questions: members open a ticket in one click."));
+        container.addTextDisplayComponents((td) => td.setContent("No questions: the ticket opens without a form."));
     addItems(
         container,
         t.questions.map((q, i) => ({

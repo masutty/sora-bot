@@ -1,9 +1,9 @@
 import { defineCog } from "@/define";
 import { Logger } from "@/utils/logging";
 import ticketCommand from "./commands/ticket.command";
-import { openComponent, pickComponent } from "./components/open.component";
+import { confirmComponent, openComponent, pickComponent } from "./components/open.component";
 import { ticketActionsComponent } from "./components/ticket-actions.component";
-import { PANELS_POSTED, TICKETS_CLOSING, TICKETS_SCHEMA } from "./migrations";
+import { PANELS_POSTED, TICKETS_CLOSING, TICKETS_SCHEMA, TYPES_CONFIRM } from "./migrations";
 import { listStaffRoleIds } from "./repository/guilds.repository";
 import { defaultTicketDeps, markChannelDeleted } from "./services/ticket.service";
 
@@ -18,7 +18,7 @@ export default defineCog({
 
     commands: [ticketCommand],
     staffRoles: listStaffRoleIds,
-    components: [openComponent(), pickComponent(), ticketActionsComponent()],
+    components: [openComponent(), pickComponent(), confirmComponent(), ticketActionsComponent()],
 
     events: {
         async channelDelete(client, channel) {
@@ -29,5 +29,5 @@ export default defineCog({
         },
     },
 
-    migrations: [TICKETS_SCHEMA, TICKETS_CLOSING, PANELS_POSTED],
+    migrations: [TICKETS_SCHEMA, TICKETS_CLOSING, PANELS_POSTED, TYPES_CONFIRM],
 });

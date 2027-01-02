@@ -42,6 +42,7 @@ const type = (id: number, over: Partial<TypeRow> = {}): TypeRow => ({
     category_id: null,
     author_perms: null,
     questions: [],
+    confirm_open: true,
     welcome_message: null,
     mention_mode: "staff",
     mention_role_ids: [],
@@ -734,4 +735,13 @@ test("a channel the admin can't see can't be picked", async () => {
     await toMore(t.fake, "typeCategoryOpen");
     await click(t.fake, "typeCategory", ["hidden"]);
     expect(t.types()[0]?.category_id).toBeNull();
+});
+
+test("Ask for confirmation is switched per type", async () => {
+    const { fake, types } = await open([type(1), type(2)]);
+    await toEditor(fake);
+    expect(text(fake.lastPayload())).toContain("**Ask for confirmation:** On");
+    await click(fake, "confirmOpen");
+    expect(text(fake.lastPayload())).toContain("**Ask for confirmation:** Off");
+    expect(types().map((t) => t.confirm_open)).toEqual([false, true]);
 });

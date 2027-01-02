@@ -67,6 +67,8 @@ export interface TypeRow {
     category_id: string | null;
     author_perms: Partial<AuthorPerms> | null;
     questions: Question[];
+    /** Members confirm before the ticket opens. */
+    confirm_open: boolean;
     welcome_message: string | null;
     mention_mode: MentionMode;
     mention_role_ids: string[];
