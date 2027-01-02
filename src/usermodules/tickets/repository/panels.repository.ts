@@ -18,6 +18,7 @@ const PANEL_COLUMNS = [
     "groups",
     "channel_id",
     "message_id",
+    "posted_message",
 ] as const;
 const ENTRY_COLUMNS = ["label", "emoji", "style", "group_key"] as const;
 
@@ -105,6 +106,15 @@ export async function duplicatePanel(id: number, name: string): Promise<PanelRow
 
 export async function listEntries(panelId: number): Promise<PanelEntryRow[]> {
     const result = await query<PanelEntryRow>(`SELECT * FROM tk_panel_entries WHERE panel_id = $1 ORDER BY position, type_id`, [panelId]);
+    return result.rows;
+}
+
+/** The entries of every panel of the server. */
+export async function listGuildEntries(guildId: string): Promise<PanelEntryRow[]> {
+    const result = await query<PanelEntryRow>(
+        `SELECT e.* FROM tk_panel_entries e JOIN tk_panels p ON p.id = e.panel_id WHERE p.guild_id = $1 ORDER BY e.panel_id, e.position, e.type_id`,
+        [guildId],
+    );
     return result.rows;
 }
 

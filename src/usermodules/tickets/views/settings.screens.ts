@@ -49,7 +49,7 @@ export function addWarnings(container: ContainerBuilder, warnings: readonly stri
 }
 export const roles = (ids: readonly string[], empty = NOT_SET) => (ids.length > 0 ? ids.map((id) => `<@&${id}>`).join(", ") : empty);
 export const typeTitle = (t: { emoji: string | null; name: string }) => (t.emoji ? `${t.emoji} ${t.name}` : t.name);
-export const status = (enabled: boolean) => (enabled ? "✅ Enabled" : "❌ Disabled");
+export const status = (enabled: boolean) => (enabled ? "`✅ Enabled`" : "`❌ Disabled`");
 export const onOff = (value: boolean) => (value ? "On" : "Off");
 
 export const headline = (container: ContainerBuilder, content: string) => {
@@ -73,7 +73,7 @@ export const permItems = (kit: RenderKit, perms: AuthorPerms, prefix: string): I
         note: note(PERM_INFO[key].note),
     }));
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** One setting: bold title, the value under it, and its button. */
 function addSetting(container: ContainerBuilder, title: string, value: string, accessory: ButtonBuilder): void {
@@ -96,19 +96,33 @@ function logsSummary({ guild }: SettingsState): string {
     return `<#${guild.log_channel_id}>, ${guild.log_events.length} of ${LOG_EVENTS.length} events${copy}`;
 }
 
-/** Dividers only between the groups: one per setting would pass Discord's 40 components. */
+/** What is used often, and the way to everything else. Problems of the server settings are told here too. */
 function hub(s: SettingsState, kit: RenderKit): ViewRender {
-    const { guild, types } = s;
-    const effective = mergeAuthorPerms(guild.author_perms);
-    const allowed = AUTHOR_PERM_KEYS.filter((key) => effective[key]).length;
+    const { types } = s;
     const enabled = types.filter((t) => t.enabled).length;
     const container = box();
-    const add = (title: string, value: string, key: string, label = "Edit") => addSetting(container, title, value, button(kit, key, label));
-
-    container.addTextDisplayComponents((td) => td.setContent("## Ticket settings"));
-    add("Panels", panelsSummary(s), "panels");
-    add("Ticket types", types.length > 0 ? `${plural(types.length, "type")}, ${enabled} enabled` : "None", "types");
+    headline(container, "## Ticket settings");
+    addSetting(container, "Panels", panelsSummary(s), button(kit, "panels", "Edit"));
+    const typesText = types.length > 0 ? `${plural(types.length, "type")}, ${enabled} enabled` : "None";
+    addSetting(container, "Ticket types", typesText, button(kit, "types", "Edit"));
     addDivider(container);
+    addSetting(container, "Server settings", "Category, roles, logs, permissions and limits.", button(kit, "server", "Open"));
+    addDivider(container);
+    addSetting(container, "Setup", "Go through the main settings again, step by step.", button(kit, "setup", "Run the setup again"));
+    addSetting(container, "Help", "Add a new ticket type in three steps.", button(kit, "how", "How does this work?"));
+    addWarnings(container, s.warnings);
+    return wrap(container, kit.row(button(kit, "close", "Close")));
+}
+
+/** Set once and rarely changed. */
+function serverScreen(s: SettingsState, kit: RenderKit): ViewRender {
+    const { guild } = s;
+    const effective = mergeAuthorPerms(guild.author_perms);
+    const allowed = AUTHOR_PERM_KEYS.filter((key) => effective[key]).length;
+    const container = box();
+    const add = (title: string, value: string, key: string) => addSetting(container, title, value, button(kit, key, "Edit"));
+
+    headline(container, "## Server settings");
     add("Category", guild.default_category_id ? `<#${guild.default_category_id}>` : NOT_SET, "category");
     add("Roles", `Staff: ${shortRoles(guild.staff_role_ids)}\nAdmins: ${shortRoles(guild.admin_role_ids)}`, "roles");
     add("Logs", logsSummary(s), "logs");
@@ -116,13 +130,27 @@ function hub(s: SettingsState, kit: RenderKit): ViewRender {
     add("Author permissions", `${allowed} of ${AUTHOR_PERM_KEYS.length} allowed`, "perms");
     const limit = `${plural(guild.max_open_per_user, "open ticket")} per member`;
     add("Limits", `${limit}, and authors ${guild.author_can_close ? "can" : "can't"} close their own`, "limits");
-    addDivider(container);
-    add("Setup", "Go through the main settings again, step by step.", "setup", "Run the setup again");
-    if (s.warnings.length > 0) {
-        addDivider(container);
-        container.addTextDisplayComponents((td) => td.setContent(warningLines(s.warnings)));
-    }
-    return wrap(container, kit.row(button(kit, "close", "Close")));
+    addWarnings(container, s.warnings);
+    return wrap(container, backRow(kit));
+}
+
+function howScreen(kit: RenderKit): ViewRender {
+    const container = box();
+    headline(container, "## How does this work?");
+    container.addTextDisplayComponents((td) =>
+        td.setContent("Members open a ticket from a panel. Each option on the panel is a ticket type."),
+    );
+    container.addTextDisplayComponents((td) =>
+        td.setContent(
+            [
+                "**Add a new type**",
+                "1. Open **Ticket types** and press **Create**.",
+                "2. Open **Panels**, pick your panel and add the type in **Types**.",
+                "3. Press **Update** on the panel, so members see it.",
+            ].join("\n"),
+        ),
+    );
+    return wrap(container, backRow(kit));
 }
 
 function categoryScreen(s: SettingsState, kit: RenderKit): ViewRender {
@@ -139,7 +167,7 @@ function categoryScreen(s: SettingsState, kit: RenderKit): ViewRender {
         ),
     );
     addWarnings(container, s.warnings);
-    return wrap(container, backRow(kit));
+    return wrap(container, backRow(kit, "server"));
 }
 
 function limitsScreen(s: SettingsState, kit: RenderKit): ViewRender {
@@ -162,7 +190,7 @@ function limitsScreen(s: SettingsState, kit: RenderKit): ViewRender {
         ],
         COMPACT,
     );
-    return wrap(container, backRow(kit));
+    return wrap(container, backRow(kit, "server"));
 }
 
 function rolesScreen(s: SettingsState, kit: RenderKit): ViewRender {
@@ -187,7 +215,7 @@ function rolesScreen(s: SettingsState, kit: RenderKit): ViewRender {
     );
     container.addActionRowComponents(select("staffRoles", guild.staff_role_ids));
     addWarnings(container, s.warnings);
-    return wrap(container, backRow(kit));
+    return wrap(container, backRow(kit, "server"));
 }
 
 function permsScreen(s: SettingsState, kit: RenderKit): ViewRender {
@@ -195,7 +223,7 @@ function permsScreen(s: SettingsState, kit: RenderKit): ViewRender {
     headline(container, "## Author permissions");
     addItems(container, permItems(kit, mergeAuthorPerms(s.guild.author_perms), "perm"), COMPACT);
     addWarnings(container, s.warnings);
-    return wrap(container, backRow(kit));
+    return wrap(container, backRow(kit, "server"));
 }
 
 function logs(s: SettingsState, kit: RenderKit): ViewRender {
@@ -244,7 +272,7 @@ function logs(s: SettingsState, kit: RenderKit): ViewRender {
         COMPACT,
     );
     addWarnings(container, s.warnings);
-    return wrap(container, backRow(kit));
+    return wrap(container, backRow(kit, "server"));
 }
 
 /** Renders the hub and the server-wide screens; null for any other screen. */
@@ -252,6 +280,10 @@ export function renderGeneralScreens(s: SettingsState, kit: RenderKit): ViewRend
     switch (s.screen) {
         case "hub":
             return hub(s, kit);
+        case "server":
+            return serverScreen(s, kit);
+        case "how":
+            return howScreen(kit);
         case "category":
             return categoryScreen(s, kit);
         case "limits":

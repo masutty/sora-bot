@@ -2,16 +2,19 @@ import { ButtonStyle } from "discord.js";
 import { addDivider, addItems, type Item, type RenderKit } from "@/define";
 import type { ButtonStyleName } from "../types";
 import {
+    capitalize,
     currentEntry,
     currentGroup,
     currentPanel,
     entryLabel,
+    LAYOUTS,
     MAX_GROUPS,
     type ManagerScreen,
     type ManagerState,
     typeOf,
 } from "./panel-manager.state";
 import { accent, listFooter, type Parts, pageSlice, row, text } from "./panel-manager.ui";
+import { button, COMPACT, headline, note, plural, status, typeTitle } from "./settings.screens";
 
 export const BUTTON_STYLES: ButtonStyleName[] = ["primary", "secondary", "success", "danger"];
 export const GROUP_STYLES = ["classic", "inline"] as const;
@@ -19,26 +22,30 @@ export const NO_GROUP = "none";
 /** Discord allows 25 options in one select. */
 const MAX_SELECT_OPTIONS = 25;
 
-const cap = (value: string) => `${value[0]?.toUpperCase()}${value.slice(1)}`;
+/** Discord calls them primary, secondary and so on; admins see a color. */
+const BUTTON_COLORS: Record<ButtonStyleName, { emoji: string; label: string }> = {
+    primary: { emoji: "🟦", label: "Blue" },
+    secondary: { emoji: "⬛", label: "Gray" },
+    success: { emoji: "🟩", label: "Green" },
+    danger: { emoji: "🟥", label: "Red" },
+};
 
 function entriesScreen(s: ManagerState, kit: RenderKit): Parts {
     const panel = currentPanel(s);
     const box = accent(panel?.color);
-    text(box, `## ${panel?.name ?? "Panel"}: ticket types`);
+    headline(box, `## ${panel?.name ?? "Panel"}: ticket types`);
     if (s.entries.length === 0) text(box, "No ticket types yet.");
     const items: Item[] = pageSlice(s.entries, s.page).map((entry, slot) => {
         const type = typeOf(s, entry.type_id);
-        const emoji = entry.emoji || type?.emoji;
+        const name = typeTitle({ emoji: entry.emoji || type?.emoji || null, name: entryLabel(s, entry) });
+        const color = BUTTON_COLORS[entry.style ?? "primary"];
+        const off = type?.enabled === false ? `${status(false)} ` : "";
         return {
-            text: `${emoji ? `${emoji} ` : ""}**${entryLabel(s, entry)}**`,
-            note: type?.enabled === false ? "-# ❌ Disabled, hidden from the panel" : undefined,
+            text: `- **${name}**\n> ${off}\`${color.emoji} ${color.label}\``,
             button: kit.button(`entry:${slot}`, (b) => b.setLabel("Edit")),
         };
     });
-    if (items.length > 0) {
-        addDivider(box);
-        addItems(box, items, { notesBeside: true });
-    }
+    addItems(box, items);
 
     const inPanel = new Set(s.entries.map((e) => e.type_id));
     const addable = s.types.filter((t) => !inPanel.has(t.id)).slice(0, MAX_SELECT_OPTIONS);
@@ -55,7 +62,7 @@ function entriesScreen(s: ManagerState, kit: RenderKit): Parts {
                             addable.map((t) => ({
                                 label: t.name.slice(0, 100),
                                 value: String(t.id),
-                                ...(t.enabled ? {} : { description: "Disabled" }),
+                                ...(t.enabled ? {} : { description: "Disabled, so members won't see it" }),
                             })),
                         ),
                 ),
@@ -73,23 +80,27 @@ function entryScreen(s: ManagerState, kit: RenderKit): Parts {
     if (!panel || !entry) return entriesScreen(s, kit);
     const type = typeOf(s, entry.type_id);
     const box = accent(panel.color);
-    const emoji = entry.emoji || type?.emoji;
-    const lines = [
-        `## ${emoji ? `${emoji} ` : ""}${entryLabel(s, entry)}`,
-        `- **Type:** ${type?.name ?? "Unknown"}`,
-        `- **Button:** ${cap(entry.style ?? "primary")}`,
-    ];
-    if (panel.layout === "grouped") {
-        lines.push(`- **Group:** ${panel.groups.find((g) => g.key === entry.group_key)?.title ?? "None"}`);
+    headline(box, `## ${typeTitle({ emoji: entry.emoji || type?.emoji || null, name: entryLabel(s, entry) })}`);
+    if (type?.enabled === false) {
+        text(box, `**Status:** ${status(false)}\n${note("Hidden from the panel until the ticket type is enabled.")}`);
+        addDivider(box);
     }
-    if (type?.enabled === false) lines.push("- **Status:** ❌ Disabled, hidden from the panel");
-    text(box, lines.join("\n"));
+    const own = [entry.emoji, entry.label].filter(Boolean).join(" ");
+    const changes = note("Changes the name and emoji on this panel only.");
+    addItems(
+        box,
+        [{ text: `**Button text:** ${own || "Same as the type"}`, note: changes, button: button(kit, "entryEdit", "Edit") }],
+        COMPACT,
+    );
+    addDivider(box);
+    text(box, "**Button color**");
     box.addActionRowComponents(
         kit.row(
             kit.stringSelect("entryStyle", (m) =>
-                m.setPlaceholder("Button style").addOptions(
+                m.addOptions(
                     BUTTON_STYLES.map((value) => ({
-                        label: cap(value),
+                        label: BUTTON_COLORS[value].label,
+                        emoji: BUTTON_COLORS[value].emoji,
                         value,
                         default: value === (entry.style ?? "primary"),
                     })),
@@ -98,11 +109,12 @@ function entryScreen(s: ManagerState, kit: RenderKit): Parts {
         ),
     );
     if (panel.layout === "grouped" && panel.groups.length > 0) {
+        text(box, "**Group**");
         box.addActionRowComponents(
             kit.row(
                 kit.stringSelect("entryGroup", (m) =>
-                    m.setPlaceholder("Group").addOptions(
-                        { label: "No group", value: NO_GROUP, default: !entry.group_key },
+                    m.addOptions(
+                        { label: "No group", value: NO_GROUP, default: !panel.groups.some((g) => g.key === entry.group_key) },
                         ...panel.groups.map((g) => ({
                             label: g.title.slice(0, 100),
                             value: g.key,
@@ -113,34 +125,29 @@ function entryScreen(s: ManagerState, kit: RenderKit): Parts {
             ),
         );
     }
+    addDivider(box);
     const index = s.entries.indexOf(entry);
-    return [
-        box,
-        row(
-            kit.button("entryEdit", (b) => b.setLabel("Edit")),
+    box.addActionRowComponents(
+        kit.row(
             kit.button("entryUp", (b) => b.setLabel("Move up").setDisabled(index <= 0)),
             kit.button("entryDown", (b) => b.setLabel("Move down").setDisabled(index >= s.entries.length - 1)),
             kit.button("entryRemove", (b) => b.setLabel("Remove").setStyle(ButtonStyle.Danger)),
-            kit.button("back", (b) => b.setLabel("Back")),
         ),
-    ];
+    );
+    return [box, row(button(kit, "back", "Back"))];
 }
 
 function groupsScreen(s: ManagerState, kit: RenderKit): Parts {
     const panel = currentPanel(s);
     const box = accent(panel?.color);
-    text(box, `## ${panel?.name ?? "Panel"}: groups`);
+    headline(box, `## ${panel?.name ?? "Panel"}: groups`);
     const groups = panel?.groups ?? [];
     if (groups.length === 0) text(box, "No groups yet.");
     const items: Item[] = pageSlice(groups, s.page).map((g, slot) => ({
-        text: `**${g.title}**`,
-        note: `-# ${s.entries.filter((e) => e.group_key === g.key).length} types, ${g.style}`,
+        text: `- **${g.title}**\n> \`🎫 ${s.entries.filter((e) => e.group_key === g.key).length}\``,
         button: kit.button(`group:${slot}`, (b) => b.setLabel("Edit")),
     }));
-    if (items.length > 0) {
-        addDivider(box);
-        addItems(box, items, { notesBeside: true });
-    }
+    addItems(box, items);
     return [
         box,
         ...listFooter(s, kit, groups.length, [
@@ -161,27 +168,44 @@ function groupScreen(s: ManagerState, kit: RenderKit): Parts {
     if (!panel || !group) return groupsScreen(s, kit);
     const box = accent(panel.color);
     const members = s.entries.filter((e) => e.group_key === group.key).length;
-    text(box, [`## ${group.title}`, `- **Style:** ${cap(group.style)}`, `- **Types:** ${members}`].join("\n"));
+    headline(box, `## ${group.title}`);
+    addItems(
+        box,
+        [
+            {
+                text: `**Name:** ${group.title}`,
+                note: note(`${plural(members, "ticket type")} under it.`),
+                button: button(kit, "groupRename", "Edit"),
+            },
+        ],
+        COMPACT,
+    );
+    addDivider(box);
+    text(box, "**Layout**");
     box.addActionRowComponents(
         kit.row(
             kit.stringSelect("groupStyle", (m) =>
-                m
-                    .setPlaceholder("Style")
-                    .addOptions(GROUP_STYLES.map((value) => ({ label: cap(value), value, default: value === group.style }))),
+                m.addOptions(
+                    GROUP_STYLES.map((value) => ({
+                        label: capitalize(value),
+                        value,
+                        description: LAYOUTS[value],
+                        default: value === group.style,
+                    })),
+                ),
             ),
         ),
     );
+    addDivider(box);
     const index = panel.groups.indexOf(group);
-    return [
-        box,
-        row(
-            kit.button("groupRename", (b) => b.setLabel("Rename")),
+    box.addActionRowComponents(
+        kit.row(
             kit.button("groupUp", (b) => b.setLabel("Move up").setDisabled(index <= 0)),
             kit.button("groupDown", (b) => b.setLabel("Move down").setDisabled(index >= panel.groups.length - 1)),
             kit.button("groupRemove", (b) => b.setLabel("Remove").setStyle(ButtonStyle.Danger)),
-            kit.button("back", (b) => b.setLabel("Back")),
         ),
-    ];
+    );
+    return [box, row(button(kit, "back", "Back"))];
 }
 
 export const entriesScreens: Record<

@@ -139,24 +139,92 @@ async function toEditor(fake: Fake, slot = 0) {
     await click(fake, `open:${slot}`);
 }
 
-test("the hub shows one line per setting with its current value", async () => {
+/** A screen behind Server settings, from the first screen. */
+async function toServer(fake: Fake, key: string) {
+    await click(fake, "server");
+    await click(fake, key);
+}
+
+/** From a screen behind Server settings to the first one. */
+async function home(fake: Fake) {
+    await click(fake, "server");
+    await click(fake, "back");
+}
+
+/** Something behind More options, from the type's editor. */
+async function toMore(fake: Fake, key: string) {
+    await click(fake, "typeMore");
+    await click(fake, key);
+}
+
+test("the first screen shows what is used often, and Server settings the rest with its value", async () => {
     const { fake } = await open([type(1), type(2, { enabled: false })]);
     const t = text(fake.lastPayload());
+    for (const line of ["**Panels**\nNone", "**Ticket types**\n2 types, 1 enabled", "**Server settings**", "**Setup**", "**Help**"]) {
+        expect(t).toContain(line);
+    }
+    expect(t).not.toContain("**Category**");
+    await click(fake, "server");
+    const server = text(fake.lastPayload());
     for (const line of [
-        "**Panels**\nNone",
-        "**Ticket types**\n2 types, 1 enabled",
         "**Category**\nNot set",
         "**Roles**\nStaff: Not set\nAdmins: Not set",
         "**Logs**\nNot set",
         "**Author permissions**\n5 of 7 allowed",
         "**Limits**\n1 open ticket per member, and authors can close their own",
-        "**Setup**",
     ]) {
-        expect(t).toContain(line);
+        expect(server).toContain(line);
     }
-    expect(t).not.toContain("·");
+    await click(fake, "back");
     await click(fake, "close");
     expect(byKey(fake.lastPayload(), "panels")).toBeUndefined();
+});
+
+test("How does this work? explains how to add a type, and Back returns", async () => {
+    const { fake } = await open();
+    await click(fake, "how");
+    const t = text(fake.lastPayload());
+    for (const word of ["**Create**", "**Panels**", "**Update**"]) expect(t).toContain(word);
+    await click(fake, "back");
+    expect(text(fake.lastPayload())).toContain("## Ticket settings");
+});
+
+test("the types list shows the status, and the number of questions only when there are some", async () => {
+    const { fake } = await open([
+        type(1, { emoji: "🤖", questions: [question("Q1"), question("Q2")] }),
+        type(2, { enabled: false, description: "Not shown here" }),
+    ]);
+    await click(fake, "types");
+    const lines = text(fake.lastPayload()).split("\n");
+    expect(lines).toContain("- **🤖 Type 1**");
+    expect(lines).toContain("> `✅ Enabled` `📝 2`");
+    expect(lines).toContain("- **Type 2**");
+    expect(lines).toContain("> `❌ Disabled`");
+});
+
+test("the types list and a type stay within Discord's limits at their largest", async () => {
+    const big = Array.from({ length: settings.maxTypes }, (_, i) =>
+        type(i + 1, {
+            name: "n".repeat(80),
+            emoji: "<a:wave:123456789012345678>",
+            description: "d".repeat(100),
+            mention_mode: "roles",
+            staff_role_ids: Array.from({ length: 25 }, (_, r) => `1234567890123456${r + 10}`),
+            mention_role_ids: Array.from({ length: 25 }, (_, r) => `2234567890123456${r + 10}`),
+            questions: Array.from({ length: settings.maxQuestions }, (_, q) => question(`Q${q}`)),
+        }),
+    );
+    const { fake } = await open(big, { have: P.ViewChannel });
+    const fits = () => {
+        expect(nodes(fake.lastPayload()).length).toBeLessThanOrEqual(40);
+        expect(text(fake.lastPayload()).length).toBeLessThanOrEqual(4000);
+    };
+    await click(fake, "types");
+    fits();
+    await click(fake, "open:0");
+    fits();
+    await click(fake, "typeMore");
+    fits();
 });
 
 test("Panels and Run the setup again open their menus and read the result back", async () => {
@@ -181,30 +249,34 @@ test("the hub stays within Discord's limits with everything at its largest", asy
         log_channel_id: "12345678901234567891",
         dm_transcript: true,
     });
-    await click(fake, "panels");
-    const p = fake.lastPayload();
-    expect(nodes(p).length).toBeLessThanOrEqual(40);
-    expect(text(p).length).toBeLessThanOrEqual(4000);
-    expect(text(p)).toContain("and 22 more");
+    for (const key of ["panels", "server"]) {
+        await click(fake, key);
+        const p = fake.lastPayload();
+        expect(nodes(p).length).toBeLessThanOrEqual(40);
+        expect(text(p).length).toBeLessThanOrEqual(4000);
+        // A problem in Server settings is told on the first screen too.
+        expect(text(p)).toContain("⚠️");
+    }
+    expect(text(fake.lastPayload())).toContain("and 22 more");
 });
 
 test("only the person who opened the hub can use it", async () => {
     const { fake, guild } = await open();
-    await fake.emit(fake.click("roles", "someone-else"));
+    await fake.emit(fake.click("server", "someone-else"));
     expect(text(fake.lastPayload())).toContain("## Ticket settings");
     expect(guild().staff_role_ids).toEqual([]);
 });
 
 test("losing Ticket Admin while the menu is open stops every change", async () => {
     const { fake, guild, actor, types } = await open();
-    await click(fake, "limits");
+    await toServer(fake, "limits");
     actor.ticketAdmin = false;
     await click(fake, "authorClose");
     expect(guild().author_can_close).toBe(true);
     expect(fake.notifies.at(-1)?.content).toBe("Only Ticket Admins can use this.");
 
     actor.ticketAdmin = true;
-    await click(fake, "back");
+    await home(fake);
     await click(fake, "types");
     fake.modalResult = async () => {
         actor.ticketAdmin = false;
@@ -217,7 +289,7 @@ test("losing Ticket Admin while the menu is open stops every change", async () =
 test("only a server administrator changes the admin roles, and everyone is never a role", async () => {
     const { fake, guild, actor } = await open();
     actor.administrator = false;
-    await click(fake, "roles");
+    await toServer(fake, "roles");
     await click(fake, "adminRoles", ["r1"]);
     expect(guild().admin_role_ids).toEqual([]);
     expect(fake.notifies.at(-1)?.content).toBe("Only server administrators can change admin roles.");
@@ -228,7 +300,7 @@ test("only a server administrator changes the admin roles, and everyone is never
 
 test("a switch saves at once", async () => {
     const { fake, guild } = await open();
-    await click(fake, "limits");
+    await toServer(fake, "limits");
     expect(text(fake.lastPayload())).toContain("**Authors can close:** On");
     await click(fake, "authorClose");
     expect(guild().author_can_close).toBe(false);
@@ -237,7 +309,7 @@ test("a switch saves at once", async () => {
 
 test("open tickets per member: a valid number saves, an invalid one is refused", async () => {
     const { fake, guild } = await open();
-    await click(fake, "limits");
+    await toServer(fake, "limits");
     await submit(fake, "maxOpen", { max: "3" });
     expect(guild().max_open_per_user).toBe(3);
     await submit(fake, "maxOpen", { max: "99" });
@@ -247,13 +319,13 @@ test("open tickets per member: a valid number saves, an invalid one is refused",
 
 test("role and log selects save, an empty pick clears", async () => {
     const { fake, guild } = await open();
-    await click(fake, "roles");
+    await toServer(fake, "roles");
     await click(fake, "adminRoles", ["r1", "r2"]);
     await click(fake, "staffRoles", ["r3"]);
     expect(guild().admin_role_ids).toEqual(["r1", "r2"]);
     expect(guild().staff_role_ids).toEqual(["r3"]);
-    await click(fake, "back");
-    await click(fake, "logs");
+    await home(fake);
+    await toServer(fake, "logs");
     await click(fake, "logChannel", ["c1"]);
     await click(fake, "logEvents", ["open", "close"]);
     await click(fake, "dmTranscript");
@@ -264,13 +336,13 @@ test("role and log selects save, an empty pick clears", async () => {
 
 test("every change of a role list resyncs the overwrites of the open tickets", async () => {
     const { fake, resyncs } = await open();
-    await click(fake, "roles");
+    await toServer(fake, "roles");
     await click(fake, "adminRoles", ["r1"]);
     await click(fake, "staffRoles", ["r3"]);
     expect(resyncs).toEqual(["g1", "g1"]);
-    await click(fake, "back");
+    await home(fake);
     await toEditor(fake);
-    await click(fake, "typeRoles");
+    await toMore(fake, "typeRoles");
     await click(fake, "typeStaff", ["r9"]);
     expect(resyncs).toEqual(["g1", "g1", "g1"]);
 });
@@ -278,26 +350,26 @@ test("every change of a role list resyncs the overwrites of the open tickets", a
 test("the category, roles and permissions screens warn about what the bot can't do in the category", async () => {
     const have = (1n << 50n) - 1n - P.Administrator - P.ManageChannels - P.SendVoiceMessages;
     const { fake } = await open([type(1)], { have });
-    await click(fake, "category");
+    await toServer(fake, "category");
     expect(text(fake.lastPayload())).toContain("⚠️ I need **Manage Channels** in **Guild** to open tickets.");
     expect(text(fake.lastPayload())).toContain("I can't set **Send Voice Messages**");
-    await click(fake, "back");
-    await click(fake, "roles");
+    await home(fake);
+    await toServer(fake, "roles");
     expect(text(fake.lastPayload())).toContain("to open tickets");
-    await click(fake, "back");
-    await click(fake, "perms");
+    await home(fake);
+    await toServer(fake, "perms");
     expect(text(fake.lastPayload())).toContain("to open tickets");
 });
 
 test("no warning shows when the bot has what it needs", async () => {
     const { fake } = await open();
-    await click(fake, "category");
+    await toServer(fake, "category");
     expect(text(fake.lastPayload())).not.toContain("⚠️");
 });
 
 test("the logs screen warns when the bot can't post in the log channel", async () => {
     const { fake } = await open([type(1)], { have: P.ViewChannel });
-    await click(fake, "logs");
+    await toServer(fake, "logs");
     expect(text(fake.lastPayload())).not.toContain("⚠️");
     await click(fake, "logChannel", ["c1"]);
     expect(text(fake.lastPayload())).toContain(
@@ -309,8 +381,9 @@ test("a type's category, permissions and mention screens warn too", async () => 
     const have = (1n << 50n) - 1n - P.Administrator - P.ManageRoles - P.MentionEveryone;
     const { fake } = await open([type(1, { mention_mode: "roles", mention_role_ids: ["r1"] })], { have, unmentionable: ["r1"] });
     await toEditor(fake);
-    await click(fake, "typeCategoryOpen");
+    await toMore(fake, "typeCategoryOpen");
     expect(text(fake.lastPayload())).toContain("**Manage Roles**");
+    await click(fake, "typeMore");
     await click(fake, "type");
     await click(fake, "mention");
     expect(text(fake.lastPayload())).toContain("I can't ping <@&r1>");
@@ -318,7 +391,7 @@ test("a type's category, permissions and mention screens warn too", async () => 
 
 test("global author permissions toggle one flag", async () => {
     const { fake, guild } = await open();
-    await click(fake, "perms");
+    await toServer(fake, "perms");
     await click(fake, "perm:voiceMessages");
     expect(guild().author_perms).toMatchObject({ voiceMessages: true });
     await click(fake, "perm:attachFiles");
@@ -364,14 +437,14 @@ test("enable and disable refresh the panels", async () => {
 test("staff roles, category and mention mode save without touching panels", async () => {
     const { fake, types, calls } = await open();
     await toEditor(fake);
-    await click(fake, "typeRoles");
+    await toMore(fake, "typeRoles");
     await click(fake, "typeStaff", ["r9"]);
-    await click(fake, "type");
-    await click(fake, "typeCategoryOpen");
+    await toMore(fake, "typeCategoryOpen");
     await click(fake, "typeCategory", ["cat1"]);
     expect(types()[0]).toMatchObject({ staff_role_ids: ["r9"], category_id: "cat1" });
     await click(fake, "categoryDefault");
     expect(types()[0]?.category_id).toBeNull();
+    await click(fake, "typeMore");
     await click(fake, "type");
     await click(fake, "mention");
     await click(fake, "mentionMode", ["roles"]);
@@ -384,7 +457,7 @@ test("staff roles, category and mention mode save without touching panels", asyn
 test("a type overrides one author permission and can go back to the server default", async () => {
     const { fake, types, guild } = await open();
     await toEditor(fake);
-    await click(fake, "typePermsOpen");
+    await toMore(fake, "typePermsOpen");
     await click(fake, "typePerm:voiceMessages");
     expect(types()[0]?.author_perms).toEqual({ voiceMessages: true });
     expect(guild().author_perms).toEqual({});
@@ -405,6 +478,7 @@ test("welcome message lists the variables and an empty one restores the default"
 test("move down swaps the types and refreshes every panel", async () => {
     const { fake, types, calls } = await open([type(1), type(2)]);
     await toEditor(fake);
+    await click(fake, "typeMore");
     expect(byKey(fake.lastPayload(), "moveUp")?.disabled).toBe(true);
     await click(fake, "moveDown");
     expect(types().map((t) => t.id)).toEqual([2, 1]);
@@ -415,15 +489,17 @@ test("move down swaps the types and refreshes every panel", async () => {
 test("duplicate copies the type and opens the copy", async () => {
     const { fake, types } = await open([type(1, { name: "Help" })]);
     await toEditor(fake);
-    await click(fake, "duplicate");
+    await toMore(fake, "duplicate");
     expect(types().map((t) => t.name)).toEqual(["Help", "Help copy"]);
     expect(text(fake.lastPayload())).toContain("## Help copy");
+    // The copy's own first screen, where its name is changed.
+    expect(byKey(fake.lastPayload(), "details")).toBeDefined();
 });
 
 test("delete asks first, then removes the type and refreshes every panel", async () => {
     const { fake, types, calls } = await open([type(1), type(2)]);
     await toEditor(fake);
-    await click(fake, "delete");
+    await toMore(fake, "delete");
     expect(text(fake.lastPayload())).toContain("Delete Type 1?");
     expect(calls).toEqual([]);
     await click(fake, "yes");
@@ -438,7 +514,7 @@ test("the types list shows five per page and paginates", async () => {
     expect(nodes(fake.lastPayload()).filter((n) => n.type === 9)).toHaveLength(settings.listPerPage);
     await click(fake, "next");
     expect(text(fake.lastPayload())).toContain("Type 6");
-    expect(text(fake.lastPayload())).not.toContain("Type 1:");
+    expect(text(fake.lastPayload())).not.toContain("Type 1**");
 });
 
 test("Create is disabled at the type limit", async () => {
@@ -501,17 +577,19 @@ test("deleted channels and roles read as not set, and the saved settings stay", 
     Object.assign(guild(), { default_category_id: "cat", log_channel_id: "log", staff_role_ids: ["r1"], admin_role_ids: ["r2"] });
     for (const id of ["cat", "log", "r1", "r2", "typecat"]) gone.add(id);
     await click(fake, "panels");
+    await click(fake, "server");
     const hub = text(fake.lastPayload());
     for (const line of ["**Category**\nNot set", "**Logs**\nNot set", "**Roles**\nStaff: Not set\nAdmins: Not set"]) {
         expect(hub).toContain(line);
     }
     await click(fake, "category");
     expect(byKey(fake.lastPayload(), "defaultCategory")?.default_values).toBeUndefined();
-    await click(fake, "back");
-    await click(fake, "roles");
+    await home(fake);
+    await toServer(fake, "roles");
     expect(byKey(fake.lastPayload(), "staffRoles")?.default_values).toBeUndefined();
-    await click(fake, "back");
+    await home(fake);
     await toEditor(fake);
+    await click(fake, "typeMore");
     expect(text(fake.lastPayload())).toContain("**Category:** Server default");
     expect(guild()).toMatchObject({ default_category_id: "cat", log_channel_id: "log", staff_role_ids: ["r1"] });
 });
@@ -521,8 +599,11 @@ test("a type whose own staff roles were deleted says so and can go back to gener
     gone.add("dead");
     await click(fake, "panels");
     await toEditor(fake);
+    const lost = "its staff roles were deleted, so only Ticket Admins can answer.";
+    expect(text(fake.lastPayload())).toContain(lost);
+    await click(fake, "typeMore");
     expect(text(fake.lastPayload())).toContain("**Staff roles:** Not set");
-    expect(text(fake.lastPayload())).toContain("its staff roles were deleted, so only Ticket Admins can answer.");
+    expect(text(fake.lastPayload())).toContain(lost);
     expect(types()[0]?.staff_role_ids).toEqual(["dead"]);
     await click(fake, "typeRoles");
     await click(fake, "staffDefault");
@@ -559,20 +640,32 @@ test.each([P.Administrator, P.ViewChannel])("Back and Close sit below the contai
         ).not.toBe(14);
     };
     outside();
+    await click(fake, "how");
+    outside();
+    await click(fake, "back");
+    await click(fake, "server");
+    outside();
     for (const key of ["category", "limits", "roles", "perms", "logs"]) {
         await click(fake, key);
         outside();
-        await click(fake, "back");
+        await click(fake, "server");
     }
+    await click(fake, "back");
     await click(fake, "types");
     outside();
     await click(fake, "open:0");
     outside();
-    for (const key of ["typeRoles", "typeCategoryOpen", "typePermsOpen", "mention"]) {
+    await click(fake, "mention");
+    outside();
+    await click(fake, "type");
+    await click(fake, "typeMore");
+    outside();
+    for (const key of ["typeRoles", "typeCategoryOpen", "typePermsOpen"]) {
         await click(fake, key);
         outside();
-        await click(fake, "type");
+        await click(fake, "typeMore");
     }
+    await click(fake, "type");
     await click(fake, "questions");
     outside();
     await click(fake, "question:0");
@@ -583,13 +676,13 @@ test("without Mention Everyone, a role nobody can mention isn't set for the bot 
     const own = type(1, { mention_mode: "none", staff_role_ids: ["closed"] });
     const t = await open([own], { unmentionable: ["closed", "closed2"] });
     t.actor.mentionEveryone = false;
-    await click(t.fake, "roles");
+    await toServer(t.fake, "roles");
     await click(t.fake, "staffRoles", ["closed2"]);
     expect(t.guild().staff_role_ids).toEqual([]);
     await click(t.fake, "staffRoles", ["open1"]);
     expect(t.guild().staff_role_ids).toEqual(["open1"]);
 
-    await click(t.fake, "back");
+    await home(t.fake);
     await toEditor(t.fake);
     await click(t.fake, "mention");
     // "staff" would mention the type's own staff role.
@@ -606,7 +699,7 @@ test("without Mention Everyone, a role nobody can mention isn't set for the bot 
 
 test("letting ticket authors mention everyone takes Mention Everyone, taking it away doesn't", async () => {
     const t = await open();
-    await click(t.fake, "perms");
+    await toServer(t.fake, "perms");
     t.actor.mentionEveryone = false;
     await click(t.fake, "perm:mentionEveryone");
     expect(t.guild().author_perms).toEqual({});
@@ -617,9 +710,9 @@ test("letting ticket authors mention everyone takes Mention Everyone, taking it 
     await click(t.fake, "perm:mentionEveryone");
     expect(t.guild().author_perms).toMatchObject({ mentionEveryone: false });
 
-    await click(t.fake, "back");
+    await home(t.fake);
     await toEditor(t.fake);
-    await click(t.fake, "typePermsOpen");
+    await toMore(t.fake, "typePermsOpen");
     await click(t.fake, "typePerm:mentionEveryone");
     expect(t.types()[0]?.author_perms).toBeNull();
 });
@@ -627,18 +720,18 @@ test("letting ticket authors mention everyone takes Mention Everyone, taking it 
 test("a channel the admin can't see can't be picked", async () => {
     const t = await open();
     t.actor.canSee = (id) => id !== "hidden";
-    await click(t.fake, "logs");
+    await toServer(t.fake, "logs");
     await click(t.fake, "logChannel", ["hidden"]);
     expect(t.guild().log_channel_id).toBeNull();
     await click(t.fake, "logChannel", ["c1"]);
     expect(t.guild().log_channel_id).toBe("c1");
-    await click(t.fake, "back");
-    await click(t.fake, "category");
+    await home(t.fake);
+    await toServer(t.fake, "category");
     await click(t.fake, "defaultCategory", ["hidden"]);
     expect(t.guild().default_category_id).toBeNull();
-    await click(t.fake, "back");
+    await home(t.fake);
     await toEditor(t.fake);
-    await click(t.fake, "typeCategoryOpen");
+    await toMore(t.fake, "typeCategoryOpen");
     await click(t.fake, "typeCategory", ["hidden"]);
     expect(t.types()[0]?.category_id).toBeNull();
 });

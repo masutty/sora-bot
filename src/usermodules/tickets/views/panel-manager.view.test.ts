@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createFakeViewTransport, type ViewPayload } from "@/define";
 import type { PanelEntryRow, PanelGroup, PanelRow, TypeRow } from "../types";
+import { panelJson, visibleEntries } from "./panel.render";
 import { type PanelManagerDeps, panelManagerView } from "./panel-manager.view";
 
 const OWNER = "owner";
@@ -46,6 +47,7 @@ const panel = (id: number, over: Partial<PanelRow> = {}): PanelRow => ({
     groups: [],
     channel_id: null,
     message_id: null,
+    posted_message: null,
     created_at: new Date(0),
     ...over,
 });
@@ -86,6 +88,8 @@ function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEn
     const actor = { ticketAdmin: true, administrator: true, canSee: (_id: string) => true, mentionEveryone: true };
     let nextId = 100;
     const gone = new Set<string>();
+    /** Panels whose message someone deleted. */
+    const deleted = new Set<number>();
     const deps: PanelManagerDeps = {
         guildId: "g1",
         who: async () => actor,
@@ -97,7 +101,7 @@ function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEn
                 db.panels = db.panels.map((p) => (p.id === id ? { ...p, ...patch } : p));
                 return db.panels.find((p) => p.id === id) ?? null;
             },
-            listEntries: async (id) => db.entries.filter((e) => e.panel_id === id).sort((a, b) => a.position - b.position),
+            listGuildEntries: async () => [...db.entries].sort((a, b) => a.position - b.position),
             addEntry: async (panelId, typeId) => {
                 const row = entry(panelId, typeId, { position: db.entries.length + 10 });
                 db.entries.push(row);
@@ -117,6 +121,8 @@ function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEn
             },
         },
         service: {
+            messageGone: async (id) => deleted.has(id),
+            channelProblem: async (channelId) => (channelId === "bad" ? "I can't post in that channel." : null),
             createPanel: async (guildId, name) => {
                 const row = panel(nextId++, { name, guild_id: guildId });
                 db.panels.push(row);
@@ -163,7 +169,7 @@ function setup(seed: { panels?: PanelRow[]; types?: TypeRow[]; entries?: PanelEn
     const modal = (values: Record<string, string>) => {
         fake.modalResult = async () => ({ values, ack: fake.modalSubmit(OWNER) });
     };
-    return { deps, db, calls, fake, modal, actor, gone };
+    return { deps, db, calls, fake, modal, actor, gone, deleted };
 }
 
 const start = async (t: ReturnType<typeof setup>) => {
@@ -171,6 +177,12 @@ const start = async (t: ReturnType<typeof setup>) => {
     await t.fake.flush();
     return { done };
 };
+
+/** A control behind More options, from the editor or from there. */
+async function inMore(t: ReturnType<typeof setup>, key: string, values?: string[]) {
+    if (!has(t.fake.lastPayload(), key)) await t.fake.emit(t.fake.click("more", OWNER));
+    await t.fake.emit(t.fake.click(key, OWNER, values));
+}
 
 test("an empty server shows No panels yet; New panel creates one and opens its editor", async () => {
     const t = setup();
@@ -180,7 +192,7 @@ test("an empty server shows No panels yet; New panel creates one and opens its e
     await t.fake.emit(t.fake.click("newPanel", OWNER));
     expect(t.db.panels).toHaveLength(1);
     expect(text(t.fake.lastPayload())).toContain("## Support");
-    expect(has(t.fake.lastPayload(), "layout")).toBe(true);
+    expect(has(t.fake.lastPayload(), "content")).toBe(true);
 });
 
 test("the list paginates by settings.listPerPage and Back ends the view", async () => {
@@ -204,19 +216,19 @@ test("content, images and color modals save; a http link is refused", async () =
     expect(t.db.panels[0]).toMatchObject({ title: "Help", body: "Pick one", footer: "Bye" });
 
     t.modal({ banner: "http://x.test/a.png", thumbnail: "" });
-    await t.fake.emit(t.fake.click("images", OWNER));
+    await inMore(t, "images");
     expect(t.db.panels[0]?.banner_url).toBeNull();
     expect(last(t)).toContain("https://");
 
     t.modal({ banner: "https://x.test/a.png", thumbnail: "" });
-    await t.fake.emit(t.fake.click("images", OWNER));
+    await inMore(t, "images");
     expect(t.db.panels[0]?.banner_url).toBe("https://x.test/a.png");
 
     t.modal({ color: "#FF0000" });
-    await t.fake.emit(t.fake.click("color", OWNER));
+    await inMore(t, "color");
     expect(t.db.panels[0]?.color).toBe(0xff0000);
     t.modal({ color: "red" });
-    await t.fake.emit(t.fake.click("color", OWNER));
+    await inMore(t, "color");
     expect(t.db.panels[0]?.color).toBe(0xff0000);
 });
 
@@ -225,14 +237,13 @@ test("picking a layout that does not fit shows the reason and the suggestion liv
     const t = setup({ panels: [panel(1)], types, entries: types.map((ty) => entry(1, ty.id)) });
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
-    await t.fake.emit(t.fake.click("layout", OWNER, ["inline"]));
+    await inMore(t, "layout", ["inline"]);
     expect(t.calls).toContain("layout inline");
     const shown = text(t.fake.lastPayload());
-    expect(shown).toContain("**Fit:** ❌");
-    expect(shown).toContain("Try the select layout.");
+    expect(shown).toContain("⚠️ This panel is too big for one message. Try the **Select** layout.");
     expect(shown).not.toContain("·");
-    await t.fake.emit(t.fake.click("layout", OWNER, ["select"]));
-    expect(text(t.fake.lastPayload())).not.toContain("**Fit:**");
+    await inMore(t, "layout", ["select"]);
+    expect(text(t.fake.lastPayload())).not.toContain("⚠️");
 });
 
 test("the editor stays under the 40 component limit, grouped layout included", async () => {
@@ -310,7 +321,7 @@ test("Preview renders the panel with every control disabled; Back returns to the
     expect(buttons.length).toBeGreaterThan(0);
     expect(buttons.every((b) => b.disabled === true)).toBe(true);
     await t.fake.emit(t.fake.click("back", OWNER));
-    expect(has(t.fake.lastPayload(), "layout")).toBe(true);
+    expect(has(t.fake.lastPayload(), "content")).toBe(true);
 });
 
 test("Preview shows the capacity reason when the panel and the Back row would not fit one message", async () => {
@@ -323,7 +334,7 @@ test("Preview shows the capacity reason when the panel and the Back row would no
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
     await t.fake.emit(t.fake.click("preview", OWNER));
-    expect(text(t.fake.lastPayload())).toContain("This preview needs 41 components; a message holds 40.");
+    expect(text(t.fake.lastPayload())).toContain("This panel is too big to preview here. You can still post it.");
     expect(has(t.fake.lastPayload(), "back")).toBe(true);
 });
 
@@ -333,14 +344,15 @@ test("Publish asks for a channel, shows refusals as is, then Update reports a de
     await t.fake.emit(t.fake.click("open:0", OWNER));
     await t.fake.emit(t.fake.click("publish", OWNER));
 
+    const confirmOff = () => nodes(t.fake.lastPayload()).find((n) => String(n.custom_id).endsWith(":confirmChannel"))?.disabled;
     await t.fake.emit(t.fake.click("channel", OWNER, ["bad"]));
-    await t.fake.emit(t.fake.click("confirmChannel", OWNER));
-    expect(last(t)).toBe("I can't post in that channel.");
+    expect(text(t.fake.lastPayload())).toContain("⚠️ I can't post in that channel.");
+    expect(confirmOff()).toBe(true);
 
     await t.fake.emit(t.fake.click("channel", OWNER, ["c1"]));
     await t.fake.emit(t.fake.click("confirmChannel", OWNER));
     expect(t.db.panels[0]).toMatchObject({ channel_id: "c1", message_id: "m1" });
-    expect(text(t.fake.lastPayload())).toContain("Posted in <#c1>");
+    expect(last(t)).toBe("Posted in <#c1>.");
     expect(has(t.fake.lastPayload(), "update")).toBe(true);
 
     await t.fake.emit(t.fake.click("update", OWNER));
@@ -355,7 +367,7 @@ test("Move picks a channel and calls the service", async () => {
     const t = setup({ panels: [panel(1, { channel_id: "c1", message_id: "m1" })] });
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
-    await t.fake.emit(t.fake.click("move", OWNER));
+    await inMore(t, "move");
     await t.fake.emit(t.fake.click("channel", OWNER, ["c2"]));
     await t.fake.emit(t.fake.click("confirmChannel", OWNER));
     expect(t.calls).toContain("move-panel 1 c2");
@@ -378,10 +390,10 @@ test("Duplicate opens the copy; Delete asks first and removes the panel", async 
     const t = setup({ panels: [panel(1)] });
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
-    await t.fake.emit(t.fake.click("duplicate", OWNER));
+    await inMore(t, "duplicate");
     expect(text(t.fake.lastPayload())).toContain("## Copy");
 
-    await t.fake.emit(t.fake.click("delete", OWNER));
+    await inMore(t, "delete");
     expect(t.calls).not.toContain("delete 100");
     await t.fake.emit(t.fake.click("yes", OWNER));
     expect(t.calls).toContain("delete 100");
@@ -419,7 +431,7 @@ test("losing Ticket Admin stops changes, the delete confirm included", async () 
     const t = setup({ panels: [panel(1)] });
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
-    await t.fake.emit(t.fake.click("delete", OWNER));
+    await inMore(t, "delete");
     t.actor.ticketAdmin = false;
     await t.fake.emit(t.fake.click("yes", OWNER));
     expect(t.calls).not.toContain("delete 1");
@@ -447,8 +459,8 @@ test("a refused link opens the form again with what was typed", async () => {
     await start(t);
     await t.fake.emit(t.fake.click("open:0", OWNER));
     t.modal({ banner: "http://x.test/a.png", thumbnail: "" });
-    await t.fake.emit(t.fake.click("images", OWNER));
-    await t.fake.emit(t.fake.click("images", OWNER));
+    await inMore(t, "images");
+    await inMore(t, "images");
     expect(t.fake.modals.at(-1)?.spec.fields.map((f) => f.value)).toEqual(["http://x.test/a.png", undefined]);
 });
 
@@ -461,4 +473,85 @@ test("a panel isn't posted in a channel the admin can't see", async () => {
     t.actor.canSee = () => false;
     await t.fake.emit(t.fake.click("confirmChannel", OWNER));
     expect(t.db.panels[0]?.channel_id).toBeNull();
+});
+
+const buttonOf = (p: ViewPayload, key: string) => nodes(p).find((n) => typeof n.custom_id === "string" && n.custom_id.endsWith(`:${key}`));
+
+test("the status says whether members see the saved panel, in the list and in the editor", async () => {
+    const posted = panel(1, { channel_id: "c1", message_id: "m1" });
+    posted.posted_message = panelJson(posted, visibleEntries([entry(1, 1)], [type(1)]));
+    const t = setup({ panels: [posted, panel(2)], types: [type(1)], entries: [entry(1, 1), entry(2, 1)] });
+    await start(t);
+    expect(text(t.fake.lastPayload())).toContain("- **Panel 1**\n> `✅ Posted` `🎫 1` <#c1>");
+    expect(text(t.fake.lastPayload())).toContain("- **Panel 2**\n> `⚪ Not posted` `🎫 1`");
+
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("Members see the latest version.");
+    expect(buttonOf(t.fake.lastPayload(), "update")?.disabled).toBe(true);
+
+    t.modal({ title: "New title" });
+    await t.fake.emit(t.fake.click("content", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("**Status:** `🟡 Changes not posted` <#c1>");
+    expect(buttonOf(t.fake.lastPayload(), "update")?.disabled).toBe(false);
+
+    // Putting it back as it was leaves nothing to post.
+    t.modal({ title: "" });
+    await t.fake.emit(t.fake.click("content", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("`✅ Posted`");
+});
+
+test("a message someone deleted shows as soon as the panel is opened", async () => {
+    const t = setup({ panels: [panel(1, { channel_id: "c1", message_id: "m1" })], types: [type(1)], entries: [entry(1, 1)] });
+    t.deleted.add(1);
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("`❌ Message deleted`");
+    expect(has(t.fake.lastPayload(), "repost")).toBe(true);
+});
+
+test("a panel that doesn't fit can't be posted", async () => {
+    const t = setup({ panels: [panel(1, { layout: "single" })], types: [type(1), type(2)], entries: [entry(1, 1), entry(1, 2)] });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    expect(buttonOf(t.fake.lastPayload(), "publish")?.disabled).toBe(true);
+    expect(text(t.fake.lastPayload())).toContain("⚠️");
+});
+
+test("Back from Move returns to More options, and from Publish to the panel", async () => {
+    const t = setup({ panels: [panel(1, { channel_id: "c1", message_id: "m1" }), panel(2)], types: [type(1)], entries: [entry(2, 1)] });
+    await start(t);
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    await inMore(t, "move");
+    expect(text(t.fake.lastPayload())).toContain("It is in <#c1> now. That message is deleted after the move.");
+    await t.fake.emit(t.fake.click("back", OWNER));
+    expect(text(t.fake.lastPayload())).toContain("## Panel 1: more options");
+    await t.fake.emit(t.fake.click("back", OWNER));
+    await t.fake.emit(t.fake.click("back", OWNER));
+    await t.fake.emit(t.fake.click("open:1", OWNER));
+    await t.fake.emit(t.fake.click("publish", OWNER));
+    await t.fake.emit(t.fake.click("back", OWNER));
+    expect(has(t.fake.lastPayload(), "publish")).toBe(true);
+});
+
+test("every screen stays within Discord's limits at its largest", async () => {
+    const types = Array.from({ length: 25 }, (_, i) => type(i + 1, { name: "n".repeat(80), emoji: "<a:wave:123456789012345678>" }));
+    const groups: PanelGroup[] = Array.from({ length: 10 }, (_, i) => ({ key: `g${i + 1}`, title: "t".repeat(80), style: "inline" }));
+    const big = panel(1, { name: "p".repeat(100), layout: "grouped", groups, channel_id: "c1", message_id: "m1" });
+    const entries = types.slice(0, 12).map((ty) => entry(1, ty.id, { group_key: "g1", label: "l".repeat(80) }));
+    const t = setup({ panels: [big, ...Array.from({ length: 24 }, (_, i) => panel(i + 2))], types, entries });
+    const fits = () => {
+        expect(nodes(t.fake.lastPayload()).length).toBeLessThanOrEqual(40);
+        expect(text(t.fake.lastPayload()).length).toBeLessThanOrEqual(4000);
+    };
+    await start(t);
+    fits();
+    await t.fake.emit(t.fake.click("open:0", OWNER));
+    fits();
+    for (const path of [["more"], ["entries", "entry:0"], ["groups", "group:0"]]) {
+        for (const key of path) {
+            await t.fake.emit(t.fake.click(key, OWNER));
+            fits();
+        }
+        for (const _ of path) await t.fake.emit(t.fake.click("back", OWNER));
+    }
 });

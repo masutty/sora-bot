@@ -87,6 +87,8 @@ export interface PanelRow {
     groups: PanelGroup[];
     channel_id: string | null;
     message_id: string | null;
+    /** What the posted message shows, see `panelJson`. Null before the first post, and on panels older than the column. */
+    posted_message: string | null;
     created_at: Date;
 }
 

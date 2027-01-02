@@ -3,7 +3,7 @@ import { Logger } from "@/utils/logging";
 import ticketCommand from "./commands/ticket.command";
 import { openComponent, pickComponent } from "./components/open.component";
 import { ticketActionsComponent } from "./components/ticket-actions.component";
-import { TICKETS_CLOSING, TICKETS_SCHEMA } from "./migrations";
+import { PANELS_POSTED, TICKETS_CLOSING, TICKETS_SCHEMA } from "./migrations";
 import { listStaffRoleIds } from "./repository/guilds.repository";
 import { defaultTicketDeps, markChannelDeleted } from "./services/ticket.service";
 
@@ -29,5 +29,5 @@ export default defineCog({
         },
     },
 
-    migrations: [TICKETS_SCHEMA, TICKETS_CLOSING],
+    migrations: [TICKETS_SCHEMA, TICKETS_CLOSING, PANELS_POSTED],
 });

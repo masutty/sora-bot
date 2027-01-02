@@ -46,6 +46,8 @@ import { mentionRoleIds } from "./ticket.render";
 
 export type SettingsScreen =
     | "hub"
+    | "server"
+    | "how"
     | "category"
     | "limits"
     | "roles"
@@ -53,6 +55,7 @@ export type SettingsScreen =
     | "logs"
     | "types"
     | "type"
+    | "typeMore"
     | "typeRoles"
     | "typeCategory"
     | "typePerms"
@@ -167,12 +170,14 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
         try {
             switch (s.screen) {
                 case "hub":
+                case "server":
                     return [...(await defaultWarnings(guild)), ...(await logWarnings(guild))];
                 case "category":
                 case "roles":
                 case "perms":
                     return await defaultWarnings(guild);
                 case "type":
+                case "typeMore":
                     return t ? lostWarnings(t) : [];
                 case "typeRoles":
                 case "typeCategory":
@@ -379,6 +384,8 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                 ...Object.fromEntries(AUTHOR_PERM_KEYS.map((key) => [`typePerm:${key}`, (c: Ctx) => toggleTypePerm(c, key)])),
 
                 back: go("hub"),
+                server: go("server"),
+                how: go("how"),
                 close: (c) => c.done(),
                 category: go("category"),
                 limits: go("limits"),
@@ -391,6 +398,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                 typePermsOpen: go("typePerms"),
                 mention: go("mention"),
                 type: go("type"),
+                typeMore: go("typeMore"),
                 questions: go("questions"),
                 panels: child(deps.openPanels),
                 setup: child(deps.openSetup),
@@ -499,7 +507,7 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                         return void (await c.notify(`A server can have up to ${settings.maxTypes} types.`));
                     const copy = await deps.duplicateType(t.id, copyName(t.name));
                     await reload(c.state);
-                    if (copy) c.state.typeId = copy.id;
+                    if (copy) Object.assign(c.state, { screen: "type", typeId: copy.id });
                 },
                 delete: async (c) => {
                     const t = await typeOf(c);

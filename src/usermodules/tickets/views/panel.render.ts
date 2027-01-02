@@ -264,7 +264,7 @@ function fits(panel: PanelRow, visible: VisibleEntry[], fallback: Layout | "spli
     if (used.components > PANEL_LIMITS.components) {
         return {
             ok: false,
-            reason: `This layout needs ${used.components} components; a message holds ${PANEL_LIMITS.components}.`,
+            reason: "This panel is too big for one message.",
             ...(suggest && { suggest }),
         };
     }
@@ -276,4 +276,19 @@ function fits(panel: PanelRow, visible: VisibleEntry[], fallback: Layout | "spli
         };
     }
     return { ok: true };
+}
+
+/** The panel's message as text, to keep and compare with what is posted. Null when it can't be posted as it is. */
+export function panelJson(panel: PanelRow, visible: VisibleEntry[]): string | null {
+    // With nothing to show the panel is one short line, whatever its layout needs.
+    if (visible.length > 0 && !capacity(panel, visible).ok) return null;
+    return JSON.stringify(buildPanelPayload(panel, visible).components.map((c) => c.toJSON()));
+}
+
+export type PanelStatus = "unposted" | "changed" | "posted";
+
+/** Whether members see the panel as it is saved now. */
+export function panelStatus(panel: PanelRow, visible: VisibleEntry[]): PanelStatus {
+    if (!panel.channel_id || !panel.message_id) return "unposted";
+    return panel.posted_message !== null && panel.posted_message === panelJson(panel, visible) ? "posted" : "changed";
 }

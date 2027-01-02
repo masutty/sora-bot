@@ -28,9 +28,6 @@ export function parseColor(raw: string): Parsed<number | null> {
     return { ok: true, value: Number.parseInt(full, 16) };
 }
 
-export const colorLabel = (color: number | null): string =>
-    color === null ? "Default" : `#${color.toString(16).padStart(6, "0").toUpperCase()}`;
-
 export interface TypeDetails {
     name: string;
     emoji: string | null;

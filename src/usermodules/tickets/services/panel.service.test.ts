@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { PermissionFlagsBits as P } from "discord.js";
 import { settings } from "../settings";
 import type { PanelEntryRow, PanelRow, TypeRow } from "../types";
+import { panelStatus, visibleEntries } from "../views/panel.render";
 import { type PanelDeps, PublishError, panelService } from "./panel.service";
 
 const type = (id: number, over: Partial<TypeRow> = {}): TypeRow => ({
@@ -59,6 +60,7 @@ function setup(opts: { types?: TypeRow[]; perms?: bigint | null; editResult?: "o
                     groups: [],
                     channel_id: null,
                     message_id: null,
+                    posted_message: null,
                     created_at: new Date(0),
                 };
                 panels.set(row.id, row);
@@ -77,7 +79,7 @@ function setup(opts: { types?: TypeRow[]; perms?: bigint | null; editResult?: "o
             async duplicatePanel(id, name) {
                 const source = panels.get(id);
                 if (!source) return null;
-                const copy: PanelRow = { ...source, id: nextId++, name, channel_id: null, message_id: null };
+                const copy: PanelRow = { ...source, id: nextId++, name, channel_id: null, message_id: null, posted_message: null };
                 panels.set(copy.id, copy);
                 for (const e of entries.filter((x) => x.panel_id === id)) entries.push({ ...e, panel_id: copy.id });
                 return copy;
@@ -114,6 +116,9 @@ function setup(opts: { types?: TypeRow[]; perms?: bigint | null; editResult?: "o
         async edit(channelId, messageId) {
             calls.push(`edit:${channelId}:${messageId}`);
             return opts.editResult ?? "ok";
+        },
+        async exists() {
+            return opts.editResult !== "gone";
         },
         async remove(channelId, messageId) {
             calls.push(`remove:${channelId}:${messageId}`);
@@ -424,5 +429,52 @@ describe("onePanelPerType", () => {
         expect(r.ok && r.failed).toEqual([{ typeName: "Bugs", reason: "I can't post in that channel." }]);
         expect(r.ok && r.panels.map((p) => p.name)).toEqual(["Help"]);
         expect(s.panels.size).toBe(1);
+    });
+});
+
+describe("what members see", () => {
+    const shown = async (s: ReturnType<typeof setup>, id: number) => {
+        const panel = s.panels.get(id) as PanelRow;
+        return panelStatus(panel, visibleEntries(await s.deps.store.listEntries(id), await s.deps.listTypes("g")));
+    };
+
+    test("publishing, updating and refreshing remember what was posted; an edit doesn't", async () => {
+        const s = setup();
+        const p = await mk(s);
+        await s.add(p, 1);
+        expect(await shown(s, p.id)).toBe("unposted");
+        await s.service.publishPanel(p.id, "c1");
+        expect(await shown(s, p.id)).toBe("posted");
+        await s.deps.store.updatePanel(p.id, { title: "New" });
+        expect(await shown(s, p.id)).toBe("changed");
+        await s.service.updatePanel(p.id);
+        expect(await shown(s, p.id)).toBe("posted");
+        await s.add(p, 2);
+        expect(await shown(s, p.id)).toBe("changed");
+        await s.service.refreshGuildPanels("g");
+        expect(await shown(s, p.id)).toBe("posted");
+    });
+
+    test("an edit Discord didn't take is not remembered as posted", async () => {
+        const s = setup({ editResult: "gone" });
+        const p = await mk(s, { channel_id: "c1", message_id: "m" });
+        await s.add(p, 1);
+        await s.service.updatePanel(p.id);
+        await s.service.refreshGuildPanels("g");
+        expect(s.panels.get(p.id)?.posted_message).toBeNull();
+        expect(await s.service.messageGone(p.id)).toBe(true);
+    });
+
+    test("a panel posted before this was kept counts as changed", async () => {
+        const s = setup();
+        const p = await mk(s, { channel_id: "c1", message_id: "m" });
+        await s.add(p, 1);
+        expect(await shown(s, p.id)).toBe("changed");
+        expect(await s.service.messageGone(p.id)).toBe(false);
+    });
+
+    test("channelProblem names what is missing, and is null when the bot can post", async () => {
+        expect(await setup().service.channelProblem("c1")).toBeNull();
+        expect(await setup({ perms: P.ViewChannel }).service.channelProblem("c1")).toContain("**Send Messages**");
     });
 });

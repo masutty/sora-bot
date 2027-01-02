@@ -18,6 +18,7 @@ const panel = (over: Partial<PanelRow> = {}): PanelRow => ({
     groups: [],
     channel_id: null,
     message_id: null,
+    posted_message: null,
     created_at: new Date(0),
     ...over,
 });

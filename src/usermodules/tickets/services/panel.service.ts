@@ -1,4 +1,5 @@
 import { type Client, DiscordAPIError, type MessageCreateOptions, MessageFlags } from "discord.js";
+import { NO_PINGS } from "@/utils/format";
 import { Logger } from "@/utils/logging";
 import * as panelRepo from "../repository/panels.repository";
 import * as typeRepo from "../repository/types.repository";
@@ -9,6 +10,7 @@ import {
     type CapacityResult,
     capacity,
     type PanelPayload,
+    panelJson,
     type VisibleEntry,
     visibleEntries,
 } from "../views/panel.render";
@@ -18,6 +20,8 @@ const logger = new Logger("tickets.panel");
 
 /** Discord error codes for "the message/channel is gone" and "the bot can no longer reach it". */
 const UNREACHABLE = new Set([10003, 10008, 50001, 50013]);
+/** The message or its channel was deleted. Not being allowed to read it doesn't count. */
+const DELETED = new Set([10003, 10008]);
 const INVALID_BODY = 50035;
 
 const CANT_POST = "I can't post in that channel.";
@@ -58,6 +62,8 @@ export interface PanelDeps {
     send(channelId: string, payload: MessageCreateOptions): Promise<string>;
     /** "gone" when the message or channel no longer exists or the bot lost access. */
     edit(channelId: string, messageId: string, payload: MessageCreateOptions): Promise<"ok" | "gone">;
+    /** False only when Discord says the message or its channel is gone. */
+    exists(channelId: string, messageId: string): Promise<boolean>;
     remove(channelId: string, messageId: string): Promise<void>;
     /** The bot's permissions in the channel and its name; null when the channel can't be found. */
     channelPerms(channelId: string): Promise<{ have: bigint; name: string } | null>;
@@ -93,6 +99,15 @@ export function defaultPanelDeps(client: Client): PanelDeps {
                 if (err instanceof PublishError || unreachable(err)) return "gone";
                 if (invalidBody(err)) throw new PublishError(REJECTED);
                 throw err;
+            }
+        },
+        async exists(channelId, messageId) {
+            try {
+                const channel = await client.channels.fetch(channelId);
+                if (channel?.isTextBased()) await channel.messages.fetch({ message: messageId, force: true });
+                return true;
+            } catch (err) {
+                return !(err instanceof DiscordAPIError && DELETED.has(Number(err.code)));
             }
         },
         async remove(channelId, messageId) {
@@ -161,7 +176,8 @@ export function panelService(deps: PanelDeps) {
         if (blocked) return blocked;
         try {
             const messageId = await deps.send(channelId, panelMessage(panel, visible));
-            const updated = (await store.updatePanel(panel.id, { channel_id: channelId, message_id: messageId })) ?? panel;
+            const ids = { channel_id: channelId, message_id: messageId, posted_message: panelJson(panel, visible) };
+            const updated = (await store.updatePanel(panel.id, ids)) ?? panel;
             await dropMessage(panel);
             return { ok: true, panel: updated };
         } catch (err) {
@@ -181,8 +197,9 @@ export function panelService(deps: PanelDeps) {
                 return void logger.warn(`Panel ${panel.id} does not fit and was not refreshed: ${fit.reason}`);
             }
             if ((await deps.edit(panel.channel_id, panel.message_id, panelMessage(panel, visible))) === "gone") {
-                logger.warn(`The message of panel ${panel.id} is gone.`);
+                return void logger.warn(`The message of panel ${panel.id} is gone.`);
             }
+            await store.updatePanel(panel.id, { posted_message: panelJson(panel, visible) });
         } catch (err) {
             logger.warn(`Could not refresh panel ${panel.id}: ${err}`);
         }
@@ -222,10 +239,23 @@ export function panelService(deps: PanelDeps) {
                 if (result === "gone") {
                     return { ok: false, gone: true, reason: "The panel message was deleted. Repost it to bring it back." };
                 }
-                return { ok: true, panel };
+                const saved = await store.updatePanel(panel.id, { posted_message: panelJson(panel, visible) });
+                return { ok: true, panel: saved ?? panel };
             } catch (err) {
                 return refusal(err);
             }
+        },
+
+        /** True when the panel was posted and its message has been deleted since. */
+        async messageGone(panelId: number): Promise<boolean> {
+            const panel = await store.getPanel(panelId);
+            if (!panel?.channel_id || !panel.message_id) return false;
+            return !(await deps.exists(panel.channel_id, panel.message_id));
+        },
+
+        /** Why the bot can't post in the channel, or null. */
+        async channelProblem(channelId: string): Promise<string | null> {
+            return (await channelRefusal(channelId))?.reason ?? null;
         },
 
         /** Posts the panel in the channel; edits in place when it is already posted there. */
@@ -305,10 +335,14 @@ export type PanelService = ReturnType<typeof panelService>;
 
 export type { PanelPayload };
 
-/** The panel message as it is now, or null when the panel is gone or belongs to another guild. */
+/**
+ * What the panel's message shows, or null when the panel is gone or belongs to another guild. It is what was posted,
+ * not what is saved: a member picking a type must not put changes live that an admin hasn't posted.
+ */
 export async function currentPanelMessage(panelId: number, guildId: string): Promise<PanelPayload | null> {
     const panel = await panelRepo.getPanel(panelId);
     if (!panel || panel.guild_id !== guildId) return null;
+    if (panel.posted_message) return { components: JSON.parse(panel.posted_message), allowedMentions: NO_PINGS };
     const [entries, types] = await Promise.all([panelRepo.listEntries(panel.id), typeRepo.listTypes(guildId)]);
     return buildPanelPayload(panel, visibleEntries(entries, types));
 }
