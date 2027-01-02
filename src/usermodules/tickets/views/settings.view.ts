@@ -467,6 +467,10 @@ export function settingsView(deps: SettingsDeps): ViewDefinition<SettingsState, 
                     const t = await typeOf(c);
                     if (t) await patchType(c, { enabled: !t.enabled }, true);
                 },
+                confirmOpen: async (c) => {
+                    const t = await typeOf(c);
+                    if (t) await patchType(c, { confirm_open: !t.confirm_open });
+                },
                 typeStaff: async (c) => {
                     noEveryone(c.values);
                     const t = await typeOf(c);

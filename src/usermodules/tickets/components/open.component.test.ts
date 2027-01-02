@@ -4,13 +4,22 @@ import type { BotClient } from "@/core/bot-client";
 import { cooldownStore } from "@/core/limits/cooldown-store";
 import type { OpenInput, OpenResult } from "../services/ticket.service";
 import type { Question, TypeRow } from "../types";
-import { type OpenComponentDeps, openComponent, pickComponent } from "./open.component";
+import { confirmComponent, type OpenComponentDeps, openComponent, pickComponent } from "./open.component";
 
 beforeEach(() => cooldownStore.clear());
 
 const question = (label: string, extra: Partial<Question> = {}): Question => ({ label, required: true, long: false, ...extra });
 const type = (extra: Partial<TypeRow> = {}) =>
-    ({ id: 3, guild_id: "g", name: "Billing", enabled: true, questions: [], ...extra }) as unknown as TypeRow;
+    ({
+        id: 3,
+        guild_id: "g",
+        name: "Billing",
+        emoji: null,
+        enabled: true,
+        confirm_open: false,
+        questions: [],
+        ...extra,
+    }) as unknown as TypeRow;
 
 const text = (arg: unknown) => JSON.stringify((arg as { components: { toJSON(): unknown }[] }).components.map((c) => c.toJSON()));
 
@@ -200,4 +209,59 @@ test("a dismissed form costs nothing, and over the limit no form opens", async (
     for (let i = 0; i < 3; i++) await openComponent(sent.deps).handle(sent.interaction as never, ["5", "3"], {} as BotClient);
     expect(sent.opened).toHaveLength(2);
     expect(names(sent.calls).filter((n) => n === "showModal")).toHaveLength(2);
+});
+
+test("with confirmation on, a panel click only asks, privately; the select is reset too", async () => {
+    const asks = { type: type({ confirm_open: true, questions: [question("What")] }) };
+    const button = setup(asks);
+    await openComponent(button.deps).handle(button.interaction as never, ["5", "3"], {} as BotClient);
+    expect(names(button.calls)).toEqual(["deferReply", "editReply"]);
+    expect(text(button.calls[1][1])).toContain("Do you really want to open this ticket?");
+    expect(text(button.calls[1][1])).toContain("tickets:confirm:3:yes");
+
+    const select = setup(asks);
+    await pickComponent(select.deps).handle(select.interaction as never, ["5"], {} as BotClient);
+    expect(names(select.calls)).toEqual(["update", "followUp"]);
+    expect((select.calls[1][1] as { flags: number }).flags & MessageFlags.Ephemeral).toBeTruthy();
+    expect([...button.opened, ...select.opened]).toEqual([]);
+});
+
+test("asking costs nothing, so the cooldown still allows two tickets", async () => {
+    const t = setup({ type: type({ confirm_open: true }) });
+    for (let i = 0; i < 5; i++) await openComponent(t.deps).handle(t.interaction as never, ["5", "3"], {} as BotClient);
+    for (let i = 0; i < 3; i++) await confirmComponent(t.deps).handle(t.interaction as never, ["3", "yes"], {} as BotClient);
+    expect(t.opened).toHaveLength(2);
+    expect(text(t.calls.at(-1)?.[1])).toContain("You just used this.");
+});
+
+test("Open ticket replaces the question before the ticket opens, then shows the link", async () => {
+    const { deps, interaction, calls, opened } = setup({ type: type({ confirm_open: true }) });
+    await confirmComponent(deps).handle(interaction as never, ["3", "yes"], {} as BotClient);
+    expect(names(calls)).toEqual(["update", "editReply"]);
+    expect(text(calls[0][1])).not.toContain("tickets:confirm");
+    expect(text(calls[1][1])).toContain("<#chan>");
+    expect(opened).toHaveLength(1);
+});
+
+test("with a form, it opens after the confirmation, and a dismissed one leaves the question there", async () => {
+    const asks = { type: type({ confirm_open: true, questions: [question("What")] }) };
+    const sent = setup(asks);
+    await confirmComponent(sent.deps).handle(sent.interaction as never, ["3", "yes"], {} as BotClient);
+    expect(names(sent.calls)).toEqual(["showModal", "submit.update", "submit.editReply"]);
+    expect(sent.opened[0]?.answers).toEqual([{ label: "What", value: "my invoice" }]);
+
+    const dismissed = setup({ ...asks, submit: false });
+    await confirmComponent(dismissed.deps).handle(dismissed.interaction as never, ["3", "yes"], {} as BotClient);
+    expect(names(dismissed.calls)).toEqual(["showModal"]);
+});
+
+test("Cancel opens nothing, and a type disabled meanwhile is refused in place", async () => {
+    const no = setup({ type: type({ confirm_open: true }) });
+    await confirmComponent(no.deps).handle(no.interaction as never, ["3", "no"], {} as BotClient);
+    expect(text(no.calls[0][1])).toContain("No ticket was opened.");
+    const off = setup({ type: type({ confirm_open: true, enabled: false }) });
+    await confirmComponent(off.deps).handle(off.interaction as never, ["3", "yes"], {} as BotClient);
+    expect(names(off.calls)).toEqual(["update"]);
+    expect(text(off.calls[0][1])).toContain("no longer available");
+    expect([...no.opened, ...off.opened]).toEqual([]);
 });

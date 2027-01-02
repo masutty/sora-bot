@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PANELS_POSTED, TICKETS_CLOSING, TICKETS_SCHEMA } from "./migrations";
+import { PANELS_POSTED, TICKETS_CLOSING, TICKETS_SCHEMA, TYPES_CONFIRM } from "./migrations";
 
 test("the schema creates the six tk_ tables", () => {
     for (const table of ["tk_guilds", "tk_types", "tk_panels", "tk_panel_entries", "tk_tickets", "tk_ticket_events"]) {
@@ -25,4 +25,5 @@ test("every CREATE statement is idempotent", () => {
 test("the later columns can be added again", () => {
     expect(TICKETS_CLOSING).toMatch(/ADD COLUMN IF NOT EXISTS closing_at/);
     expect(PANELS_POSTED).toMatch(/ADD COLUMN IF NOT EXISTS posted_message/);
+    expect(TYPES_CONFIRM).toMatch(/ADD COLUMN IF NOT EXISTS confirm_open/);
 });

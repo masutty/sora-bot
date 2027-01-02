@@ -109,3 +109,8 @@ ALTER TABLE tk_tickets ADD COLUMN IF NOT EXISTS closing_at TIMESTAMPTZ;
 export const PANELS_POSTED = `
 ALTER TABLE tk_panels ADD COLUMN IF NOT EXISTS posted_message TEXT;
 `;
+
+/** Whether members confirm before a ticket of the type opens. On for the types that exist already, too. */
+export const TYPES_CONFIRM = `
+ALTER TABLE tk_types ADD COLUMN IF NOT EXISTS confirm_open BOOLEAN NOT NULL DEFAULT TRUE;
+`;
